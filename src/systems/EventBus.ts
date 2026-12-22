@@ -1,0 +1,77 @@
+export const GAME_EVENTS = {
+  HUD_UPDATE: 'hud:update',
+  TOAST: 'ui:toast',
+  AUTO_SAVED: 'ui:auto_saved',
+  OPEN_BLACKSMITH: 'ui:open_blacksmith',
+  OPEN_SHOP: 'ui:open_shop',
+  OPEN_PORTAL: 'ui:open_portal',
+  OPEN_SAVE_MANAGER: 'ui:open_save_manager',
+  TOGGLE_CHAR_PANEL: 'ui:toggle_char_panel',
+  TOGGLE_SKILL_TREE: 'ui:toggle_skill_tree',
+  TOGGLE_QUEST_PANEL: 'ui:toggle_quest_panel',
+  CLOSE_MODALS: 'ui:close_modals',
+  UI_MODAL_STATE: 'ui:modal_state',
+  SKILL_MP_FLASH: 'ui:skill_mp_flash',
+
+  ACTION_ALLOCATE_STAT: 'action:allocate_stat',
+  ACTION_USE_HP_POTION: 'action:use_hp_potion',
+  ACTION_USE_MP_POTION: 'action:use_mp_potion',
+  ACTION_EQUIP_WEAPON: 'action:equip_weapon',
+  ACTION_EQUIP_GEAR: 'action:equip_gear',
+  ACTION_BUY_POTION: 'action:buy_potion',
+  ACTION_BUY_GEAR: 'action:buy_gear',
+  ACTION_CLAIM_QUEST: 'action:claim_quest',
+  ACTION_CRAFT_WEAPON: 'action:craft_weapon',
+  ACTION_ENHANCE_WEAPON: 'action:enhance_weapon',
+  ACTION_UPGRADE_SKILL: 'action:upgrade_skill',
+  ACTION_ASSIGN_SKILL_SLOT: 'action:assign_skill_slot',
+  ACTION_CAST_SKILL_SLOT: 'action:cast_skill_slot',
+  ACTION_DEBUG_LEVEL_UP: 'action:debug_level_up',
+  ACTION_MANUAL_SAVE: 'action:manual_save',
+  ACTION_TELEPORT_MAP: 'action:teleport_map',
+  ACTION_RECALL_TOWN: 'action:recall_town',
+  ACTION_RETURN_MENU: 'action:return_menu',
+  ACTION_TOGGLE_AUDIO: 'action:toggle_audio',
+  ACTION_CYCLE_DAYTIME: 'action:cycle_daytime',
+  ACTION_IMPORT_CURRENT_SLOT: 'action:import_current_slot',
+
+  TOUCH_MOVE: 'touch:move',
+  TOUCH_BASIC_ATTACK: 'touch:basic_attack',
+  TOUCH_INTERACT: 'touch:interact',
+  CAMERA_ROTATE_STEP: 'camera:rotate_step',
+  CAMERA_ZOOM_STEP: 'camera:zoom_step',
+
+  CHAT_SEND: 'chat:send',
+  CHAT_MESSAGES: 'chat:messages',
+  CHAT_INPUT_FOCUS: 'chat:input_focus',
+  SPEECH_BUBBLE: 'world:speech_bubble',
+} as const;
+
+type Listener = (...args: unknown[]) => void;
+
+class SimpleEventEmitter {
+  private listeners = new Map<string, Set<Listener>>();
+
+  on(event: string, fn: Listener): void {
+    let set = this.listeners.get(event);
+    if (!set) {
+      set = new Set();
+      this.listeners.set(event, set);
+    }
+    set.add(fn);
+  }
+
+  off(event: string, fn: Listener): void {
+    this.listeners.get(event)?.delete(fn);
+  }
+
+  emit(event: string, ...args: unknown[]): void {
+    const set = this.listeners.get(event);
+    if (!set) return;
+    for (const fn of Array.from(set)) {
+      fn(...args);
+    }
+  }
+}
+
+export const EventBus = new SimpleEventEmitter();

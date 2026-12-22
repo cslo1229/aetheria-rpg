@@ -1,0 +1,820 @@
+import { getClassTextureKey, getGenderLabel } from '../config/classes';
+import { WORLD_HEIGHT, WORLD_WIDTH } from '../config/gameConfig';
+import { MAP_CONFIGS } from '../config/mapConfig';
+import { QUEST_LIST } from '../config/quests';
+import { SpriteTextureFactory } from '../engine3d/SpriteTextureFactory';
+import { EventBus, GAME_EVENTS } from '../systems/EventBus';
+import { HudSnapshot, MinimapSnapshot } from '../types/game';
+import { ChatOverlay } from './ChatOverlay';
+
+/**
+ * 遊戲中 HTML/CSS HUD 覆蓋層：
+ * - 左上角：角色名稱／頭像、等級、HP/MP/EXP、銀兩／鐵礦／秘銀／龍晶／SP、Buff/Debuff、連擊計數
+ * - 中上方：野外魔王 Boss 專用血條與紅圈大招警告條
+ * - 右上角：委託 (L)、技能樹 (K)、角色背包 (C)、存檔管理、觸控切換、主選單
+ * - 右側邊：RO 鏡頭快控＋日夜切換＋音效開關＋多地圖即時小地圖（含青綠隊友點與傳送陣）＋回城捲軸 (T)＋連線人數徽章
+ * - 左下／側邊：可摺疊羊皮紙即時聊天室（ChatOverlay）
+ */
+export class HudOverlay {
+  private touchEnabled = false;
+  private isModalOpen = false;
+  private toastTimer = 0;
+  private autoSaveTimer = 0;
+
+  private portraitImg!: HTMLImageElement;
+  private lvBadge!: HTMLDivElement;
+  private classTitle!: HTMLDivElement;
+  private zoneBadge!: HTMLDivElement;
+  private hpFill!: HTMLDivElement;
+  private hpText!: HTMLDivElement;
+  private mpFill!: HTMLDivElement;
+  private mpText!: HTMLDivElement;
+  private expFill!: HTMLDivElement;
+  private expText!: HTMLDivElement;
+  private resRow!: HTMLDivElement;
+  private buffsRow!: HTMLDivElement;
+  private comboEl!: HTMLDivElement;
+
+  private bossWrap!: HTMLDivElement;
+  private bossTitle!: HTMLDivElement;
+  private bossHpFill!: HTMLDivElement;
+  private bossHpTxt!: HTMLDivElement;
+  private bossWarn!: HTMLDivElement;
+
+  private questBadge!: HTMLSpanElement;
+  private spBadge!: HTMLSpanElement;
+  private statBadge!: HTMLSpanElement;
+  private touchToggleBtn!: HTMLButtonElement;
+  private dayBtn!: HTMLButtonElement;
+  private audioBtn!: HTMLButtonElement;
+  private minimapTitle!: HTMLDivElement;
+  private minimapCanvas!: HTMLCanvasElement;
+  private minimapCtx!: CanvasRenderingContext2D;
+  private recallBtn!: HTMLButtonElement;
+  private mpBadge!: HTMLDivElement;
+  private autoSaveEl!: HTMLDivElement;
+  private chatOverlay!: ChatOverlay;
+
+  private promptBar!: HTMLButtonElement;
+  private miningWrap!: HTMLDivElement;
+  private miningTitle!: HTMLDivElement;
+  private miningFill!: HTMLDivElement;
+  private toastEl!: HTMLDivElement;
+
+  private desktopBar!: HTMLDivElement;
+  private desktopSlots: Array<{
+    root: HTMLButtonElement;
+    orb: HTMLDivElement;
+    sub: HTMLDivElement;
+    cd: HTMLDivElement;
+  }> = [];
+  private desktopHpLabel!: HTMLDivElement;
+  private desktopHpCount!: HTMLDivElement;
+  private desktopMpLabel!: HTMLDivElement;
+  private desktopMpCount!: HTMLDivElement;
+
+  private touchLayer!: HTMLDivElement;
+  private joyZone!: HTMLDivElement;
+  private joyKnob!: HTMLDivElement;
+  private joyPointerId: number | null = null;
+  private touchSkillBtns: Array<{
+    root: HTMLButtonElement;
+    nameEl: HTMLSpanElement;
+    cdEl: HTMLDivElement;
+  }> = [];
+  private touchInteractBtn!: HTMLButtonElement;
+  private touchHpText!: HTMLSpanElement;
+  private touchMpText!: HTMLSpanElement;
+
+  constructor(private readonly container: HTMLElement) {
+    this.touchEnabled =
+      typeof window !== 'undefined' &&
+      ('ontouchstart' in window || navigator.maxTouchPoints > 0);
+    this.buildDom();
+    this.setupListeners();
+    this.hide();
+  }
+
+  show(): void {
+    this.container.style.display = 'block';
+    this.chatOverlay.setVisible(true);
+    this.applyControlMode();
+  }
+
+  hide(): void {
+    this.container.style.display = 'none';
+    this.chatOverlay.setVisible(false);
+    this.resetJoystick();
+  }
+
+  private buildDom(): void {
+    const touchArcCoords: Array<{ right: number; bottom: number }> = [
+      { right: 108, bottom: 10 },
+      { right: 94, bottom: 84 },
+      { right: 20, bottom: 112 },
+      { right: 162, bottom: 92 },
+      { right: 100, bottom: 152 },
+    ];
+
+    this.container.innerHTML = `
+      <div class="hud-top-left">
+        <div class="hud-portrait-wrap">
+          <img class="hud-portrait-img" id="hud-portrait" alt="portrait" />
+        </div>
+        <div class="hud-lv-badge" id="hud-lv">1</div>
+        <div class="hud-status-box">
+          <div class="hud-title-row">
+            <div class="hud-class-name" id="hud-class">戰士 ♂</div>
+            <div class="hud-zone-badge" id="hud-zone">晨光鎮（安全區）</div>
+          </div>
+          <div class="hud-bar-row">
+            <span class="hud-bar-label" style="color:#fecaca">生命</span>
+            <div class="hud-bar-track">
+              <div class="hud-bar-fill hp" id="hud-hp-fill" style="width:100%"></div>
+              <div class="hud-bar-text" id="hud-hp-txt">100 / 100</div>
+            </div>
+          </div>
+          <div class="hud-bar-row">
+            <span class="hud-bar-label" style="color:#bfdbfe">法力</span>
+            <div class="hud-bar-track">
+              <div class="hud-bar-fill mp" id="hud-mp-fill" style="width:100%"></div>
+              <div class="hud-bar-text" id="hud-mp-txt">50 / 50</div>
+            </div>
+          </div>
+          <div class="hud-bar-row">
+            <span class="hud-bar-label" style="color:#fde68a">經驗</span>
+            <div class="hud-bar-track exp">
+              <div class="hud-bar-fill exp" id="hud-exp-fill" style="width:0%"></div>
+              <div class="hud-bar-text" id="hud-exp-txt" style="font-size:9px">0 / 80</div>
+            </div>
+          </div>
+          <div class="hud-res-row" id="hud-res">銀兩 80 G ｜ 鐵0 銀0 晶0 ｜ SP 0</div>
+        </div>
+      </div>
+
+      <div class="hud-buffs" id="hud-buffs"></div>
+      <div class="combo-badge" id="hud-combo" style="display:none">2 COMBO!</div>
+
+      <div class="boss-hud-wrap" id="boss-hud" style="display:none">
+        <div class="boss-hud-title" id="boss-title">Lv.10 古墓骸骨魔王 [BOSS]</div>
+        <div class="boss-hp-track">
+          <div class="boss-hp-fill" id="boss-hp-fill" style="width:100%"></div>
+          <div class="boss-hp-txt" id="boss-hp-txt">1450 / 1450</div>
+        </div>
+        <div class="boss-warn-bar" id="boss-warn" style="display:none"></div>
+      </div>
+
+      <div class="hud-right-stack">
+        <div class="hud-top-right">
+          <div class="hud-btn-wrap">
+            <button class="btn-classic btn-jade" id="btn-hud-quests">委託 (L)</button>
+            <span class="hud-badge sp" id="badge-quest" style="display:none">!</span>
+          </div>
+          <div class="hud-btn-wrap">
+            <button class="btn-classic btn-crimson" id="btn-hud-skills">技能樹 (K)</button>
+            <span class="hud-badge sp" id="badge-sp" style="display:none">+1</span>
+          </div>
+          <div class="hud-btn-wrap">
+            <button class="btn-classic btn-gold" id="btn-hud-char">角色／背包 (C)</button>
+            <span class="hud-badge stat" id="badge-stat" style="display:none">+5</span>
+          </div>
+          <button class="btn-classic btn-wood" id="btn-hud-save">存檔</button>
+          <button class="btn-classic btn-wood" id="btn-hud-touch">觸控: 關</button>
+          <button class="btn-classic btn-indigo" id="btn-hud-menu">主選單</button>
+        </div>
+
+        <div class="camera-dock" aria-label="3D 鏡頭與氛圍控制">
+          <button class="cam-btn" id="btn-cam-left" title="左轉鏡頭 (Q)">⟲</button>
+          <button class="cam-btn" id="btn-cam-right" title="右轉鏡頭 (E)">⟳</button>
+          <button class="cam-btn" id="btn-cam-in" title="拉近鏡頭">＋</button>
+          <button class="cam-btn" id="btn-cam-out" title="拉遠鏡頭">－</button>
+          <button class="cam-btn cam-wide" id="btn-daytime" title="切換日夜光影">☀晨光</button>
+          <button class="cam-btn" id="btn-audio" title="音效與背景音樂開關">🔊</button>
+        </div>
+
+        <div class="minimap-row">
+          <button class="btn-recall" id="btn-recall" title="回城捲軸（快捷鍵 T，冷卻 15 秒）">🌀 回城<br/><span>(T)</span></button>
+          <div class="minimap-wrap" id="minimap-wrap" title="即時小地圖（金點:自己 / 青綠點:同圖玩家 / 青菱:傳送陣 / 綠點:NPC / 紅點:怪物 / 紫星:魔王）">
+            <div class="minimap-title" id="minimap-title">🗺 晨光鎮</div>
+            <canvas id="hud-minimap" width="136" height="72"></canvas>
+          </div>
+        </div>
+        <div class="mp-status-row">
+          <div class="mp-status-pill" id="hud-mp-badge">🛰 單機模式</div>
+          <div class="autosave-pill" id="hud-autosave">💾 已存檔</div>
+        </div>
+      </div>
+
+      <div id="chat-mount"></div>
+
+      <button class="prompt-bar" id="hud-prompt" style="display:none">[F] 互動</button>
+
+      <div class="mining-bar-wrap" id="hud-mining" style="display:none">
+        <div class="mining-bar-title" id="hud-mining-title">正在採集礦脈... 0%</div>
+        <div class="mining-track"><div class="mining-fill" id="hud-mining-fill" style="width:0%"></div></div>
+      </div>
+
+      <div class="toast-banner" id="hud-toast"></div>
+
+      <div class="desktop-hotbar" id="desktop-hotbar">
+        ${[0, 1, 2, 3, 4]
+          .map(
+            (i) => `
+          <button class="skill-slot" data-slot="${i}">
+            <span class="slot-key">${i + 1}</span>
+            <div class="slot-orb">鎖</div>
+            <div class="slot-sub">T${i + 1}</div>
+            <div class="slot-cd-mask" style="--cd-deg:0deg"></div>
+          </button>`,
+          )
+          .join('')}
+        <div class="hotbar-sep"></div>
+        <button class="skill-slot potion-slot-hp" id="slot-hp-pot">
+          <span class="slot-key">6</span>
+          <div id="desk-hp-label" style="font-size:12px;font-weight:900;color:#ffe4e6">紅藥水</div>
+          <div class="slot-sub" id="desk-hp-count">x3</div>
+        </button>
+        <button class="skill-slot potion-slot-mp" id="slot-mp-pot">
+          <span class="slot-key">7</span>
+          <div id="desk-mp-label" style="font-size:12px;font-weight:900;color:#dbeafe">藍藥水</div>
+          <div class="slot-sub" id="desk-mp-count">x3</div>
+        </button>
+      </div>
+
+      <div class="touch-controls" id="touch-controls" style="display:none">
+        <div class="joystick-zone" id="joy-zone">
+          <div class="joystick-knob" id="joy-knob"></div>
+        </div>
+
+        <div class="touch-right-arc">
+          <button class="touch-btn touch-atk" id="touch-atk">普攻</button>
+          ${touchArcCoords
+            .map(
+              (p, idx) => `
+            <button class="touch-btn touch-skill" data-touch-slot="${idx}" style="right:${p.right}px;bottom:${p.bottom}px">
+              <span class="t-name">T${idx + 1}</span>
+              <span style="font-size:9px;color:#fde68a">${idx + 1}</span>
+              <div class="slot-cd-mask" style="--cd-deg:0deg"></div>
+            </button>`,
+            )
+            .join('')}
+          <button class="touch-btn touch-interact" id="touch-interact">互動<br/>採集</button>
+          <button class="touch-btn touch-pot touch-pot-hp" id="touch-hp">紅<br/><span id="touch-hp-cnt">x3</span></button>
+          <button class="touch-btn touch-pot touch-pot-mp" id="touch-mp">藍<br/><span id="touch-mp-cnt">x3</span></button>
+        </div>
+      </div>
+    `;
+
+    this.portraitImg = this.container.querySelector('#hud-portrait') as HTMLImageElement;
+    this.lvBadge = this.container.querySelector('#hud-lv') as HTMLDivElement;
+    this.classTitle = this.container.querySelector('#hud-class') as HTMLDivElement;
+    this.zoneBadge = this.container.querySelector('#hud-zone') as HTMLDivElement;
+    this.hpFill = this.container.querySelector('#hud-hp-fill') as HTMLDivElement;
+    this.hpText = this.container.querySelector('#hud-hp-txt') as HTMLDivElement;
+    this.mpFill = this.container.querySelector('#hud-mp-fill') as HTMLDivElement;
+    this.mpText = this.container.querySelector('#hud-mp-txt') as HTMLDivElement;
+    this.expFill = this.container.querySelector('#hud-exp-fill') as HTMLDivElement;
+    this.expText = this.container.querySelector('#hud-exp-txt') as HTMLDivElement;
+    this.resRow = this.container.querySelector('#hud-res') as HTMLDivElement;
+    this.buffsRow = this.container.querySelector('#hud-buffs') as HTMLDivElement;
+    this.comboEl = this.container.querySelector('#hud-combo') as HTMLDivElement;
+
+    this.bossWrap = this.container.querySelector('#boss-hud') as HTMLDivElement;
+    this.bossTitle = this.container.querySelector('#boss-title') as HTMLDivElement;
+    this.bossHpFill = this.container.querySelector('#boss-hp-fill') as HTMLDivElement;
+    this.bossHpTxt = this.container.querySelector('#boss-hp-txt') as HTMLDivElement;
+    this.bossWarn = this.container.querySelector('#boss-warn') as HTMLDivElement;
+
+    this.questBadge = this.container.querySelector('#badge-quest') as HTMLSpanElement;
+    this.spBadge = this.container.querySelector('#badge-sp') as HTMLSpanElement;
+    this.statBadge = this.container.querySelector('#badge-stat') as HTMLSpanElement;
+    this.touchToggleBtn = this.container.querySelector('#btn-hud-touch') as HTMLButtonElement;
+    this.dayBtn = this.container.querySelector('#btn-daytime') as HTMLButtonElement;
+    this.audioBtn = this.container.querySelector('#btn-audio') as HTMLButtonElement;
+    this.minimapTitle = this.container.querySelector('#minimap-title') as HTMLDivElement;
+    this.minimapCanvas = this.container.querySelector('#hud-minimap') as HTMLCanvasElement;
+    this.minimapCtx = this.minimapCanvas.getContext('2d')!;
+    this.recallBtn = this.container.querySelector('#btn-recall') as HTMLButtonElement;
+    this.mpBadge = this.container.querySelector('#hud-mp-badge') as HTMLDivElement;
+    this.autoSaveEl = this.container.querySelector('#hud-autosave') as HTMLDivElement;
+    const chatMount = this.container.querySelector('#chat-mount') as HTMLElement;
+    this.chatOverlay = new ChatOverlay(chatMount, this.touchEnabled);
+
+    this.promptBar = this.container.querySelector('#hud-prompt') as HTMLButtonElement;
+    this.miningWrap = this.container.querySelector('#hud-mining') as HTMLDivElement;
+    this.miningTitle = this.container.querySelector('#hud-mining-title') as HTMLDivElement;
+    this.miningFill = this.container.querySelector('#hud-mining-fill') as HTMLDivElement;
+    this.toastEl = this.container.querySelector('#hud-toast') as HTMLDivElement;
+
+    this.desktopBar = this.container.querySelector('#desktop-hotbar') as HTMLDivElement;
+    this.desktopHpLabel = this.container.querySelector('#desk-hp-label') as HTMLDivElement;
+    this.desktopHpCount = this.container.querySelector('#desk-hp-count') as HTMLDivElement;
+    this.desktopMpLabel = this.container.querySelector('#desk-mp-label') as HTMLDivElement;
+    this.desktopMpCount = this.container.querySelector('#desk-mp-count') as HTMLDivElement;
+
+    this.container.querySelectorAll<HTMLButtonElement>('#desktop-hotbar [data-slot]').forEach((btn) => {
+      const idx = Number(btn.dataset.slot);
+      btn.addEventListener('click', () => {
+        EventBus.emit(GAME_EVENTS.ACTION_CAST_SKILL_SLOT, { slotIndex: idx });
+      });
+      this.desktopSlots.push({
+        root: btn,
+        orb: btn.querySelector('.slot-orb') as HTMLDivElement,
+        sub: btn.querySelector('.slot-sub') as HTMLDivElement,
+        cd: btn.querySelector('.slot-cd-mask') as HTMLDivElement,
+      });
+    });
+
+    this.container.querySelector('#slot-hp-pot')?.addEventListener('click', () => {
+      EventBus.emit(GAME_EVENTS.ACTION_USE_HP_POTION);
+    });
+    this.container.querySelector('#slot-mp-pot')?.addEventListener('click', () => {
+      EventBus.emit(GAME_EVENTS.ACTION_USE_MP_POTION);
+    });
+
+    this.container.querySelector('#btn-hud-quests')?.addEventListener('click', () => {
+      EventBus.emit(GAME_EVENTS.TOGGLE_QUEST_PANEL);
+    });
+    this.container.querySelector('#btn-hud-skills')?.addEventListener('click', () => {
+      EventBus.emit(GAME_EVENTS.TOGGLE_SKILL_TREE);
+    });
+    this.container.querySelector('#btn-hud-char')?.addEventListener('click', () => {
+      EventBus.emit(GAME_EVENTS.TOGGLE_CHAR_PANEL);
+    });
+    this.container.querySelector('#btn-hud-save')?.addEventListener('click', () => {
+      EventBus.emit(GAME_EVENTS.OPEN_SAVE_MANAGER);
+    });
+    this.touchToggleBtn.addEventListener('click', () => {
+      this.touchEnabled = !this.touchEnabled;
+      this.applyControlMode();
+      this.showToast(
+        this.touchEnabled ? '已切換為手機雙弧觸控操作介面' : '已切換為電腦 7 格快捷列介面',
+        '#fff4cf',
+      );
+    });
+    this.container.querySelector('#btn-hud-menu')?.addEventListener('click', () => {
+      EventBus.emit(GAME_EVENTS.ACTION_RETURN_MENU);
+    });
+
+    this.container.querySelector('#btn-cam-left')?.addEventListener('click', () => {
+      EventBus.emit(GAME_EVENTS.CAMERA_ROTATE_STEP, { delta: Math.PI / 4 });
+    });
+    this.container.querySelector('#btn-cam-right')?.addEventListener('click', () => {
+      EventBus.emit(GAME_EVENTS.CAMERA_ROTATE_STEP, { delta: -Math.PI / 4 });
+    });
+    this.container.querySelector('#btn-cam-in')?.addEventListener('click', () => {
+      EventBus.emit(GAME_EVENTS.CAMERA_ZOOM_STEP, { delta: -2.4 });
+    });
+    this.container.querySelector('#btn-cam-out')?.addEventListener('click', () => {
+      EventBus.emit(GAME_EVENTS.CAMERA_ZOOM_STEP, { delta: 2.4 });
+    });
+    this.dayBtn.addEventListener('click', () => {
+      EventBus.emit(GAME_EVENTS.ACTION_CYCLE_DAYTIME);
+    });
+    this.audioBtn.addEventListener('click', () => {
+      EventBus.emit(GAME_EVENTS.ACTION_TOGGLE_AUDIO);
+    });
+    this.recallBtn.addEventListener('click', () => {
+      EventBus.emit(GAME_EVENTS.ACTION_RECALL_TOWN);
+    });
+
+    this.promptBar.addEventListener('click', () => {
+      EventBus.emit(GAME_EVENTS.TOUCH_INTERACT);
+    });
+
+    this.touchLayer = this.container.querySelector('#touch-controls') as HTMLDivElement;
+    this.joyZone = this.container.querySelector('#joy-zone') as HTMLDivElement;
+    this.joyKnob = this.container.querySelector('#joy-knob') as HTMLDivElement;
+    this.touchInteractBtn = this.container.querySelector('#touch-interact') as HTMLButtonElement;
+    this.touchHpText = this.container.querySelector('#touch-hp-cnt') as HTMLSpanElement;
+    this.touchMpText = this.container.querySelector('#touch-mp-cnt') as HTMLSpanElement;
+
+    this.container.querySelector('#touch-atk')?.addEventListener('pointerdown', (e) => {
+      e.preventDefault();
+      EventBus.emit(GAME_EVENTS.TOUCH_BASIC_ATTACK);
+    });
+    this.touchInteractBtn.addEventListener('pointerdown', (e) => {
+      e.preventDefault();
+      EventBus.emit(GAME_EVENTS.TOUCH_INTERACT);
+    });
+    this.container.querySelector('#touch-hp')?.addEventListener('pointerdown', (e) => {
+      e.preventDefault();
+      EventBus.emit(GAME_EVENTS.ACTION_USE_HP_POTION);
+    });
+    this.container.querySelector('#touch-mp')?.addEventListener('pointerdown', (e) => {
+      e.preventDefault();
+      EventBus.emit(GAME_EVENTS.ACTION_USE_MP_POTION);
+    });
+
+    this.container.querySelectorAll<HTMLButtonElement>('[data-touch-slot]').forEach((btn) => {
+      const idx = Number(btn.dataset.touchSlot);
+      btn.addEventListener('pointerdown', (e) => {
+        e.preventDefault();
+        EventBus.emit(GAME_EVENTS.ACTION_CAST_SKILL_SLOT, { slotIndex: idx });
+      });
+      this.touchSkillBtns.push({
+        root: btn,
+        nameEl: btn.querySelector('.t-name') as HTMLSpanElement,
+        cdEl: btn.querySelector('.slot-cd-mask') as HTMLDivElement,
+      });
+    });
+
+    this.setupJoystick();
+  }
+
+  private setupJoystick(): void {
+    const maxRadius = 46;
+    const updateStick = (clientX: number, clientY: number) => {
+      const rect = this.joyZone.getBoundingClientRect();
+      const cx = rect.left + rect.width / 2;
+      const cy = rect.top + rect.height / 2;
+      const dx = clientX - cx;
+      const dy = clientY - cy;
+      const dist = Math.hypot(dx, dy);
+      const clamped = Math.min(maxRadius, dist);
+      const ang = Math.atan2(dy, dx);
+      const ox = Math.cos(ang) * clamped;
+      const oy = Math.sin(ang) * clamped;
+      this.joyKnob.style.transform = `translate(calc(-50% + ${ox}px), calc(-50% + ${oy}px))`;
+      if (dist > 6) {
+        EventBus.emit(GAME_EVENTS.TOUCH_MOVE, { x: ox / maxRadius, y: oy / maxRadius });
+      } else {
+        EventBus.emit(GAME_EVENTS.TOUCH_MOVE, { x: 0, y: 0 });
+      }
+    };
+
+    this.joyZone.addEventListener('pointerdown', (e: PointerEvent) => {
+      e.preventDefault();
+      this.joyPointerId = e.pointerId;
+      this.joyZone.setPointerCapture(e.pointerId);
+      updateStick(e.clientX, e.clientY);
+    });
+
+    this.joyZone.addEventListener('pointermove', (e: PointerEvent) => {
+      if (this.joyPointerId !== e.pointerId) return;
+      e.preventDefault();
+      updateStick(e.clientX, e.clientY);
+    });
+
+    const release = (e: PointerEvent) => {
+      if (this.joyPointerId !== e.pointerId) return;
+      this.resetJoystick();
+    };
+    this.joyZone.addEventListener('pointerup', release);
+    this.joyZone.addEventListener('pointercancel', release);
+  }
+
+  private resetJoystick(): void {
+    this.joyPointerId = null;
+    if (this.joyKnob) {
+      this.joyKnob.style.transform = 'translate(-50%, -50%)';
+    }
+    EventBus.emit(GAME_EVENTS.TOUCH_MOVE, { x: 0, y: 0 });
+  }
+
+  private applyControlMode(): void {
+    this.touchToggleBtn.textContent = `觸控: ${this.touchEnabled ? '開' : '關'}`;
+    const showControls = !this.isModalOpen;
+    this.desktopBar.style.display = !this.touchEnabled && showControls ? 'flex' : 'none';
+    this.touchLayer.style.display = this.touchEnabled && showControls ? 'block' : 'none';
+    this.chatOverlay?.setTouchMode(this.touchEnabled);
+    if (!this.touchEnabled || !showControls) {
+      this.resetJoystick();
+    }
+  }
+
+  private setupListeners(): void {
+    EventBus.on(GAME_EVENTS.HUD_UPDATE, (payload: unknown) => {
+      this.updateSnapshot(payload as HudSnapshot);
+    });
+    EventBus.on(GAME_EVENTS.TOAST, (payload: unknown) => {
+      const { text, color } = payload as { text: string; color?: string };
+      this.showToast(text, color);
+    });
+    EventBus.on(GAME_EVENTS.AUTO_SAVED, () => {
+      this.autoSaveEl.classList.add('visible');
+      window.clearTimeout(this.autoSaveTimer);
+      this.autoSaveTimer = window.setTimeout(() => {
+        this.autoSaveEl.classList.remove('visible');
+      }, 1700);
+    });
+    EventBus.on(GAME_EVENTS.UI_MODAL_STATE, (payload: unknown) => {
+      const { open } = payload as { open: boolean };
+      this.isModalOpen = open;
+      this.applyControlMode();
+    });
+    EventBus.on(GAME_EVENTS.SKILL_MP_FLASH, (payload: unknown) => {
+      const { slotIndex } = payload as { slotIndex: number };
+      const desk = this.desktopSlots[slotIndex]?.root;
+      if (desk) {
+        desk.classList.remove('mp-flash');
+        void desk.offsetWidth;
+        desk.classList.add('mp-flash');
+      }
+    });
+  }
+
+  private showToast(text: string, color = '#fff6d1'): void {
+    this.toastEl.textContent = text;
+    this.toastEl.style.color = color;
+    this.toastEl.classList.add('visible');
+    window.clearTimeout(this.toastTimer);
+    this.toastTimer = window.setTimeout(() => {
+      this.toastEl.classList.remove('visible');
+    }, 2600);
+  }
+
+  private drawMinimap(m: MinimapSnapshot): void {
+    const ctx = this.minimapCtx;
+    const w = this.minimapCanvas.width;
+    const h = this.minimapCanvas.height;
+    ctx.clearRect(0, 0, w, h);
+
+    const sx = w / WORLD_WIDTH;
+    const sy = h / WORLD_HEIGHT;
+    const mapCfg = MAP_CONFIGS[m.mapId];
+    const safeW = mapCfg.safeZoneRightX * sx;
+
+    if (m.mapId === 'frost_plains') {
+      ctx.fillStyle = '#bae6fd';
+      ctx.fillRect(0, 0, safeW, h);
+      ctx.fillStyle = '#dbeafe';
+      ctx.fillRect(safeW, 0, w - safeW, h);
+      ctx.fillStyle = '#38bdf8';
+      ctx.beginPath();
+      ctx.ellipse(1650 * sx, 900 * sy, 420 * sx, 310 * sy, 0, 0, Math.PI * 2);
+      ctx.fill();
+      ctx.fillStyle = '#7dd3fc';
+      ctx.beginPath();
+      ctx.arc(2740 * sx, 900 * sy, 230 * sx, 0, Math.PI * 2);
+      ctx.fill();
+    } else if (m.mapId === 'molten_abyss') {
+      ctx.fillStyle = '#4a3238';
+      ctx.fillRect(0, 0, safeW, h);
+      ctx.fillStyle = '#291518';
+      ctx.fillRect(safeW, 0, w - safeW, h);
+      ctx.fillStyle = '#ea580c';
+      ctx.beginPath();
+      ctx.ellipse(1520 * sx, 440 * sy, 260 * sx, 160 * sy, 0, 0, Math.PI * 2);
+      ctx.ellipse(1720 * sx, 1380 * sy, 270 * sx, 160 * sy, 0, 0, Math.PI * 2);
+      ctx.fill();
+      ctx.fillStyle = '#9a3412';
+      ctx.beginPath();
+      ctx.arc(2760 * sx, 900 * sy, 260 * sx, 0, Math.PI * 2);
+      ctx.fill();
+    } else {
+      const ruinsX = 2460 * sx;
+      ctx.fillStyle = '#c8bca6';
+      ctx.fillRect(0, 0, safeW, h);
+      ctx.fillStyle = '#4c8444';
+      ctx.fillRect(safeW, 0, ruinsX - safeW, h);
+      ctx.fillStyle = '#5a566b';
+      ctx.fillRect(ruinsX, 0, w - ruinsX, h);
+
+      ctx.strokeStyle = '#5c3820';
+      ctx.lineWidth = 2;
+      ctx.beginPath();
+      ctx.moveTo(safeW, 0);
+      ctx.lineTo(safeW, 760 * sy);
+      ctx.moveTo(safeW, 1040 * sy);
+      ctx.lineTo(safeW, h);
+      ctx.stroke();
+    }
+
+    // 礦脈點
+    for (const o of m.ores) {
+      if (!o.available) continue;
+      ctx.fillStyle =
+        o.oreType === 'dragon_crystal'
+          ? '#fb7185'
+          : o.oreType === 'mithril_ore'
+            ? '#f0f9ff'
+            : '#38bdf8';
+      ctx.fillRect(o.x * sx - 1.5, o.y * sy - 1.5, 3, 3);
+    }
+
+    // 世界傳送陣（青色菱形）
+    for (const p of m.portals) {
+      const px = p.x * sx;
+      const py = p.y * sy;
+      ctx.fillStyle = '#22d3ee';
+      ctx.strokeStyle = '#083344';
+      ctx.lineWidth = 1;
+      ctx.beginPath();
+      ctx.moveTo(px, py - 4);
+      ctx.lineTo(px + 4, py);
+      ctx.lineTo(px, py + 4);
+      ctx.lineTo(px - 4, py);
+      ctx.closePath();
+      ctx.fill();
+      ctx.stroke();
+    }
+
+    // NPC
+    for (const n of m.npcs) {
+      ctx.fillStyle = n.id === 'healer' ? '#2dd4bf' : n.id === 'merchant' ? '#f472b6' : '#facc15';
+      ctx.beginPath();
+      ctx.arc(n.x * sx, n.y * sy, 2.7, 0, Math.PI * 2);
+      ctx.fill();
+    }
+
+    // 怪物與魔王
+    for (const mon of m.monsters) {
+      if (!mon.alive) continue;
+      if (mon.isBoss) {
+        ctx.fillStyle =
+          m.mapId === 'molten_abyss' ? '#fb923c' : m.mapId === 'frost_plains' ? '#0284c7' : '#e879f9';
+        ctx.beginPath();
+        ctx.arc(mon.x * sx, mon.y * sy, 4.4, 0, Math.PI * 2);
+        ctx.fill();
+        ctx.strokeStyle = '#fde047';
+        ctx.lineWidth = 1.3;
+        ctx.stroke();
+      } else {
+        ctx.fillStyle = '#ef4444';
+        ctx.beginPath();
+        ctx.arc(mon.x * sx, mon.y * sy, 2.0, 0, Math.PI * 2);
+        ctx.fill();
+      }
+    }
+
+    // 同圖遠端隊友／其他玩家（青綠色圓點）
+    for (const rp of m.remotePlayers) {
+      ctx.fillStyle = '#2dd4bf';
+      ctx.strokeStyle = '#042f2e';
+      ctx.lineWidth = 1.2;
+      ctx.beginPath();
+      ctx.arc(rp.x * sx, rp.y * sy, 2.9, 0, Math.PI * 2);
+      ctx.fill();
+      ctx.stroke();
+    }
+
+    // 玩家自身金點與鏡頭朝向小扇
+    const px = m.playerX * sx;
+    const py = m.playerY * sy;
+    ctx.fillStyle = 'rgba(254, 240, 138, 0.34)';
+    ctx.beginPath();
+    ctx.moveTo(px, py);
+    const lookAngle = Math.atan2(-Math.cos(m.cameraYaw), -Math.sin(m.cameraYaw));
+    ctx.arc(px, py, 11, lookAngle - 0.5, lookAngle + 0.5);
+    ctx.closePath();
+    ctx.fill();
+
+    ctx.fillStyle = '#fef08a';
+    ctx.strokeStyle = '#1f0d06';
+    ctx.lineWidth = 1.5;
+    ctx.beginPath();
+    ctx.arc(px, py, 3.2, 0, Math.PI * 2);
+    ctx.fill();
+    ctx.stroke();
+  }
+
+  private updateSnapshot(s: HudSnapshot): void {
+    const texKey = getClassTextureKey(s.classId, s.gender);
+    const portraitUrl = SpriteTextureFactory.getPortraitDataUrl(texKey);
+    if (this.portraitImg.dataset.tex !== texKey) {
+      this.portraitImg.dataset.tex = texKey;
+      this.portraitImg.src = portraitUrl;
+    }
+
+    this.lvBadge.textContent = `${s.level}`;
+    this.classTitle.textContent = `${s.characterName} · ${s.className}(${getGenderLabel(s.gender)})`;
+    this.zoneBadge.textContent = s.zoneName;
+    this.zoneBadge.classList.toggle('wild', s.zone === 'wilderness');
+
+    this.hpFill.style.width = `${Math.max(0, Math.min(100, (s.hp / Math.max(1, s.maxHp)) * 100))}%`;
+    this.hpText.textContent = `${s.hp} / ${s.maxHp}`;
+    this.mpFill.style.width = `${Math.max(0, Math.min(100, (s.mp / Math.max(1, s.maxMp)) * 100))}%`;
+    this.mpText.textContent = `${s.mp} / ${s.maxMp}`;
+    this.expFill.style.width = `${Math.max(0, Math.min(100, (s.exp / Math.max(1, s.expToNext)) * 100))}%`;
+    this.expText.textContent = `${s.exp} / ${s.expToNext}`;
+    this.resRow.textContent = `銀兩 ${s.gold}G ｜ 鐵${s.inventory.items.iron_ore} 銀${s.inventory.items.mithril_ore} 晶${s.inventory.items.dragon_crystal} ｜ SP ${s.skillPoints}`;
+
+    const readyQuests = QUEST_LIST.filter((q) => {
+      const p = s.quests[q.id];
+      return p && !p.claimed && p.progress >= q.targetCount;
+    }).length;
+    this.questBadge.style.display = readyQuests > 0 ? 'inline-block' : 'none';
+    this.questBadge.textContent = `${readyQuests}`;
+
+    this.spBadge.style.display = s.skillPoints > 0 ? 'inline-block' : 'none';
+    this.spBadge.textContent = `+${s.skillPoints}`;
+    this.statBadge.style.display = s.statPoints > 0 ? 'inline-block' : 'none';
+    this.statBadge.textContent = `+${s.statPoints}`;
+
+    const dayIcon = s.dayTimeLabel === '星夜' ? '🌙' : s.dayTimeLabel === '黃昏' ? '🌇' : '☀';
+    this.dayBtn.textContent = `${dayIcon}${s.dayTimeLabel}`;
+    this.audioBtn.textContent = s.audioMuted ? '🔇' : '🔊';
+
+    const nextRecallState = s.recallCooldownMs > 0 ? `cd_${Math.ceil(s.recallCooldownMs / 1000)}` : 'ready';
+    if (this.recallBtn.dataset.state !== nextRecallState) {
+      this.recallBtn.dataset.state = nextRecallState;
+      if (s.recallCooldownMs > 0) {
+        const sec = Math.ceil(s.recallCooldownMs / 1000);
+        this.recallBtn.disabled = true;
+        this.recallBtn.innerHTML = `🌀 冷卻<br/><span>${sec}s</span>`;
+      } else {
+        this.recallBtn.disabled = false;
+        this.recallBtn.innerHTML = `🌀 回城<br/><span>(T)</span>`;
+      }
+    }
+
+    if (s.comboCount >= 2) {
+      this.comboEl.style.display = 'block';
+      this.comboEl.textContent = `${s.comboCount} COMBO!`;
+    } else {
+      this.comboEl.style.display = 'none';
+    }
+
+    if (s.activeBoss) {
+      this.bossWrap.style.display = 'flex';
+      this.bossTitle.textContent = `Lv.${s.activeBoss.level} ${s.activeBoss.name} · ${s.activeBoss.title}`;
+      const pct = Math.max(0, Math.min(100, (s.activeBoss.hp / Math.max(1, s.activeBoss.maxHp)) * 100));
+      this.bossHpFill.style.width = `${pct}%`;
+      this.bossHpTxt.textContent = `${s.activeBoss.hp} / ${s.activeBoss.maxHp}`;
+      if (s.activeBoss.castingLabel) {
+        this.bossWarn.style.display = 'block';
+        this.bossWarn.textContent = s.activeBoss.castingLabel;
+      } else {
+        this.bossWarn.style.display = 'none';
+      }
+    } else {
+      this.bossWrap.style.display = 'none';
+    }
+
+    this.mpBadge.textContent = s.multiplayer.online
+      ? `👥 ${s.multiplayer.modeLabel}`
+      : `🛰 ${s.multiplayer.modeLabel}`;
+    this.mpBadge.classList.toggle('online', s.multiplayer.online);
+    this.chatOverlay.setOnlineMode(s.multiplayer.online);
+
+    this.minimapTitle.textContent = `🗺 ${s.minimap.mapName}`;
+    this.drawMinimap(s.minimap);
+
+    this.buffsRow.innerHTML = s.activeBuffs
+      .map(
+        (b) => `<div class="buff-pill" style="color:${b.color}">【${b.label} ${b.remainingSec.toFixed(1)}s】</div>`,
+      )
+      .join('');
+
+    s.skillSlots.forEach((slot, idx) => {
+      const ratio =
+        slot.cooldownTotalMs > 0
+          ? Math.max(0, Math.min(1, slot.cooldownRemainingMs / slot.cooldownTotalMs))
+          : 0;
+      const deg = Math.round(ratio * 360);
+      const onCd = slot.cooldownRemainingMs > 50;
+      const lowMp = slot.unlocked && s.mp < slot.mpCost;
+      const cdStr = onCd ? `${(slot.cooldownRemainingMs / 1000).toFixed(1)}` : '';
+      const hex = `#${slot.iconColor.toString(16).padStart(6, '0')}`;
+
+      const desk = this.desktopSlots[idx];
+      if (desk) {
+        desk.root.classList.toggle('locked', !slot.unlocked);
+        desk.root.classList.toggle('low-mp', lowMp);
+        desk.orb.style.background = slot.unlocked ? hex : '#2b1a10';
+        desk.orb.textContent = slot.unlocked ? slot.shortName : '鎖';
+        desk.sub.textContent = slot.unlocked ? `${slot.mpCost} MP` : `T${slot.tier} 鎖`;
+        desk.sub.style.color = lowMp ? '#7dd3fc' : slot.unlocked ? '#fde68a' : '#a89074';
+        desk.cd.style.setProperty('--cd-deg', `${deg}deg`);
+        desk.cd.textContent = cdStr;
+      }
+
+      const touch = this.touchSkillBtns[idx];
+      if (touch) {
+        touch.root.classList.toggle('locked', !slot.unlocked);
+        touch.root.style.background = slot.unlocked ? (lowMp ? '#1e293b' : hex) : '#2a180d';
+        touch.nameEl.textContent = slot.unlocked ? slot.shortName : '鎖';
+        touch.cdEl.style.setProperty('--cd-deg', `${deg}deg`);
+        touch.cdEl.textContent = cdStr;
+      }
+    });
+
+    const hpTotal = s.inventory.items.hp_potion + s.inventory.items.hp_potion_lg;
+    const mpTotal = s.inventory.items.mp_potion + s.inventory.items.mp_potion_lg;
+    const usingLgHp = s.level >= 10 && s.inventory.items.hp_potion_lg > 0;
+    const usingLgMp = s.level >= 10 && s.inventory.items.mp_potion_lg > 0;
+    this.desktopHpLabel.textContent = usingLgHp ? '高級紅' : '紅藥水';
+    this.desktopMpLabel.textContent = usingLgMp ? '高級藍' : '藍藥水';
+    this.desktopHpCount.textContent = `x${hpTotal}`;
+    this.desktopMpCount.textContent = `x${mpTotal}`;
+    this.touchHpText.textContent = `x${hpTotal}`;
+    this.touchMpText.textContent = `x${mpTotal}`;
+    this.touchInteractBtn.classList.toggle('active', Boolean(s.nearbyPrompt));
+
+    if (s.miningProgress !== null && !this.isModalOpen) {
+      this.miningWrap.style.display = 'block';
+      this.miningTitle.textContent = `正在採集礦脈... ${Math.round(s.miningProgress * 100)}%`;
+      this.miningFill.style.width = `${Math.round(s.miningProgress * 100)}%`;
+      this.promptBar.style.display = 'none';
+    } else {
+      this.miningWrap.style.display = 'none';
+      if (s.nearbyPrompt && !this.isModalOpen) {
+        this.promptBar.style.display = 'block';
+        this.promptBar.textContent = s.nearbyPrompt;
+      } else {
+        this.promptBar.style.display = 'none';
+      }
+    }
+  }
+}

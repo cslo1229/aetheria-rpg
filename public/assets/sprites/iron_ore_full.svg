@@ -1,0 +1,23 @@
+<svg xmlns="http://www.w3.org/2000/svg" width="140" height="114" viewBox="0 0 140 114">
+
+  <defs>
+    <linearGradient id="rockBright" x1="0" y1="0" x2="0" y2="1">
+      <stop offset="0%" stop-color="#c4bab0"/>
+      <stop offset="100%" stop-color="#6e655d"/>
+    </linearGradient>
+    <linearGradient id="crystalBlue" x1="0" y1="0" x2="1" y2="1">
+      <stop offset="0%" stop-color="#e0f2fe"/>
+      <stop offset="50%" stop-color="#60a5fa"/>
+      <stop offset="100%" stop-color="#1d4ed8"/>
+    </linearGradient>
+  </defs>
+  <path d="M14 96 L28 42 L68 24 L112 44 L126 96 Q70 110 14 96 Z" fill="url(#rockBright)" stroke="#3d3228" stroke-width="3"/>
+  <path d="M26 94 L50 52 L90 48 L112 94 Z" fill="#9e9488" opacity="0.55"/>
+  <!-- 閃耀藍銀鐵礦晶塊 -->
+  <polygon points="44,62 56,34 68,58 58,72" fill="url(#crystalBlue)" stroke="#1e3a8a" stroke-width="2.2"/>
+  <polygon points="74,56 90,26 102,54 88,70" fill="url(#crystalBlue)" stroke="#1e3a8a" stroke-width="2.2"/>
+  <polygon points="56,82 72,58 84,80 70,92" fill="url(#crystalBlue)" stroke="#1e3a8a" stroke-width="2.2"/>
+  <!-- 晶體星芒閃光 -->
+  <path d="M88 30 L90 20 L92 30 L102 32 L92 34 L90 44 L88 34 L78 32 Z" fill="#ffffff"/>
+
+</svg>

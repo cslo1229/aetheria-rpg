@@ -1,0 +1,176 @@
+import * as THREE from 'three';
+import { CharacterModel3D } from '../engine3d/CharacterModel3D';
+import { wrapAngle } from '../engine3d/CoordUtils';
+import { ClassId, GearId, GearSlot, Gender, NetworkPlayerState } from '../types/game';
+
+/**
+ * 遠端同圖玩家 3D 實體（RemotePlayer3D）：
+ * - 直接重用 CharacterModel3D 渲染 5 職業 × 男女 3D 關節模型、披風與高階防具發光外觀
+ * - 以平滑位置與朝向插值（Lerp）驅動步態與揮武動畫，避免網路同步出現瞬移感
+ */
+export class RemotePlayer3D {
+  public readonly uid: string;
+  public name: string;
+  public classId: ClassId;
+  public gender: Gender;
+  public level: number;
+  public hp: number;
+  public maxHp: number;
+  public equippedGear: Record<GearSlot, GearId | null>;
+
+  public x: number;
+  public y: number;
+  public facingAngle: number;
+  public model: CharacterModel3D;
+
+  private targetX: number;
+  private targetY: number;
+  private targetRotY: number;
+  private remoteIsMoving = false;
+  private walkPhase = Math.random() * Math.PI * 2;
+  private swingTimerMs = 0;
+  private lastGearKey = '';
+  private allyRing: THREE.Mesh;
+
+  constructor(
+    private readonly scene: THREE.Scene,
+    initial: NetworkPlayerState,
+  ) {
+    this.uid = initial.uid;
+    this.name = initial.name;
+    this.classId = initial.classId;
+    this.gender = initial.gender;
+    this.level = initial.level;
+    this.hp = initial.hp;
+    this.maxHp = Math.max(1, initial.maxHp);
+    this.equippedGear = {
+      helm: initial.equippedGear?.helm ?? null,
+      armor: initial.equippedGear?.armor ?? null,
+      accessory: initial.equippedGear?.accessory ?? null,
+    };
+
+    this.x = initial.x;
+    this.y = initial.y;
+    this.targetX = initial.x;
+    this.targetY = initial.y;
+    this.facingAngle = initial.rotY ?? Math.PI / 2;
+    this.targetRotY = this.facingAngle;
+    this.remoteIsMoving = Boolean(initial.isMoving);
+
+    const ringGeo = new THREE.RingGeometry(0.78, 0.98, 24);
+    ringGeo.rotateX(-Math.PI / 2);
+    this.allyRing = new THREE.Mesh(
+      ringGeo,
+      new THREE.MeshBasicMaterial({
+        color: 0x2dd4bf,
+        transparent: true,
+        opacity: 0.45,
+        side: THREE.DoubleSide,
+        depthWrite: false,
+      }),
+    );
+    this.allyRing.position.y = 0.06;
+
+    this.model = this.createModel(this.classId, this.gender);
+    this.applyGearIfNeeded(this.equippedGear);
+    this.model.syncTransform(this.x, this.y, this.facingAngle, 16);
+  }
+
+  private createModel(classId: ClassId, gender: Gender): CharacterModel3D {
+    const m = new CharacterModel3D({
+      type: 'player',
+      classId,
+      gender,
+    });
+    m.group.add(this.allyRing);
+    this.scene.add(m.group);
+    return m;
+  }
+
+  private applyGearIfNeeded(gear: Record<GearSlot, GearId | null>): void {
+    const key = `${gear.helm ?? ''}|${gear.armor ?? ''}|${gear.accessory ?? ''}`;
+    if (key === this.lastGearKey) return;
+    this.lastGearKey = key;
+    this.model.applyGearVisuals(gear);
+  }
+
+  applyNetworkState(state: NetworkPlayerState): void {
+    this.name = state.name || '冒險者';
+    this.level = Math.max(1, Math.floor(state.level || 1));
+    this.hp = Math.max(0, Math.round(state.hp || 0));
+    this.maxHp = Math.max(1, Math.round(state.maxHp || 100));
+    this.targetX = state.x;
+    this.targetY = state.y;
+    this.targetRotY = state.rotY ?? this.targetRotY;
+    this.remoteIsMoving = Boolean(state.isMoving);
+
+    // 若遠端玩家剛傳送或位置差距過大，直接貼合避免長距離滑行
+    if (Math.hypot(this.targetX - this.x, this.targetY - this.y) > 460) {
+      this.x = this.targetX;
+      this.y = this.targetY;
+      this.facingAngle = this.targetRotY;
+    }
+
+    const nextGear: Record<GearSlot, GearId | null> = {
+      helm: state.equippedGear?.helm ?? null,
+      armor: state.equippedGear?.armor ?? null,
+      accessory: state.equippedGear?.accessory ?? null,
+    };
+
+    if (state.classId !== this.classId || state.gender !== this.gender) {
+      this.classId = state.classId;
+      this.gender = state.gender;
+      this.model.group.remove(this.allyRing);
+      this.scene.remove(this.model.group);
+      this.model.dispose();
+      this.lastGearKey = '';
+      this.model = this.createModel(this.classId, this.gender);
+    }
+
+    this.equippedGear = nextGear;
+    this.applyGearIfNeeded(nextGear);
+  }
+
+  triggerAttackSwing(): void {
+    this.swingTimerMs = 220;
+  }
+
+  update(deltaMs: number): void {
+    const dt = deltaMs / 1000;
+    const lerpAlpha = Math.min(1, dt * 11);
+
+    const prevX = this.x;
+    const prevY = this.y;
+    this.x += (this.targetX - this.x) * lerpAlpha;
+    this.y += (this.targetY - this.y) * lerpAlpha;
+
+    const angleDiff = wrapAngle(this.targetRotY - this.facingAngle);
+    this.facingAngle = wrapAngle(this.facingAngle + angleDiff * Math.min(1, dt * 13));
+
+    const movedDist = Math.hypot(this.x - prevX, this.y - prevY);
+    const isMoving = this.remoteIsMoving || movedDist > 0.35;
+    if (isMoving) {
+      this.walkPhase += deltaMs * 0.016;
+    }
+
+    let attackPunch = 0;
+    if (this.swingTimerMs > 0) {
+      this.swingTimerMs = Math.max(0, this.swingTimerMs - deltaMs);
+      attackPunch = Math.sin((this.swingTimerMs / 220) * Math.PI);
+    }
+
+    this.model.syncTransform(this.x, this.y, this.facingAngle, deltaMs, {
+      isMoving,
+      walkPhase: this.walkPhase,
+      attackPunch,
+    });
+  }
+
+  dispose(): void {
+    this.model.group.remove(this.allyRing);
+    this.allyRing.geometry.dispose();
+    (this.allyRing.material as THREE.Material).dispose();
+    this.scene.remove(this.model.group);
+    this.model.dispose();
+  }
+}

@@ -1,0 +1,120 @@
+import { ClassId, DerivedStats, GearId, GearSlot, OwnedWeapon, PlayerStats } from '../types/game';
+import { CLASS_CONFIGS } from './classes';
+import { GEAR_CONFIGS } from './gear';
+import { computeWeaponTotalAttack, WEAPON_CONFIGS } from './weapons';
+
+export const GAME_WIDTH = 1280;
+export const GAME_HEIGHT = 720;
+
+export const WORLD_WIDTH = 3200;
+export const WORLD_HEIGHT = 1800;
+export const TILE_SIZE = 40;
+
+export const LEGACY_SAVE_STORAGE_KEY = 'aetheria_rpg_save_v1';
+export const SAVE_STORAGE_KEY = LEGACY_SAVE_STORAGE_KEY;
+export const SAVE_SLOTS_STORAGE_KEY = 'aetheria_rpg_slots_v4';
+export const SAVE_VERSION = 4;
+
+export const RECALL_COOLDOWN_MS = 15000;
+
+export const STAT_POINTS_PER_LEVEL = 5;
+export const SKILL_POINTS_PER_LEVEL = 1;
+
+/** 測試除錯開關：設為 false 即可隱藏角色面板中的「+5 級 / +5 SP」除錯按鈕 */
+export const ENABLE_DEBUG_TOOLS = true;
+
+export function getExpToNextLevel(level: number): number {
+  return Math.floor(80 * Math.pow(level, 1.35));
+}
+
+export function getProfessionExpToNext(level: number): number {
+  return Math.floor(40 * Math.pow(level, 1.25));
+}
+
+export function computeDerivedStats(
+  classId: ClassId,
+  level: number,
+  baseStats: PlayerStats,
+  equippedWeapon: OwnedWeapon,
+  equippedGear?: Record<GearSlot, GearId | null>,
+): DerivedStats {
+  const classCfg = CLASS_CONFIGS[classId];
+  const weaponCfg = WEAPON_CONFIGS[equippedWeapon.weaponId];
+  const weaponAtk = computeWeaponTotalAttack(equippedWeapon);
+
+  let gearHp = 0;
+  let gearMp = 0;
+  let gearDef = 0;
+  let gearAtk = 0;
+  let gearCrit = 0;
+
+  if (equippedGear) {
+    for (const slot of ['helm', 'armor', 'accessory'] as GearSlot[]) {
+      const gid = equippedGear[slot];
+      if (gid && GEAR_CONFIGS[gid]) {
+        const g = GEAR_CONFIGS[gid];
+        gearHp += g.bonusHp;
+        gearMp += g.bonusMp;
+        gearDef += g.bonusDef;
+        gearAtk += g.bonusAtk;
+        gearCrit += g.bonusCrit;
+      }
+    }
+  }
+
+  const totalStr = baseStats.str + (weaponCfg.bonusStat?.str ?? 0);
+  const totalDex = baseStats.dex + (weaponCfg.bonusStat?.dex ?? 0);
+  const totalInt = baseStats.int + (weaponCfg.bonusStat?.int ?? 0);
+  const totalCon = baseStats.con + (weaponCfg.bonusStat?.con ?? 0);
+
+  const classHpBonus =
+    classId === 'warrior' ? 45 : classId === 'priest' ? 20 : classId === 'thief' ? 10 : 0;
+  const classMpBonus =
+    classId === 'wizard' ? 45 : classId === 'priest' ? 38 : classId === 'archer' ? 10 : 0;
+
+  const maxHp = Math.floor(95 + level * 18 + totalCon * 14 + classHpBonus + gearHp);
+  const maxMp = Math.floor(55 + level * 9 + totalInt * 10 + classMpBonus + gearMp);
+
+  let physicalAttack: number;
+  if (classId === 'archer') {
+    physicalAttack = Math.floor(10 + totalStr * 1.6 + totalDex * 2.2 + weaponAtk + gearAtk);
+  } else if (classId === 'thief') {
+    physicalAttack = Math.floor(10 + totalStr * 1.9 + totalDex * 2.1 + weaponAtk + gearAtk);
+  } else {
+    physicalAttack = Math.floor(12 + totalStr * 2.8 + totalDex * 0.6 + weaponAtk + gearAtk);
+  }
+
+  const magicAttack = Math.floor(12 + totalInt * 3.1 + weaponAtk + gearAtk);
+
+  const defense = Math.floor(
+    2 + totalCon * 0.85 + (classId === 'warrior' ? 5 : classId === 'priest' ? 3 : 0) + gearDef,
+  );
+
+  const baseCrit = classId === 'thief' ? 0.14 : classId === 'archer' ? 0.1 : 0.06;
+  const critChance = Math.min(0.75, baseCrit + totalDex * 0.013 + gearCrit);
+
+  const baseEvasion = classId === 'thief' ? 0.12 : classId === 'archer' ? 0.06 : 0.02;
+  const evasionChance = Math.min(0.42, baseEvasion + totalDex * 0.004);
+
+  const speedFactor = Math.max(0.5, 1 - totalDex * 0.013);
+  const attackIntervalMs = Math.max(185, Math.floor(classCfg.baseAttackIntervalMs * speedFactor));
+
+  const moveSpeed = Math.min(355, Math.floor(classCfg.baseMoveSpeed + totalDex * 1.35));
+
+  const hpRegenPerSec = 1.4 + totalCon * 0.24;
+  const mpRegenPerSec = 2.6 + totalInt * 0.4;
+
+  return {
+    maxHp,
+    maxMp,
+    physicalAttack,
+    magicAttack,
+    defense,
+    critChance,
+    evasionChance,
+    attackIntervalMs,
+    moveSpeed,
+    hpRegenPerSec,
+    mpRegenPerSec,
+  };
+}

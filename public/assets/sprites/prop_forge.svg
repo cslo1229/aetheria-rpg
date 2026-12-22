@@ -1,0 +1,32 @@
+<svg xmlns="http://www.w3.org/2000/svg" width="200" height="190" viewBox="0 0 200 190">
+
+  <defs>
+    <linearGradient id="brick" x1="0" y1="0" x2="0" y2="1">
+      <stop offset="0%" stop-color="#c9bfa9"/>
+      <stop offset="100%" stop-color="#877d6b"/>
+    </linearGradient>
+    <radialGradient id="fireGlow" cx="50%" cy="65%" r="55%">
+      <stop offset="0%" stop-color="#fff8b0"/>
+      <stop offset="50%" stop-color="#ff8c24"/>
+      <stop offset="100%" stop-color="#c22914"/>
+    </radialGradient>
+  </defs>
+  <!-- 煙囪 -->
+  <rect x="64" y="18" width="38" height="46" rx="4" fill="url(#brick)" stroke="#423629" stroke-width="2.6"/>
+  <path d="M56 22 Q83 8 110 22 Z" fill="#3a6b62" stroke="#1b3833" stroke-width="2.4"/>
+  <!-- 爐身青磚與古風青瓦簷 -->
+  <rect x="26" y="64" width="114" height="86" rx="8" fill="url(#brick)" stroke="#423629" stroke-width="2.8"/>
+  <path d="M16 68 Q83 42 150 68 Q83 62 16 68 Z" fill="#3a6b62" stroke="#1b3833" stroke-width="2.6"/>
+  <!-- 熊熊爐火口 -->
+  <path d="M50 150 L50 104 Q83 84 116 104 L116 150 Z" fill="#2b160d" stroke="#423629" stroke-width="2.6"/>
+  <path d="M58 148 Q64 112 83 102 Q102 112 108 148 Z" fill="url(#fireGlow)"/>
+  <ellipse cx="83" cy="144" rx="24" ry="8" fill="#ff5514"/>
+  <!-- 鐵砧與木墩 -->
+  <rect x="132" y="138" width="44" height="34" rx="6" fill="#9c5e2c" stroke="#3b200d" stroke-width="2.5"/>
+  <path d="M124 128 L184 128 L174 142 L134 142 Z" fill="#64748b" stroke="#1e293b" stroke-width="2.4"/>
+  <rect x="142" y="140" width="24" height="10" fill="#475569" stroke="#1e293b" stroke-width="2"/>
+  <!-- 淬火木水桶 -->
+  <ellipse cx="172" cy="108" rx="18" ry="8" fill="#5eead4" stroke="#3b200d" stroke-width="2.2"/>
+  <path d="M154 108 L158 134 Q172 140 186 134 L190 108" fill="#8f5426" stroke="#3b200d" stroke-width="2.4"/>
+
+</svg>

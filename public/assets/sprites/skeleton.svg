@@ -1,0 +1,86 @@
+<svg xmlns="http://www.w3.org/2000/svg" width="160" height="180" viewBox="0 0 160 180">
+
+  
+  <defs>
+    <linearGradient id="skin" x1="0" y1="0" x2="0" y2="1">
+      <stop offset="0%" stop-color="#fff0dc"/>
+      <stop offset="100%" stop-color="#f6cba0"/>
+    </linearGradient>
+    <linearGradient id="gold" x1="0" y1="0" x2="1" y2="1">
+      <stop offset="0%" stop-color="#fff0a6"/>
+      <stop offset="50%" stop-color="#e8ad38"/>
+      <stop offset="100%" stop-color="#a86914"/>
+    </linearGradient>
+    <linearGradient id="steel" x1="0" y1="0" x2="1" y2="1">
+      <stop offset="0%" stop-color="#ffffff"/>
+      <stop offset="45%" stop-color="#cbd8e6"/>
+      <stop offset="100%" stop-color="#6b8099"/>
+    </linearGradient>
+    <linearGradient id="crimson" x1="0" y1="0" x2="0" y2="1">
+      <stop offset="0%" stop-color="#e84b3c"/>
+      <stop offset="100%" stop-color="#961c16"/>
+    </linearGradient>
+    <linearGradient id="royalBlue" x1="0" y1="0" x2="0" y2="1">
+      <stop offset="0%" stop-color="#4e95e8"/>
+      <stop offset="100%" stop-color="#1e4b8f"/>
+    </linearGradient>
+    <linearGradient id="jade" x1="0" y1="0" x2="0" y2="1">
+      <stop offset="0%" stop-color="#48c78e"/>
+      <stop offset="100%" stop-color="#196b4d"/>
+    </linearGradient>
+    <linearGradient id="leafGreen" x1="0" y1="0" x2="0" y2="1">
+      <stop offset="0%" stop-color="#6dd468"/>
+      <stop offset="100%" stop-color="#2b7a36"/>
+    </linearGradient>
+    <linearGradient id="darkCloth" x1="0" y1="0" x2="0" y2="1">
+      <stop offset="0%" stop-color="#424a6b"/>
+      <stop offset="100%" stop-color="#1f2338"/>
+    </linearGradient>
+    <linearGradient id="whiteSilk" x1="0" y1="0" x2="0" y2="1">
+      <stop offset="0%" stop-color="#ffffff"/>
+      <stop offset="100%" stop-color="#e8dcc4"/>
+    </linearGradient>
+    <linearGradient id="wood" x1="0" y1="0" x2="1" y2="0">
+      <stop offset="0%" stop-color="#a86832"/>
+      <stop offset="100%" stop-color="#613514"/>
+    </linearGradient>
+  </defs>
+
+  <!-- 兩團漂浮幽藍鬼火 -->
+  <g opacity="0.88">
+    <path d="M26 78 Q18 62 28 48 Q36 62 34 78 Q30 84 26 78 Z" fill="#38bdf8" stroke="#e0f2fe" stroke-width="1.8"/>
+    <path d="M132 66 Q124 52 134 38 Q142 52 140 66 Q136 72 132 66 Z" fill="#38bdf8" stroke="#e0f2fe" stroke-width="1.8"/>
+  </g>
+  <!-- 破舊紫紅古墓道袍披風 -->
+  <path d="M52 94 L108 94 L118 156 Q80 164 42 156 Z" fill="#5e233a" stroke="#2b0f1b" stroke-width="2.8"/>
+  <path d="M66 96 L94 96 L96 152 L64 152 Z" fill="#2c2438" stroke="#d49b38" stroke-width="2"/>
+  <!-- 骨肋細節 -->
+  <path d="M68 106 L92 106 M70 115 L90 115 M72 124 L88 124" stroke="#f5f0e1" stroke-width="4" stroke-linecap="round"/>
+  <line x1="80" y1="100" x2="80" y2="132" stroke="#f5f0e1" stroke-width="4.5"/>
+  <!-- 手持古青銅劍 -->
+  <g transform="translate(36, 118) rotate(-32)">
+    <rect x="-3.5" y="6" width="7" height="14" rx="2" fill="url(#wood)" stroke="#241510" stroke-width="2"/>
+    <rect x="-10" y="2" width="20" height="5" rx="2" fill="url(#gold)" stroke="#241510" stroke-width="1.8"/>
+    <polygon points="-4,2 4,2 3,-44 0,-54 -3,-44" fill="#94a3b8" stroke="#334155" stroke-width="2.2"/>
+  </g>
+  <!-- 圓潤立體白骨骷髏頭 -->
+  <ellipse cx="80" cy="64" rx="25" ry="23" fill="#fffdf5" stroke="#3d352e" stroke-width="2.8"/>
+  <rect x="66" y="79" width="28" height="11" rx="4" fill="#fffdf5" stroke="#3d352e" stroke-width="2.6"/>
+  <line x1="73" y1="81" x2="73" y2="89" stroke="#3d352e" stroke-width="2"/>
+  <line x1="80" y1="81" x2="80" y2="89" stroke="#3d352e" stroke-width="2"/>
+  <line x1="87" y1="81" x2="87" y2="89" stroke="#3d352e" stroke-width="2"/>
+  <!-- 發光眼眶 -->
+  <circle cx="69" cy="64" r="6.5" fill="#241c1a"/>
+  <circle cx="69" cy="64" r="2.8" fill="#fb923c"/>
+  <circle cx="91" cy="64" r="6.5" fill="#241c1a"/>
+  <circle cx="91" cy="64" r="2.8" fill="#fb923c"/>
+  <polygon points="80,69 77,76 83,76" fill="#241c1a"/>
+  <!-- 古風清式官帽＋飄蕩黃色鎮魂道符 -->
+  <path d="M44 46 Q80 34 116 46 Q80 52 44 46 Z" fill="#23283d" stroke="#14111a" stroke-width="2.5"/>
+  <path d="M56 44 Q80 18 104 44 Z" fill="#2f3552" stroke="#14111a" stroke-width="2.5"/>
+  <circle cx="80" cy="24" r="5" fill="#e84b3c" stroke="#fde047" stroke-width="1.8"/>
+  <!-- 黃色鎮魂符紙 -->
+  <rect x="74" y="42" width="13" height="28" rx="2" fill="#fde047" stroke="#854d0e" stroke-width="2"/>
+  <path d="M77 48 L84 48 M80 46 L80 65 M77 56 L84 54 M77 62 L84 62" stroke="#dc2626" stroke-width="1.8" stroke-linecap="round"/>
+
+</svg>

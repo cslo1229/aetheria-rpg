@@ -1,0 +1,93 @@
+<svg xmlns="http://www.w3.org/2000/svg" width="160" height="180" viewBox="0 0 160 180">
+
+  
+  <defs>
+    <linearGradient id="skin" x1="0" y1="0" x2="0" y2="1">
+      <stop offset="0%" stop-color="#fff0dc"/>
+      <stop offset="100%" stop-color="#f6cba0"/>
+    </linearGradient>
+    <linearGradient id="gold" x1="0" y1="0" x2="1" y2="1">
+      <stop offset="0%" stop-color="#fff0a6"/>
+      <stop offset="50%" stop-color="#e8ad38"/>
+      <stop offset="100%" stop-color="#a86914"/>
+    </linearGradient>
+    <linearGradient id="steel" x1="0" y1="0" x2="1" y2="1">
+      <stop offset="0%" stop-color="#ffffff"/>
+      <stop offset="45%" stop-color="#cbd8e6"/>
+      <stop offset="100%" stop-color="#6b8099"/>
+    </linearGradient>
+    <linearGradient id="crimson" x1="0" y1="0" x2="0" y2="1">
+      <stop offset="0%" stop-color="#e84b3c"/>
+      <stop offset="100%" stop-color="#961c16"/>
+    </linearGradient>
+    <linearGradient id="royalBlue" x1="0" y1="0" x2="0" y2="1">
+      <stop offset="0%" stop-color="#4e95e8"/>
+      <stop offset="100%" stop-color="#1e4b8f"/>
+    </linearGradient>
+    <linearGradient id="jade" x1="0" y1="0" x2="0" y2="1">
+      <stop offset="0%" stop-color="#48c78e"/>
+      <stop offset="100%" stop-color="#196b4d"/>
+    </linearGradient>
+    <linearGradient id="leafGreen" x1="0" y1="0" x2="0" y2="1">
+      <stop offset="0%" stop-color="#6dd468"/>
+      <stop offset="100%" stop-color="#2b7a36"/>
+    </linearGradient>
+    <linearGradient id="darkCloth" x1="0" y1="0" x2="0" y2="1">
+      <stop offset="0%" stop-color="#424a6b"/>
+      <stop offset="100%" stop-color="#1f2338"/>
+    </linearGradient>
+    <linearGradient id="plumCloth" x1="0" y1="0" x2="0" y2="1">
+      <stop offset="0%" stop-color="#5d3a6e"/>
+      <stop offset="100%" stop-color="#2d193d"/>
+    </linearGradient>
+    <linearGradient id="whiteSilk" x1="0" y1="0" x2="0" y2="1">
+      <stop offset="0%" stop-color="#ffffff"/>
+      <stop offset="100%" stop-color="#e8dcc4"/>
+    </linearGradient>
+    <linearGradient id="pinkSilk" x1="0" y1="0" x2="0" y2="1">
+      <stop offset="0%" stop-color="#ffd6e7"/>
+      <stop offset="100%" stop-color="#f472b6"/>
+    </linearGradient>
+    <linearGradient id="wood" x1="0" y1="0" x2="1" y2="0">
+      <stop offset="0%" stop-color="#a86832"/>
+      <stop offset="100%" stop-color="#613514"/>
+    </linearGradient>
+  </defs>
+
+  <path d="M48 102 Q18 92 22 128 Q30 144 46 136" fill="none" stroke="#f7d57c" stroke-width="5.5" stroke-linecap="round"/>
+  <path d="M112 102 Q142 90 138 124" fill="none" stroke="#f7d57c" stroke-width="5" stroke-linecap="round"/>
+  <path d="M54 94 L106 94 L118 156 Q80 166 42 156 Z" fill="url(#royalBlue)" stroke="#1d2f54" stroke-width="2.8"/>
+  <path d="M68 94 L92 94 L98 158 L62 158 Z" fill="#6d4aff" stroke="#f7d57c" stroke-width="2"/>
+  <path d="M54 96 L80 116 L106 96" fill="none" stroke="url(#gold)" stroke-width="3.5"/>
+  <rect x="52" y="122" width="56" height="9" rx="3" fill="url(#gold)" stroke="#472414" stroke-width="2"/>
+  <path d="M54 98 L34 122 L52 132 L62 110 Z" fill="url(#royalBlue)" stroke="#1d2f54" stroke-width="2.4"/>
+  <path d="M106 98 L126 120 L110 130 L98 110 Z" fill="url(#royalBlue)" stroke="#1d2f54" stroke-width="2.4"/>
+  <g transform="translate(124, 108)">
+    <rect x="-3.5" y="-56" width="7" height="112" rx="3" fill="url(#wood)" stroke="#361c10" stroke-width="2.2"/>
+    <circle cx="0" cy="-64" r="15" fill="#a855f7" opacity="0.32"/>
+    <path d="M-11 -66 A12 12 0 1 0 11 -66 A8 8 0 1 1 -11 -66 Z" fill="url(#gold)" stroke="#5c350a" stroke-width="2"/>
+    <circle cx="0" cy="-64" r="7" fill="#7dd3fc" stroke="#ffffff" stroke-width="1.8"/>
+  </g>
+  
+    <ellipse cx="80" cy="64" rx="25.5" ry="24.5" fill="url(#skin)" stroke="#472414" stroke-width="2.7"/>
+    <ellipse cx="61" cy="73" rx="6" ry="3.2" fill="#ff8fa3" opacity="0.38"/>
+    <ellipse cx="99" cy="73" rx="6" ry="3.2" fill="#ff8fa3" opacity="0.38"/>
+    <ellipse cx="69" cy="64.5" rx="5.2" ry="6.1" fill="#2b1610"/>
+    <ellipse cx="69" cy="66" rx="3.9" ry="4.1" fill="#4f46e5"/>
+    <circle cx="67.5" cy="62" r="2.3" fill="#ffffff"/>
+    <circle cx="71" cy="68" r="1.1" fill="#ffffff"/>
+    <ellipse cx="92" cy="64.5" rx="5.2" ry="6.1" fill="#2b1610"/>
+    <ellipse cx="92" cy="66" rx="3.9" ry="4.1" fill="#4f46e5"/>
+    <circle cx="90.5" cy="62" r="2.3" fill="#ffffff"/>
+    <circle cx="94" cy="68" r="1.1" fill="#ffffff"/>
+    
+    <path d="M61 55 Q69 52 76 56" fill="none" stroke="#4b5563" stroke-width="2.8" stroke-linecap="round"/><path d="M85 56 Q92 52 100 55" fill="none" stroke="#4b5563" stroke-width="2.8" stroke-linecap="round"/>
+    <path d="M75 79 Q80 84 85 79" fill="none" stroke="#c95b5b" stroke-width="2.2" stroke-linecap="round"/>
+    
+    
+  <!-- 銀白帥氣短髮＋高束道冠 -->
+  <path d="M48 62 Q48 27 80 26 Q112 27 112 62 Q100 44 88 52 Q80 40 70 52 Q58 44 48 62 Z" fill="#e5eefc" stroke="#364156" stroke-width="2.6"/>
+  <path d="M66 28 L80 12 L94 28 Z" fill="url(#gold)" stroke="#5c350a" stroke-width="2.2"/>
+  <circle cx="80" cy="22" r="4" fill="#38bdf8" stroke="#ffffff" stroke-width="1.2"/>
+
+</svg>

@@ -1,0 +1,27 @@
+<svg xmlns="http://www.w3.org/2000/svg" width="240" height="240" viewBox="0 0 240 240">
+
+  <defs>
+    <radialGradient id="pineTop" cx="35%" cy="30%" r="68%">
+      <stop offset="0%" stop-color="#9be870"/>
+      <stop offset="55%" stop-color="#3da852"/>
+      <stop offset="100%" stop-color="#1b6132"/>
+    </radialGradient>
+    <radialGradient id="pineDeep" cx="40%" cy="35%" r="65%">
+      <stop offset="0%" stop-color="#6dd468"/>
+      <stop offset="60%" stop-color="#297d3f"/>
+      <stop offset="100%" stop-color="#134525"/>
+    </radialGradient>
+  </defs>
+  <path d="M102 222 Q108 188 110 134 L132 134 Q134 188 144 222 Q122 228 102 222 Z" fill="#7d4a28" stroke="#361c0e" stroke-width="3"/>
+  <!-- 分層青翠雲松冠 -->
+  <ellipse cx="70" cy="134" rx="54" ry="28" fill="url(#pineDeep)" stroke="#123d20" stroke-width="2.6"/>
+  <ellipse cx="170" cy="134" rx="54" ry="28" fill="url(#pineDeep)" stroke="#123d20" stroke-width="2.6"/>
+  <ellipse cx="120" cy="126" rx="66" ry="32" fill="url(#pineTop)" stroke="#123d20" stroke-width="2.6"/>
+  <ellipse cx="86" cy="92" rx="48" ry="26" fill="url(#pineTop)" stroke="#123d20" stroke-width="2.6"/>
+  <ellipse cx="154" cy="94" rx="48" ry="26" fill="url(#pineTop)" stroke="#123d20" stroke-width="2.6"/>
+  <ellipse cx="120" cy="60" rx="50" ry="28" fill="url(#pineTop)" stroke="#123d20" stroke-width="2.6"/>
+  <ellipse cx="106" cy="52" rx="18" ry="8" fill="#d9ffba" opacity="0.52"/>
+  <ellipse cx="84" cy="84" rx="14" ry="7" fill="#d9ffba" opacity="0.45"/>
+  <ellipse cx="116" cy="116" rx="20" ry="8" fill="#d9ffba" opacity="0.45"/>
+
+</svg>

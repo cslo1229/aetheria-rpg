@@ -1,0 +1,28 @@
+<svg xmlns="http://www.w3.org/2000/svg" width="170" height="110" viewBox="0 0 170 110">
+
+  <defs>
+    <radialGradient id="pondWater" cx="45%" cy="40%" r="60%">
+      <stop offset="0%" stop-color="#a7f3d0"/>
+      <stop offset="55%" stop-color="#2dd4bf"/>
+      <stop offset="100%" stop-color="#0f766e"/>
+    </radialGradient>
+  </defs>
+  <!-- 白玉石池邊 -->
+  <ellipse cx="85" cy="58" rx="78" ry="42" fill="#e8dec8" stroke="#6b573d" stroke-width="3"/>
+  <ellipse cx="85" cy="55" rx="68" ry="34" fill="url(#pondWater)" stroke="#0d5c54" stroke-width="2.2"/>
+  <!-- 荷葉 -->
+  <ellipse cx="54" cy="52" rx="18" ry="11" fill="#34d399" stroke="#14532d" stroke-width="2"/>
+  <ellipse cx="116" cy="60" rx="20" ry="12" fill="#22c55e" stroke="#14532d" stroke-width="2"/>
+  <ellipse cx="82" cy="70" rx="16" ry="9" fill="#4ade80" stroke="#14532d" stroke-width="2"/>
+  <!-- 粉紅盛開蓮花 -->
+  <g transform="translate(86, 46)">
+    <path d="M-16 0 Q0 -20 16 0 Q0 8 -16 0 Z" fill="#f9a8d4" stroke="#9d174d" stroke-width="1.8"/>
+    <path d="M-10 -2 Q0 -22 10 -2 Q0 6 -10 -2 Z" fill="#fff0f6" stroke="#be185d" stroke-width="1.6"/>
+    <circle cx="0" cy="-4" r="4" fill="#fde047"/>
+  </g>
+  <g transform="translate(52, 46) scale(0.75)">
+    <path d="M-15 0 Q0 -18 15 0 Q0 7 -15 0 Z" fill="#fbcfe8" stroke="#9d174d" stroke-width="2"/>
+    <circle cx="0" cy="-3" r="4" fill="#fde047"/>
+  </g>
+
+</svg>

@@ -1,0 +1,44 @@
+{
+  "rules": {
+    ".read": false,
+    ".write": false,
+    "rooms": {
+      "global_chat": {
+        ".read": "auth != null",
+        ".write": "auth != null",
+        ".indexOn": ["timestamp"],
+        "$msgId": {
+          ".validate": "!newData.exists() || (newData.hasChildren(['uid', 'name', 'text', 'timestamp']) && newData.child('uid').val() == auth.uid && newData.child('text').isString() && newData.child('text').val().length > 0 && newData.child('text').val().length <= 120)"
+        }
+      },
+      "$mapId": {
+        "players": {
+          ".read": "auth != null",
+          "$uid": {
+            ".write": "auth != null && auth.uid == $uid"
+          }
+        },
+        "monsters": {
+          ".read": "auth != null",
+          ".write": "auth != null"
+        },
+        "damage_queue": {
+          ".read": "auth != null",
+          ".write": "auth != null"
+        },
+        "kill_events": {
+          ".read": "auth != null",
+          ".write": "auth != null"
+        },
+        "vfx_events": {
+          ".read": "auth != null",
+          ".write": "auth != null"
+        },
+        "support_events": {
+          ".read": "auth != null",
+          ".write": "auth != null"
+        }
+      }
+    }
+  }
+}

@@ -1,0 +1,509 @@
+export type ClassId = 'warrior' | 'thief' | 'archer' | 'wizard' | 'priest';
+
+export type Gender = 'male' | 'female';
+
+export type StatKey = 'str' | 'dex' | 'int' | 'con';
+
+export type ProfessionKey = 'mining' | 'smithing';
+
+export type ZoneId = 'town' | 'wilderness';
+
+export type MapId = 'dawn_town' | 'frost_plains' | 'molten_abyss';
+
+export type SlotId = 1 | 2 | 3;
+
+export type NpcId = 'healer' | 'blacksmith' | 'merchant';
+
+export type MonsterRace = 'beast' | 'humanoid' | 'undead' | 'dragon' | 'elemental';
+
+export type SkillTier = 1 | 2 | 3 | 4 | 5;
+
+export type MonsterStatusType = 'poison' | 'burn' | 'slow' | 'stun' | 'weaken';
+
+export type PlayerBuffType =
+  | 'warCry'
+  | 'stealth'
+  | 'bladeDance'
+  | 'manaShield'
+  | 'holyBlessing'
+  | 'chilled'
+  | 'burning';
+
+export type GearSlot = 'helm' | 'armor' | 'accessory';
+export type GearRarity = 'common' | 'rare' | 'epic' | 'legendary';
+
+export type GearId =
+  | 'leather_hood'
+  | 'knight_helm'
+  | 'crown_of_dawn'
+  | 'frost_crown'
+  | 'dragonlord_helm'
+  | 'traveler_cloak'
+  | 'silver_plate'
+  | 'aether_mantle'
+  | 'glacier_mantle'
+  | 'inferno_dragon_cape'
+  | 'copper_ring'
+  | 'wind_amulet'
+  | 'lich_soul_gem'
+  | 'frost_heart_ring'
+  | 'abyssal_heart';
+
+export interface GearConfig {
+  id: GearId;
+  name: string;
+  slot: GearSlot;
+  rarity: GearRarity;
+  price: number;
+  color: number;
+  emissiveColor?: number;
+  visualStyle?: 'standard' | 'frost' | 'flame';
+  bonusHp: number;
+  bonusMp: number;
+  bonusDef: number;
+  bonusAtk: number;
+  bonusCrit: number; // e.g. 0.05 = +5%
+  description: string;
+}
+
+export interface QuestProgress {
+  progress: number;
+  claimed: boolean;
+}
+
+export interface PlayerStats {
+  str: number;
+  dex: number;
+  int: number;
+  con: number;
+}
+
+export interface DerivedStats {
+  maxHp: number;
+  maxMp: number;
+  physicalAttack: number;
+  magicAttack: number;
+  defense: number;
+  critChance: number; // 0 ~ 0.75
+  evasionChance: number; // 0 ~ 0.85
+  attackIntervalMs: number;
+  moveSpeed: number;
+  hpRegenPerSec: number;
+  mpRegenPerSec: number;
+}
+
+export interface SkillDefinition {
+  id: string;
+  classId: ClassId;
+  tier: SkillTier;
+  name: string;
+  shortName: string;
+  iconColor: number;
+  iconHex: string;
+  description: string;
+  unlockLevel: number;
+  maxLevel: number;
+  getMpCost: (level: number) => number;
+  getCooldownMs: (level: number) => number;
+  getSummary: (level: number) => string;
+}
+
+export interface ClassConfig {
+  id: ClassId;
+  name: string;
+  englishName: string;
+  title: string;
+  description: string;
+  accentColor: number;
+  accentHex: string;
+  textureKeys: Record<Gender, string>;
+  weaponType: 'sword' | 'dagger' | 'bow' | 'staff' | 'scepter';
+  primaryAttackType: 'physical' | 'magic';
+  isHolyClass?: boolean;
+  attackRange: number;
+  baseAttackIntervalMs: number;
+  baseMoveSpeed: number;
+  starterWeaponId: WeaponId;
+  baseStats: PlayerStats;
+  basicAttackName: string;
+  signatureSkillSummary: string;
+}
+
+export type MonsterId =
+  | 'slime'
+  | 'wolf'
+  | 'goblin'
+  | 'skeleton'
+  | 'boss_lich'
+  | 'ice_wolf'
+  | 'frost_giant'
+  | 'boss_frost_dragon'
+  | 'lava_lizard'
+  | 'flame_golem'
+  | 'boss_flame_dragon';
+
+export interface MonsterDropEntry {
+  itemId: ItemId;
+  chance: number;
+  minQty: number;
+  maxQty: number;
+}
+
+export interface MonsterConfig {
+  id: MonsterId;
+  name: string;
+  title?: string;
+  isBoss?: boolean;
+  race: MonsterRace;
+  level: number;
+  textureKey: string;
+  maxHp: number;
+  attack: number;
+  defense: number;
+  moveSpeed: number;
+  aggroRadius: number;
+  leashRadius: number;
+  attackRange: number;
+  attackCooldownMs: number;
+  respawnMs: number;
+  expReward: number;
+  goldMin: number;
+  goldMax: number;
+  bodyRadius: number;
+  onHitPlayerStatus?: {
+    type: 'chilled' | 'burning';
+    chance: number;
+    durationMs: number;
+  };
+  drops: MonsterDropEntry[];
+  gearDrops?: Array<{ gearId: GearId; chance: number }>;
+}
+
+export type WeaponId =
+  // Warrior
+  | 'rusty_sword'
+  | 'steel_blade'
+  | 'mythril_greatsword'
+  | 'froststeel_greatsword'
+  | 'dragonbane_blade'
+  // Thief
+  | 'iron_dagger'
+  | 'shadow_twinblades'
+  | 'venomfang_daggers'
+  | 'mithril_fangs'
+  | 'abyss_shadowblades'
+  // Archer
+  | 'training_bow'
+  | 'hunter_bow'
+  | 'windwhisper_bow'
+  | 'glacier_longbow'
+  | 'inferno_starbow'
+  // Wizard
+  | 'apprentice_staff'
+  | 'ruby_staff'
+  | 'starlight_staff'
+  | 'frostcrystal_staff'
+  | 'cataclysm_staff'
+  // Priest
+  | 'oak_scepter'
+  | 'silver_crozier'
+  | 'seraphic_scepter'
+  | 'aurora_scepter'
+  | 'celestial_dragon_scepter';
+
+export interface WeaponConfig {
+  id: WeaponId;
+  name: string;
+  classId: ClassId;
+  tier: 1 | 2 | 3 | 4 | 5;
+  baseAttack: number;
+  bonusStat?: Partial<PlayerStats>;
+  craftIronCost: number;
+  craftMithrilCost?: number;
+  craftCrystalCost?: number;
+  craftGoldCost: number;
+  requiredSmithingLevel: number;
+  description: string;
+  color: number;
+}
+
+export interface OwnedWeapon {
+  uid: string;
+  weaponId: WeaponId;
+  enhanceLevel: number;
+  bonusAttackFromSmithing: number;
+}
+
+export type ItemId =
+  | 'hp_potion'
+  | 'mp_potion'
+  | 'hp_potion_lg'
+  | 'mp_potion_lg'
+  | 'iron_ore'
+  | 'mithril_ore'
+  | 'dragon_crystal';
+
+export type OreItemId = 'iron_ore' | 'mithril_ore' | 'dragon_crystal';
+
+export interface ItemConfig {
+  id: ItemId;
+  name: string;
+  description: string;
+  textureKey: string;
+  healAmount?: number;
+  healPct?: number;
+  mpAmount?: number;
+  mpPct?: number;
+  color: number;
+}
+
+export interface ProfessionProgress {
+  level: number;
+  exp: number;
+}
+
+export interface InventoryData {
+  items: Record<ItemId, number>;
+  weapons: OwnedWeapon[];
+}
+
+export interface SaveData {
+  version: number;
+  slotId: SlotId;
+  characterName: string;
+  mapId: MapId;
+  classId: ClassId;
+  gender: Gender;
+  level: number;
+  exp: number;
+  hp: number;
+  mp: number;
+  statPoints: number;
+  skillPoints: number;
+  stats: PlayerStats;
+  skillLevels: Record<string, number>;
+  skillSlots: Array<string | null>; // length 5
+  gold: number;
+  equippedWeaponUid: string;
+  equippedGear: Record<GearSlot, GearId | null>;
+  ownedGear: GearId[];
+  quests: Record<string, QuestProgress>;
+  inventory: InventoryData;
+  professions: Record<ProfessionKey, ProfessionProgress>;
+  position: {
+    x: number;
+    y: number;
+  };
+  savedAt: string;
+}
+
+export interface SaveSlotStore {
+  storeVersion: 4;
+  activeSlotId: SlotId;
+  slots: Record<SlotId, SaveData | null>;
+}
+
+export interface SkillSlotSnapshot {
+  slotIndex: number;
+  skillId: string | null;
+  name: string;
+  shortName: string;
+  tier: number;
+  level: number;
+  iconColor: number;
+  mpCost: number;
+  cooldownRemainingMs: number;
+  cooldownTotalMs: number;
+  unlocked: boolean;
+}
+
+export interface ActiveBuffSnapshot {
+  type: PlayerBuffType;
+  label: string;
+  remainingSec: number;
+  color: string;
+}
+
+export interface BossHudSnapshot {
+  name: string;
+  title: string;
+  level: number;
+  hp: number;
+  maxHp: number;
+  castingLabel: string | null;
+}
+
+export interface MinimapSnapshot {
+  mapId: MapId;
+  mapName: string;
+  playerX: number;
+  playerY: number;
+  cameraYaw: number;
+  npcs: Array<{ id: NpcId; x: number; y: number }>;
+  monsters: Array<{ x: number; y: number; alive: boolean; isBoss: boolean }>;
+  ores: Array<{ x: number; y: number; available: boolean; oreType: OreItemId }>;
+  portals: Array<{ id: string; x: number; y: number }>;
+  remotePlayers: Array<{ uid: string; name: string; x: number; y: number }>;
+}
+
+export interface MultiplayerStatusSnapshot {
+  online: boolean;
+  isHost: boolean;
+  playerCount: number;
+  modeLabel: string;
+}
+
+export interface HudSnapshot {
+  slotId: SlotId;
+  characterName: string;
+  mapId: MapId;
+  mapName: string;
+  classId: ClassId;
+  gender: Gender;
+  className: string;
+  level: number;
+  exp: number;
+  expToNext: number;
+  hp: number;
+  maxHp: number;
+  mp: number;
+  maxMp: number;
+  gold: number;
+  zone: ZoneId;
+  zoneName: string;
+  statPoints: number;
+  skillPoints: number;
+  stats: PlayerStats;
+  derived: DerivedStats;
+  equippedWeapon: OwnedWeapon;
+  equippedGear: Record<GearSlot, GearId | null>;
+  ownedGear: GearId[];
+  quests: Record<string, QuestProgress>;
+  inventory: InventoryData;
+  professions: Record<ProfessionKey, ProfessionProgress>;
+  skillLevels: Record<string, number>;
+  skillSlots: SkillSlotSnapshot[];
+  activeBuffs: ActiveBuffSnapshot[];
+  activeBoss: BossHudSnapshot | null;
+  comboCount: number;
+  dayTimeLabel: string;
+  audioMuted: boolean;
+  recallCooldownMs: number;
+  recallTotalMs: number;
+  multiplayer: MultiplayerStatusSnapshot;
+  minimap: MinimapSnapshot;
+  nearbyPrompt: string | null;
+  miningProgress: number | null;
+}
+
+export interface CraftResult {
+  success: boolean;
+  message: string;
+  smithingLeveledUp?: boolean;
+}
+
+// ==================== Phase 4: Firebase Realtime Multiplayer Types ====================
+
+export interface NetworkPlayerState {
+  uid: string;
+  name: string;
+  classId: ClassId;
+  gender: Gender;
+  level: number;
+  x: number;
+  y: number;
+  rotY: number;
+  isMoving: boolean;
+  hp: number;
+  maxHp: number;
+  equippedGear: Record<GearSlot, GearId | null>;
+  updatedAt: number;
+}
+
+export interface NetworkMonsterState {
+  id: string;
+  x: number;
+  y: number;
+  hp: number;
+  maxHp: number;
+  state: 'IDLE' | 'CHASE' | 'ATTACK' | 'RETURN' | 'DEAD';
+  facingAngle: number;
+  alive: boolean;
+  statuses: MonsterStatusType[];
+  castingLabel: string | null;
+  castSeq: number;
+  castTx: number;
+  castTy: number;
+  castRadius: number;
+  castTheme: 'void' | 'frost' | 'flame';
+  castPattern?: number;
+  updatedAt: number;
+}
+
+export interface NetworkDamageEvent {
+  attackerUid: string;
+  monsterId: string;
+  rawAttack: number;
+  critChance: number;
+  multiplier: number;
+  sourceX: number;
+  sourceY: number;
+  knockbackForce?: number;
+  forceCrit?: boolean;
+  ignoreDefenseRatio?: number;
+  holyBonus?: boolean;
+  executeBonus?: boolean;
+  statusEffect?: {
+    type: MonsterStatusType;
+    durationMs: number;
+    tickDamage?: number;
+    strength?: number;
+  };
+  timestamp: number;
+}
+
+export interface NetworkKillEvent {
+  monsterId: string;
+  monsterConfigId: MonsterId;
+  x: number;
+  y: number;
+  participants: string[];
+  timestamp: number;
+}
+
+export interface NetworkVfxEvent {
+  uid: string;
+  skillId: string;
+  x: number;
+  y: number;
+  angle: number;
+  color: number;
+  targetX?: number;
+  targetY?: number;
+  timestamp: number;
+}
+
+export interface NetworkSupportEvent {
+  uid: string;
+  casterName: string;
+  kind: 'heal' | 'blessing';
+  x: number;
+  y: number;
+  radius: number;
+  amount: number; // heal amount or buff level
+  durationMs?: number;
+  timestamp: number;
+}
+
+export interface ChatMessage {
+  id: string;
+  uid: string;
+  name: string;
+  className: string;
+  mapId: MapId;
+  mapName: string;
+  text: string;
+  timestamp: number;
+  isLocalOffline?: boolean;
+}
+

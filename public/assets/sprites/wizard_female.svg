@@ -1,0 +1,96 @@
+<svg xmlns="http://www.w3.org/2000/svg" width="160" height="180" viewBox="0 0 160 180">
+
+  
+  <defs>
+    <linearGradient id="skin" x1="0" y1="0" x2="0" y2="1">
+      <stop offset="0%" stop-color="#fff0dc"/>
+      <stop offset="100%" stop-color="#f6cba0"/>
+    </linearGradient>
+    <linearGradient id="gold" x1="0" y1="0" x2="1" y2="1">
+      <stop offset="0%" stop-color="#fff0a6"/>
+      <stop offset="50%" stop-color="#e8ad38"/>
+      <stop offset="100%" stop-color="#a86914"/>
+    </linearGradient>
+    <linearGradient id="steel" x1="0" y1="0" x2="1" y2="1">
+      <stop offset="0%" stop-color="#ffffff"/>
+      <stop offset="45%" stop-color="#cbd8e6"/>
+      <stop offset="100%" stop-color="#6b8099"/>
+    </linearGradient>
+    <linearGradient id="crimson" x1="0" y1="0" x2="0" y2="1">
+      <stop offset="0%" stop-color="#e84b3c"/>
+      <stop offset="100%" stop-color="#961c16"/>
+    </linearGradient>
+    <linearGradient id="royalBlue" x1="0" y1="0" x2="0" y2="1">
+      <stop offset="0%" stop-color="#4e95e8"/>
+      <stop offset="100%" stop-color="#1e4b8f"/>
+    </linearGradient>
+    <linearGradient id="jade" x1="0" y1="0" x2="0" y2="1">
+      <stop offset="0%" stop-color="#48c78e"/>
+      <stop offset="100%" stop-color="#196b4d"/>
+    </linearGradient>
+    <linearGradient id="leafGreen" x1="0" y1="0" x2="0" y2="1">
+      <stop offset="0%" stop-color="#6dd468"/>
+      <stop offset="100%" stop-color="#2b7a36"/>
+    </linearGradient>
+    <linearGradient id="darkCloth" x1="0" y1="0" x2="0" y2="1">
+      <stop offset="0%" stop-color="#424a6b"/>
+      <stop offset="100%" stop-color="#1f2338"/>
+    </linearGradient>
+    <linearGradient id="plumCloth" x1="0" y1="0" x2="0" y2="1">
+      <stop offset="0%" stop-color="#5d3a6e"/>
+      <stop offset="100%" stop-color="#2d193d"/>
+    </linearGradient>
+    <linearGradient id="whiteSilk" x1="0" y1="0" x2="0" y2="1">
+      <stop offset="0%" stop-color="#ffffff"/>
+      <stop offset="100%" stop-color="#e8dcc4"/>
+    </linearGradient>
+    <linearGradient id="pinkSilk" x1="0" y1="0" x2="0" y2="1">
+      <stop offset="0%" stop-color="#ffd6e7"/>
+      <stop offset="100%" stop-color="#f472b6"/>
+    </linearGradient>
+    <linearGradient id="wood" x1="0" y1="0" x2="1" y2="0">
+      <stop offset="0%" stop-color="#a86832"/>
+      <stop offset="100%" stop-color="#613514"/>
+    </linearGradient>
+  </defs>
+
+  <path d="M48 102 Q18 90 22 130 Q30 146 46 136" fill="none" stroke="#c4b5fd" stroke-width="6" stroke-linecap="round"/>
+  <path d="M112 102 Q142 90 138 128" fill="none" stroke="#c4b5fd" stroke-width="5.5" stroke-linecap="round"/>
+  <!-- 飄逸銀紫長髮底層 -->
+  <path d="M44 52 Q30 100 44 138 L116 138 Q130 100 116 52 Z" fill="#dcd3f7" stroke="#43386b" stroke-width="2.5"/>
+  <!-- 藍紫星月女法師長袍 -->
+  <path d="M54 94 L106 94 L120 158 Q80 168 40 158 Z" fill="#6366f1" stroke="#2e1065" stroke-width="2.8"/>
+  <path d="M66 94 L94 94 L100 160 L60 160 Z" fill="url(#whiteSilk)" stroke="#c084fc" stroke-width="2"/>
+  <rect x="52" y="118" width="56" height="9" rx="4" fill="url(#gold)" stroke="#472414" stroke-width="2"/>
+  <circle cx="80" cy="122.5" r="5" fill="#a855f7" stroke="#fff0a6" stroke-width="1.6"/>
+  <path d="M54 98 L34 122 L52 132 L62 110 Z" fill="#818cf8" stroke="#2e1065" stroke-width="2.3"/>
+  <path d="M106 98 L126 120 L110 130 L98 110 Z" fill="#818cf8" stroke="#2e1065" stroke-width="2.3"/>
+  <g transform="translate(124, 108)">
+    <rect x="-3.5" y="-56" width="7" height="112" rx="3" fill="url(#wood)" stroke="#361c10" stroke-width="2.2"/>
+    <circle cx="0" cy="-64" r="16" fill="#c084fc" opacity="0.35"/>
+    <path d="M-11 -66 A12 12 0 1 0 11 -66 A8 8 0 1 1 -11 -66 Z" fill="url(#gold)" stroke="#5c350a" stroke-width="2"/>
+    <circle cx="0" cy="-64" r="7" fill="#f0abfc" stroke="#ffffff" stroke-width="1.8"/>
+  </g>
+  
+    <ellipse cx="80" cy="64" rx="25.5" ry="24.5" fill="url(#skin)" stroke="#472414" stroke-width="2.7"/>
+    <ellipse cx="61" cy="73" rx="6" ry="3.2" fill="#ff8fa3" opacity="0.58"/>
+    <ellipse cx="99" cy="73" rx="6" ry="3.2" fill="#ff8fa3" opacity="0.58"/>
+    <ellipse cx="69" cy="64.5" rx="5.2" ry="7.2" fill="#2b1610"/>
+    <ellipse cx="69" cy="66" rx="3.9" ry="5.2" fill="#9333ea"/>
+    <circle cx="67.5" cy="62" r="2.3" fill="#ffffff"/>
+    <circle cx="71" cy="68" r="1.1" fill="#ffffff"/>
+    <ellipse cx="92" cy="64.5" rx="5.2" ry="7.2" fill="#2b1610"/>
+    <ellipse cx="92" cy="66" rx="3.9" ry="5.2" fill="#9333ea"/>
+    <circle cx="90.5" cy="62" r="2.3" fill="#ffffff"/>
+    <circle cx="94" cy="68" r="1.1" fill="#ffffff"/>
+    <path d="M62 60 Q68 56 74 59" fill="none" stroke="#2b1610" stroke-width="2.6" stroke-linecap="round"/><path d="M87 59 Q93 56 99 60" fill="none" stroke="#2b1610" stroke-width="2.6" stroke-linecap="round"/><line x1="62" y1="60" x2="59" y2="57" stroke="#2b1610" stroke-width="2" stroke-linecap="round"/><line x1="99" y1="60" x2="102" y2="57" stroke="#2b1610" stroke-width="2" stroke-linecap="round"/>
+    <path d="M63 53 Q69 50 75 53" fill="none" stroke="#5b4d8a" stroke-width="1.9" stroke-linecap="round"/><path d="M86 53 Q92 50 98 53" fill="none" stroke="#5b4d8a" stroke-width="1.9" stroke-linecap="round"/>
+    <path d="M75 79 Q80 84 85 79" fill="none" stroke="#c95b5b" stroke-width="2.2" stroke-linecap="round"/>
+    
+    
+  <path d="M48 64 Q48 28 80 26 Q112 28 112 64 Q101 46 89 53 Q80 42 70 53 Q58 46 48 64 Z" fill="#ebe5ff" stroke="#43386b" stroke-width="2.6"/>
+  <!-- 精緻星月金簪與側花飾 -->
+  <circle cx="58" cy="35" r="6" fill="#a855f7" stroke="#fff0a6" stroke-width="1.8"/>
+  <path d="M74 28 Q80 14 86 28 Q80 24 74 28 Z" fill="url(#gold)" stroke="#5c350a" stroke-width="1.8"/>
+
+</svg>

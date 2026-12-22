@@ -1,0 +1,31 @@
+<svg xmlns="http://www.w3.org/2000/svg" width="160" height="144" viewBox="0 0 160 144">
+
+  <defs>
+    <radialGradient id="jelly" cx="38%" cy="30%" r="65%">
+      <stop offset="0%" stop-color="#c9ff9e"/>
+      <stop offset="45%" stop-color="#52d64b"/>
+      <stop offset="100%" stop-color="#1c8c33"/>
+    </radialGradient>
+  </defs>
+  <!-- 頭頂可愛雙嫩芽葉子 -->
+  <path d="M80 46 Q80 26 78 22" fill="none" stroke="#1e6b29" stroke-width="3.5" stroke-linecap="round"/>
+  <path d="M78 28 Q58 14 54 30 Q66 38 78 30 Z" fill="#7be84a" stroke="#1e5e26" stroke-width="2.4"/>
+  <path d="M80 28 Q100 12 106 28 Q94 38 80 30 Z" fill="#5fd138" stroke="#1e5e26" stroke-width="2.4"/>
+  <!-- Q彈水滴狀果凍主體 -->
+  <path d="M22 102 Q20 50 80 44 Q140 50 138 102 Q138 128 80 130 Q22 128 22 102 Z" fill="url(#jelly)" stroke="#165922" stroke-width="3.4"/>
+  <!-- 內部微亮氣泡與大光澤 -->
+  <ellipse cx="56" cy="68" rx="16" ry="9" transform="rotate(-20 56 68)" fill="#ffffff" opacity="0.72"/>
+  <circle cx="44" cy="82" r="4.5" fill="#ffffff" opacity="0.65"/>
+  <circle cx="114" cy="96" r="5" fill="#d9ffc4" opacity="0.45"/>
+  <!-- 可愛閃亮大眼睛與紅腮 -->
+  <ellipse cx="60" cy="90" rx="7.5" ry="9.5" fill="#172e19"/>
+  <circle cx="57.5" cy="86" r="3" fill="#ffffff"/>
+  <circle cx="62.5" cy="93" r="1.4" fill="#ffffff"/>
+  <ellipse cx="100" cy="90" rx="7.5" ry="9.5" fill="#172e19"/>
+  <circle cx="97.5" cy="86" r="3" fill="#ffffff"/>
+  <circle cx="102.5" cy="93" r="1.4" fill="#ffffff"/>
+  <ellipse cx="46" cy="100" rx="7" ry="4" fill="#ff7d93" opacity="0.52"/>
+  <ellipse cx="114" cy="100" rx="7" ry="4" fill="#ff7d93" opacity="0.52"/>
+  <path d="M73 98 Q80 106 87 98" fill="none" stroke="#13451b" stroke-width="3" stroke-linecap="round"/>
+
+</svg>
