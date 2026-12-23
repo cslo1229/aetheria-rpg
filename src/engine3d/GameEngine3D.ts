@@ -375,6 +375,8 @@ export class GameEngine3D {
     this.isPlaying = false;
     this.isModalOpen = false;
     this.isChatFocused = false;
+    this.towerRun.active = false;
+    this.towerRun.clearingCountdownMs = null;
 
     // 回到主選單固定渲染明亮的晨光鎮背景
     if (this.currentMapId !== 'dawn_town') {
@@ -1861,7 +1863,7 @@ export class GameEngine3D {
     this.skillSystem.reset();
     this.vfx.clear();
     this.onClearOverlay?.();
-    this.unloadAllMapEntities(true);
+    this.unloadAllMapEntities(false);
 
     // 魔塔為單人副本：離開多人房間避免干擾
     this.multiplayer.disconnectAll(true);
@@ -1877,6 +1879,12 @@ export class GameEngine3D {
     this.player.setPosition(TOWER_ARENA_CENTER.x, TOWER_ARENA_CENTER.y + 180);
     this.player.stopMovement();
     this.player.fullHeal();
+    this.player.model.syncTransform(this.player.x, this.player.y, this.player.facingAngle, 16);
+    this.cameraController.snapToTarget(
+      this.player.x * WORLD_SCALE,
+      getTerrainHeight(this.player.x, this.player.y, 'endless_tower'),
+      this.player.y * WORLD_SCALE,
+    );
 
     this.towerRun = {
       active: true,
@@ -1891,6 +1899,8 @@ export class GameEngine3D {
 
     this.audio.playSfx('portal');
     this.spawnTowerFloor(floor);
+    this.vfx.spawnHolyPillar(this.player.x, this.player.y, 58, 0xa855f7, 720);
+    this.vfx.spawnRingWave(this.player.x, this.player.y, 120, 0xc084fc, 460);
     this.emitToast(
       `⚔ 進入無盡魔塔第 ${floor} 層！限時 90 秒清光魔物，每 5 層頭目必掉全職業神裝！`,
       '#c084fc',
@@ -1911,6 +1921,12 @@ export class GameEngine3D {
 
     this.player.setPosition(cx, cy + 175);
     this.player.stopMovement();
+    this.player.model.syncTransform(this.player.x, this.player.y, -Math.PI / 2, 16);
+    this.cameraController.snapToTarget(
+      this.player.x * WORLD_SCALE,
+      getTerrainHeight(this.player.x, this.player.y, 'endless_tower'),
+      this.player.y * WORLD_SCALE,
+    );
 
     if (isBoss) {
       const cycle = (Math.floor(floor / 5) - 1) % 3;
