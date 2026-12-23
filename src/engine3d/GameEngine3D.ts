@@ -171,6 +171,19 @@ export class GameEngine3D {
   private raycaster = new THREE.Raycaster();
   private groundPlane = new THREE.Plane(new THREE.Vector3(0, 1, 0), 0);
 
+  // 經典 RO／龍族風格：電腦滑鼠左鍵點地移動、點怪鎖定自動普攻、點 NPC／礦脈／傳送陣自動互動
+  private clickMoveTarget: { x: number; y: number } | null = null;
+  private lockedMonster: Monster3D | null = null;
+  private pendingInteractTarget:
+    | { kind: 'npc'; target: Npc3D }
+    | { kind: 'portal'; target: Portal3D }
+    | { kind: 'ore'; target: ResourceNode3D }
+    | null = null;
+  private autoMoveStuckMs = 0;
+  private lastAutoMoveDist = Infinity;
+  private lastHoverPickMs = 0;
+  private hoverCursorMode: 'default' | 'attack' | 'interact' = 'default';
+
   private onFrameOverlay?: (data: ProjectedWorldEntities) => void;
   private onReturnMenu?: () => void;
   private onClearOverlay?: () => void;
@@ -517,6 +530,155 @@ export class GameEngine3D {
     this.nearbyNpc = null;
     this.nearbyPortal = null;
     this.nearbyNode = null;
+    this.clearClickActions(true);
+    this.setCanvasCursor('default');
+  }
+
+  private clearClickActions(clearLock = true): void {
+    this.clickMoveTarget = null;
+    this.pendingInteractTarget = null;
+    this.autoMoveStuckMs = 0;
+    this.lastAutoMoveDist = Infinity;
+    if (clearLock) {
+      this.lockedMonster = null;
+      this.vfx.updateTargetLockRing(null, 0);
+    }
+  }
+
+  private setCanvasCursor(mode: 'default' | 'attack' | 'interact'): void {
+    if (this.hoverCursorMode === mode) return;
+    this.hoverCursorMode = mode;
+    const el = this.renderer.domElement;
+    el.classList.toggle('cursor-attack', mode === 'attack');
+    el.classList.toggle('cursor-interact', mode === 'interact');
+  }
+
+  private pickWorldTarget(
+    clientX: number,
+    clientY: number,
+  ):
+    | { kind: 'monster'; monster: Monster3D }
+    | { kind: 'npc'; npc: Npc3D }
+    | { kind: 'portal'; portal: Portal3D }
+    | { kind: 'ore'; ore: ResourceNode3D }
+    | { kind: 'ground'; x: number; y: number }
+    | null {
+    if (!this.player) return null;
+    const rect = this.renderer.domElement.getBoundingClientRect();
+    if (rect.width <= 0 || rect.height <= 0) return null;
+
+    const ndc = new THREE.Vector2(
+      ((clientX - rect.left) / rect.width) * 2 - 1,
+      -((clientY - rect.top) / rect.height) * 2 + 1,
+    );
+    this.raycaster.setFromCamera(ndc, this.cameraController.camera);
+
+    // 先求地形平面交點（並依目標地形高度修正一次，斜坡地形更精準）
+    const baseTerrainY = getTerrainHeight(this.player.x, this.player.y, this.currentMapId);
+    this.groundPlane.constant = -baseTerrainY;
+    const hitPoint = new THREE.Vector3();
+    let hasGround = false;
+    let groundX = this.player.x;
+    let groundY = this.player.y;
+    if (this.raycaster.ray.intersectPlane(this.groundPlane, hitPoint)) {
+      groundX = hitPoint.x / WORLD_SCALE;
+      groundY = hitPoint.z / WORLD_SCALE;
+      const refinedY = getTerrainHeight(groundX, groundY, this.currentMapId);
+      if (Math.abs(refinedY - baseTerrainY) > 0.08) {
+        this.groundPlane.constant = -refinedY;
+        if (this.raycaster.ray.intersectPlane(this.groundPlane, hitPoint)) {
+          groundX = hitPoint.x / WORLD_SCALE;
+          groundY = hitPoint.z / WORLD_SCALE;
+        }
+      }
+      hasGround = true;
+    }
+
+    // 1. 優先 Raycast 存活中的怪物／Boss 3D 模型
+    let bestMonster: Monster3D | null = null;
+    let bestMonsterRayDist = Infinity;
+    for (const m of this.monsters) {
+      if (!m.isAlive()) continue;
+      const hits = this.raycaster.intersectObject(m.model.group, true);
+      if (hits.length > 0 && hits[0].distance < bestMonsterRayDist) {
+        bestMonsterRayDist = hits[0].distance;
+        bestMonster = m;
+      }
+    }
+    if (bestMonster) {
+      return { kind: 'monster', monster: bestMonster };
+    }
+
+    // 2. Raycast 城鎮 NPC、傳送陣與可採集礦脈
+    type InterPick =
+      | { kind: 'npc'; npc: Npc3D; dist: number }
+      | { kind: 'portal'; portal: Portal3D; dist: number }
+      | { kind: 'ore'; ore: ResourceNode3D; dist: number };
+    let bestInter: InterPick | null = null;
+
+    for (const npc of this.npcs) {
+      const hits = this.raycaster.intersectObject(npc.model.group, true);
+      if (hits.length > 0 && (!bestInter || hits[0].distance < bestInter.dist)) {
+        bestInter = { kind: 'npc', npc, dist: hits[0].distance };
+      }
+    }
+    for (const portal of this.portals) {
+      const hits = this.raycaster.intersectObject(portal.group, true);
+      if (hits.length > 0 && (!bestInter || hits[0].distance < bestInter.dist)) {
+        bestInter = { kind: 'portal', portal, dist: hits[0].distance };
+      }
+    }
+    for (const ore of this.resourceNodes) {
+      if (!ore.isAvailable()) continue;
+      const hits = this.raycaster.intersectObject(ore.group, true);
+      if (hits.length > 0 && (!bestInter || hits[0].distance < bestInter.dist)) {
+        bestInter = { kind: 'ore', ore, dist: hits[0].distance };
+      }
+    }
+    if (bestInter) {
+      if (bestInter.kind === 'npc') return { kind: 'npc', npc: bestInter.npc };
+      if (bestInter.kind === 'portal') return { kind: 'portal', portal: bestInter.portal };
+      return { kind: 'ore', ore: bestInter.ore };
+    }
+
+    if (!hasGround) return null;
+
+    // 3. 寬鬆點選容錯：方便快速點到移動中的史萊姆／狼或細小物件
+    let nearMonster: Monster3D | null = null;
+    let nearMonsterDist = Infinity;
+    for (const m of this.monsters) {
+      if (!m.isAlive()) continue;
+      const d = Math.hypot(m.x - groundX, m.y - groundY);
+      const pickRad = Math.max(54, m.config.bodyRadius * 2.1);
+      if (d <= pickRad && d < nearMonsterDist) {
+        nearMonsterDist = d;
+        nearMonster = m;
+      }
+    }
+    if (nearMonster) return { kind: 'monster', monster: nearMonster };
+
+    for (const npc of this.npcs) {
+      if (Math.hypot(npc.x - groundX, npc.y - groundY) <= 58) {
+        return { kind: 'npc', npc };
+      }
+    }
+    for (const portal of this.portals) {
+      if (Math.hypot(portal.x - groundX, portal.y - groundY) <= 68) {
+        return { kind: 'portal', portal };
+      }
+    }
+    for (const ore of this.resourceNodes) {
+      if (ore.isAvailable() && Math.hypot(ore.x - groundX, ore.y - groundY) <= 56) {
+        return { kind: 'ore', ore };
+      }
+    }
+
+    // 4. 點擊地面 → 移動目標
+    return {
+      kind: 'ground',
+      x: clamp(groundX, 65, WORLD_WIDTH - 65),
+      y: clamp(groundY, 65, WORLD_HEIGHT - 65),
+    };
   }
 
   public getCurrentSaveSnapshot(): SaveData | null {
@@ -567,6 +729,10 @@ export class GameEngine3D {
         EventBus.emit(GAME_EVENTS.TOGGLE_PARTY_PANEL);
         return;
       }
+      if (code === 'KeyH') {
+        EventBus.emit(GAME_EVENTS.TOGGLE_PC_GUIDE);
+        return;
+      }
       if (code === 'Escape' && this.isModalOpen) {
         EventBus.emit(GAME_EVENTS.CLOSE_MODALS);
         return;
@@ -600,29 +766,111 @@ export class GameEngine3D {
       this.keysDown.clear();
     });
 
+    // 電腦端經典《RO／龍族》風格滑鼠左鍵點控（自動排除 HTML UI 與手機觸控）
     this.renderer.domElement.addEventListener('pointerdown', (e: PointerEvent) => {
       this.audio.unlock();
-      if (!this.isPlaying || this.isModalOpen || !this.player) return;
+      if (!this.isPlaying || this.isModalOpen || this.isChatFocused || !this.player) return;
       if (e.pointerType === 'touch') return;
       if (e.button !== 0) return;
+      if (e.target !== this.renderer.domElement) return;
 
-      const rect = this.renderer.domElement.getBoundingClientRect();
-      const ndc = new THREE.Vector2(
-        ((e.clientX - rect.left) / rect.width) * 2 - 1,
-        -((e.clientY - rect.top) / rect.height) * 2 + 1,
-      );
-      this.raycaster.setFromCamera(ndc, this.cameraController.camera);
-      const terrainY = getTerrainHeight(this.player.x, this.player.y);
-      this.groundPlane.constant = -terrainY;
-      const hitPoint = new THREE.Vector3();
-      if (this.raycaster.ray.intersectPlane(this.groundPlane, hitPoint)) {
-        const hitLogicX = hitPoint.x / WORLD_SCALE;
-        const hitLogicY = hitPoint.z / WORLD_SCALE;
-        const angle = Math.atan2(hitLogicY - this.player.y, hitLogicX - this.player.x);
-        this.performBasicAttack(angle);
-      } else {
-        this.performBasicAttack(this.getAutoAimAngle());
+      const picked = this.pickWorldTarget(e.clientX, e.clientY);
+      if (!picked) return;
+
+      if (picked.kind === 'monster') {
+        if (this.miningSystem.isMining()) this.miningSystem.cancel();
+        this.clickMoveTarget = null;
+        this.pendingInteractTarget = null;
+        this.lockedMonster = picked.monster;
+        this.autoMoveStuckMs = 0;
+        this.lastAutoMoveDist = Infinity;
+        this.vfx.updateTargetLockRing(
+          {
+            x: picked.monster.x,
+            y: picked.monster.y,
+            bodyRadius: picked.monster.config.bodyRadius,
+          },
+          0,
+        );
+        // 若目標已在射程內立即揮擊一次，反應零延遲
+        const dist = Math.hypot(picked.monster.x - this.player.x, picked.monster.y - this.player.y);
+        const effRange = Math.max(58, this.player.classConfig.attackRange + picked.monster.config.bodyRadius - 8);
+        if (dist <= effRange) {
+          this.player.stopMovement();
+          const ang = Math.atan2(picked.monster.y - this.player.y, picked.monster.x - this.player.x);
+          this.performBasicAttack(ang);
+        }
+        return;
       }
+
+      if (picked.kind === 'npc') {
+        if (this.miningSystem.isMining()) this.miningSystem.cancel();
+        this.clearClickActions(true);
+        const dist = Math.hypot(picked.npc.x - this.player.x, picked.npc.y - this.player.y);
+        if (dist <= 105) {
+          this.triggerInteractWithNpc(picked.npc);
+        } else {
+          this.pendingInteractTarget = { kind: 'npc', target: picked.npc };
+          this.vfx.spawnClickMoveMarker(picked.npc.x, picked.npc.y);
+        }
+        return;
+      }
+
+      if (picked.kind === 'portal') {
+        if (this.miningSystem.isMining()) this.miningSystem.cancel();
+        this.clearClickActions(true);
+        const dist = Math.hypot(picked.portal.x - this.player.x, picked.portal.y - this.player.y);
+        if (dist <= 112) {
+          this.triggerInteractWithPortal(picked.portal);
+        } else {
+          this.pendingInteractTarget = { kind: 'portal', target: picked.portal };
+          this.vfx.spawnClickMoveMarker(picked.portal.x, picked.portal.y);
+        }
+        return;
+      }
+
+      if (picked.kind === 'ore') {
+        this.clearClickActions(true);
+        const dist = Math.hypot(picked.ore.x - this.player.x, picked.ore.y - this.player.y);
+        if (dist <= 96) {
+          this.triggerInteractWithOre(picked.ore);
+        } else {
+          if (this.miningSystem.isMining()) this.miningSystem.cancel();
+          this.pendingInteractTarget = { kind: 'ore', target: picked.ore };
+          this.vfx.spawnClickMoveMarker(picked.ore.x, picked.ore.y);
+        }
+        return;
+      }
+
+      // 點擊地面：播放 0.5 秒金色擴散光圈並自動移動過去
+      if (this.miningSystem.isMining()) this.miningSystem.cancel();
+      this.clearClickActions(true);
+      this.clickMoveTarget = { x: picked.x, y: picked.y };
+      this.vfx.spawnClickMoveMarker(picked.x, picked.y);
+    });
+
+    // 電腦端滑鼠懸停回饋：移至怪物顯示劍游標、移至 NPC／礦脈／傳送陣顯示互動手掌游標
+    this.renderer.domElement.addEventListener('pointermove', (e: PointerEvent) => {
+      if (!this.isPlaying || this.isModalOpen || !this.player || e.pointerType === 'touch') {
+        this.setCanvasCursor('default');
+        return;
+      }
+      const now = performance.now();
+      if (now - this.lastHoverPickMs < 55) return;
+      this.lastHoverPickMs = now;
+
+      const picked = this.pickWorldTarget(e.clientX, e.clientY);
+      if (!picked || picked.kind === 'ground') {
+        this.setCanvasCursor('default');
+      } else if (picked.kind === 'monster') {
+        this.setCanvasCursor('attack');
+      } else {
+        this.setCanvasCursor('interact');
+      }
+    });
+
+    this.renderer.domElement.addEventListener('pointerleave', () => {
+      this.setCanvasCursor('default');
     });
   }
 
@@ -637,9 +885,13 @@ export class GameEngine3D {
     EventBus.on(GAME_EVENTS.UI_MODAL_STATE, (payload: unknown) => {
       const { open } = payload as { open: boolean };
       this.isModalOpen = open;
-      if (open && this.player) {
-        this.player.stopMovement();
-        this.miningSystem.cancel();
+      if (open) {
+        this.clearClickActions(true);
+        this.setCanvasCursor('default');
+        if (this.player) {
+          this.player.stopMovement();
+          this.miningSystem.cancel();
+        }
       }
     });
 
@@ -2705,57 +2957,69 @@ export class GameEngine3D {
     this.emitHudSnapshot();
   }
 
+  private triggerInteractWithNpc(npc: Npc3D): void {
+    if (!this.player) return;
+    if (npc.id === 'healer') {
+      this.player.fullHeal();
+      this.audio.playSfx('heal');
+      this.saveProgressSilent(true);
+      this.emitToast('治療師艾琳為你完全回復了 HP 與 MP！', '#5eead4');
+      this.emitHudSnapshot();
+    } else if (npc.id === 'blacksmith') {
+      this.player.stopMovement();
+      EventBus.emit(GAME_EVENTS.OPEN_BLACKSMITH);
+    } else if (npc.id === 'merchant') {
+      this.player.stopMovement();
+      EventBus.emit(GAME_EVENTS.OPEN_SHOP);
+    } else if (npc.id === 'glory_monument') {
+      this.player.stopMovement();
+      EventBus.emit(GAME_EVENTS.OPEN_LEADERBOARD);
+    } else if (npc.id === 'shared_stash') {
+      this.player.stopMovement();
+      EventBus.emit(GAME_EVENTS.OPEN_SHARED_STASH);
+    }
+  }
+
+  private triggerInteractWithPortal(portal: Portal3D): void {
+    if (!this.player) return;
+    this.player.stopMovement();
+    this.audio.playSfx('portal');
+    if (portal.placement.theme === 'tower') {
+      EventBus.emit(GAME_EVENTS.OPEN_TOWER_ENTRY);
+    } else {
+      EventBus.emit(GAME_EVENTS.OPEN_PORTAL);
+    }
+  }
+
+  private triggerInteractWithOre(node: ResourceNode3D): void {
+    if (!this.player || !node.isAvailable()) return;
+    if (!this.miningSystem.isMining()) {
+      const started = this.miningSystem.startMining(
+        node,
+        this.player.x,
+        this.player.y,
+        this.player.state.professions.mining.level,
+      );
+      if (started) {
+        this.audio.playSfx('mine');
+        this.player.stopMovement();
+        this.emitHudSnapshot();
+      }
+    }
+  }
+
   private handleInteract(): void {
     if (!this.player) return;
-
     if (this.nearbyNpc) {
-      if (this.nearbyNpc.id === 'healer') {
-        this.player.fullHeal();
-        this.audio.playSfx('heal');
-        this.saveProgressSilent(true);
-        this.emitToast('治療師艾琳為你完全回復了 HP 與 MP！', '#5eead4');
-        this.emitHudSnapshot();
-      } else if (this.nearbyNpc.id === 'blacksmith') {
-        this.player.stopMovement();
-        EventBus.emit(GAME_EVENTS.OPEN_BLACKSMITH);
-      } else if (this.nearbyNpc.id === 'merchant') {
-        this.player.stopMovement();
-        EventBus.emit(GAME_EVENTS.OPEN_SHOP);
-      } else if (this.nearbyNpc.id === 'glory_monument') {
-        this.player.stopMovement();
-        EventBus.emit(GAME_EVENTS.OPEN_LEADERBOARD);
-      } else if (this.nearbyNpc.id === 'shared_stash') {
-        this.player.stopMovement();
-        EventBus.emit(GAME_EVENTS.OPEN_SHARED_STASH);
-      }
+      this.triggerInteractWithNpc(this.nearbyNpc);
       return;
     }
-
     if (this.nearbyPortal) {
-      this.player.stopMovement();
-      this.audio.playSfx('portal');
-      if (this.nearbyPortal.placement.theme === 'tower') {
-        EventBus.emit(GAME_EVENTS.OPEN_TOWER_ENTRY);
-      } else {
-        EventBus.emit(GAME_EVENTS.OPEN_PORTAL);
-      }
+      this.triggerInteractWithPortal(this.nearbyPortal);
       return;
     }
-
     if (this.nearbyNode && this.nearbyNode.isAvailable()) {
-      if (!this.miningSystem.isMining()) {
-        const started = this.miningSystem.startMining(
-          this.nearbyNode,
-          this.player.x,
-          this.player.y,
-          this.player.state.professions.mining.level,
-        );
-        if (started) {
-          this.audio.playSfx('mine');
-          this.player.stopMovement();
-          this.emitHudSnapshot();
-        }
-      }
+      this.triggerInteractWithOre(this.nearbyNode);
     }
   }
 
@@ -2773,6 +3037,37 @@ export class GameEngine3D {
     if (res.used) this.audio.playSfx('heal');
     this.emitToast(res.message, res.used ? '#60a5fa' : '#fca5a5');
     if (res.used) this.emitHudSnapshot();
+  }
+
+  private driveAutoMovementToward(tx: number, ty: number, stopDist: number, deltaMs: number): 'arrived' | 'moving' | 'stuck' {
+    if (!this.player) return 'stuck';
+    const dx = tx - this.player.x;
+    const dy = ty - this.player.y;
+    const dist = Math.hypot(dx, dy);
+    if (dist <= stopDist) {
+      this.player.stopMovement();
+      this.autoMoveStuckMs = 0;
+      this.lastAutoMoveDist = Infinity;
+      return 'arrived';
+    }
+
+    if (this.lastAutoMoveDist - dist < 1.2) {
+      this.autoMoveStuckMs += deltaMs;
+      if (this.autoMoveStuckMs >= 420) {
+        this.player.stopMovement();
+        this.autoMoveStuckMs = 0;
+        this.lastAutoMoveDist = Infinity;
+        return 'stuck';
+      }
+    } else {
+      this.autoMoveStuckMs = 0;
+      this.lastAutoMoveDist = dist;
+    }
+
+    const dirX = dx / dist;
+    const dirY = dy / dist;
+    this.player.setMovement(dirX, dirY);
+    return 'moving';
   }
 
   private update(deltaMs: number): void {
@@ -2816,11 +3111,81 @@ export class GameEngine3D {
         if (this.keysDown.has('KeyW') || this.keysDown.has('ArrowUp')) sy -= 1;
         if (this.keysDown.has('KeyS') || this.keysDown.has('ArrowDown')) sy += 1;
 
-        const worldDir = this.cameraController.screenInputToWorldDir(sx, sy);
-        this.player.setMovement(worldDir.x, worldDir.y, sx);
+        const hasManualMove = Math.abs(sx) > 0.01 || Math.abs(sy) > 0.01;
+        if (hasManualMove) {
+          // 鍵盤 WASD／方向鍵或觸控搖桿隨時立即接管控制，取消滑鼠自動尋路與自動追打
+          this.clearClickActions(true);
+          const worldDir = this.cameraController.screenInputToWorldDir(sx, sy);
+          this.player.setMovement(worldDir.x, worldDir.y, sx);
+        } else if (this.pendingInteractTarget) {
+          const pending = this.pendingInteractTarget;
+          if (pending.kind === 'ore' && !pending.target.isAvailable()) {
+            this.clearClickActions(false);
+            this.player.stopMovement();
+          } else {
+            const stopDist = pending.kind === 'portal' ? 102 : pending.kind === 'npc' ? 96 : 86;
+            const status = this.driveAutoMovementToward(pending.target.x, pending.target.y, stopDist, deltaMs);
+            if (status === 'arrived') {
+              this.pendingInteractTarget = null;
+              if (pending.kind === 'npc') this.triggerInteractWithNpc(pending.target);
+              else if (pending.kind === 'portal') this.triggerInteractWithPortal(pending.target);
+              else this.triggerInteractWithOre(pending.target);
+            } else if (status === 'stuck') {
+              this.pendingInteractTarget = null;
+            }
+          }
+        } else if (this.lockedMonster) {
+          const m = this.lockedMonster;
+          if (!m.isAlive()) {
+            this.lockedMonster = null;
+            this.player.stopMovement();
+          } else {
+            const effRange = Math.max(58, this.player.classConfig.attackRange + m.config.bodyRadius - 10);
+            const dist = Math.hypot(m.x - this.player.x, m.y - this.player.y);
+            if (dist <= effRange) {
+              this.player.stopMovement();
+              this.autoMoveStuckMs = 0;
+              this.lastAutoMoveDist = Infinity;
+              const ang = Math.atan2(m.y - this.player.y, m.x - this.player.x);
+              this.player.aimAt(ang, this.cameraController.yaw);
+              if (this.player.basicAttackCooldownMs <= 0) {
+                this.performBasicAttack(ang);
+              }
+            } else {
+              const status = this.driveAutoMovementToward(m.x, m.y, effRange * 0.92, deltaMs);
+              if (status === 'stuck') {
+                this.lockedMonster = null;
+              }
+            }
+          }
+        } else if (this.clickMoveTarget) {
+          const status = this.driveAutoMovementToward(
+            this.clickMoveTarget.x,
+            this.clickMoveTarget.y,
+            14,
+            deltaMs,
+          );
+          if (status !== 'moving') {
+            this.clickMoveTarget = null;
+          }
+        } else {
+          this.player.stopMovement();
+        }
       } else {
         this.player.stopMovement();
       }
+
+      // 更新滑鼠鎖定怪物腳底紅色旋轉鎖定光環
+      this.vfx.updateTargetLockRing(
+        this.lockedMonster && this.lockedMonster.isAlive()
+          ? {
+              x: this.lockedMonster.x,
+              y: this.lockedMonster.y,
+              bodyRadius: this.lockedMonster.config.bodyRadius,
+            }
+          : null,
+        deltaMs,
+      );
 
       this.player.update(deltaMs, this.cameraController.yaw);
       this.skillSystem.update(deltaMs);

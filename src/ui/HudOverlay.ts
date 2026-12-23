@@ -16,6 +16,8 @@ import { ChatOverlay } from './ChatOverlay';
  * - 右側邊：RO 鏡頭快控＋日夜切換＋音效開關＋多地圖即時小地圖（亮綠隊友點／青藍路人／青菱傳送陣）＋回城捲軸 (T)＋連線人數徽章
  * - 左下／側邊：可摺疊羊皮紙即時聊天室（世界／隊伍雙頻道 ChatOverlay）
  */
+const PC_GUIDE_DISMISSED_KEY = 'aetheria_pc_guide_dismissed_v1';
+
 export class HudOverlay {
   private touchEnabled = false;
   private isModalOpen = false;
@@ -23,6 +25,7 @@ export class HudOverlay {
   private autoSaveTimer = 0;
   private lastPartyHudHash = '';
   private lastInviteId: string | null = null;
+  private pcGuideOpen = false;
 
   private portraitImg!: HTMLImageElement;
   private lvBadge!: HTMLDivElement;
@@ -45,6 +48,10 @@ export class HudOverlay {
   private partyInviteBanner!: HTMLDivElement;
   private partyInviteText!: HTMLDivElement;
   private partyBadge!: HTMLSpanElement;
+
+  private pcGuideBtn!: HTMLButtonElement;
+  private pcGuideCard!: HTMLDivElement;
+  private tooltipEl!: HTMLDivElement;
 
   private bossWrap!: HTMLDivElement;
   private bossTitle!: HTMLDivElement;
@@ -110,15 +117,57 @@ export class HudOverlay {
     this.hide();
   }
 
+  private isPcGuideDismissed(): boolean {
+    try {
+      return window.localStorage.getItem(PC_GUIDE_DISMISSED_KEY) === '1';
+    } catch {
+      return false;
+    }
+  }
+
+  private setPcGuideDismissed(dismissed: boolean): void {
+    try {
+      if (dismissed) window.localStorage.setItem(PC_GUIDE_DISMISSED_KEY, '1');
+      else window.localStorage.removeItem(PC_GUIDE_DISMISSED_KEY);
+    } catch {
+      // ignore storage error
+    }
+  }
+
+  private setPcGuideOpen(open: boolean, persistDismiss = false): void {
+    this.pcGuideOpen = open;
+    if (!open && persistDismiss) {
+      this.setPcGuideDismissed(true);
+    }
+    this.applyPcGuideVisibility();
+  }
+
+  private applyPcGuideVisibility(): void {
+    if (!this.pcGuideCard) return;
+    const visible = this.pcGuideOpen && !this.isModalOpen;
+    this.pcGuideCard.style.display = visible ? 'flex' : 'none';
+    if (this.pcGuideBtn) {
+      this.pcGuideBtn.classList.toggle('active-guide', this.pcGuideOpen);
+    }
+  }
+
   show(): void {
     this.container.style.display = 'block';
     this.chatOverlay.setVisible(true);
+    // 電腦端首次進入遊戲自動展開操作速查卡；手機／觸控裝置不自動彈出
+    if (!this.touchEnabled && !this.isPcGuideDismissed()) {
+      this.pcGuideOpen = true;
+    } else if (this.touchEnabled) {
+      this.pcGuideOpen = false;
+    }
     this.applyControlMode();
+    this.applyPcGuideVisibility();
   }
 
   hide(): void {
     this.container.style.display = 'none';
     this.chatOverlay.setVisible(false);
+    this.hideTooltip();
     this.resetJoystick();
   }
 
@@ -206,39 +255,40 @@ export class HudOverlay {
       <div class="hud-right-stack">
         <div class="hud-top-right">
           <div class="hud-btn-wrap">
-            <button class="btn-classic btn-jade" id="btn-hud-party" title="開啟 4 人即時組隊視窗 (P)">👥 組隊 (P)</button>
+            <button class="btn-classic btn-jade" id="btn-hud-party" data-tooltip="即時 4 人組隊・共享經驗與共闖魔塔｜快捷鍵 P">👥 組隊 (P)</button>
             <span class="hud-badge party" id="badge-party" style="display:none">1/4</span>
           </div>
-          <button class="btn-classic btn-gold" id="btn-hud-rank" title="查看全服排行榜">🏆 排行</button>
+          <button class="btn-classic btn-gold" id="btn-hud-rank" data-tooltip="全服榮耀排行榜（魔塔層數／戰力／炎龍速刷）">🏆 排行</button>
           <div class="hud-btn-wrap">
-            <button class="btn-classic btn-jade" id="btn-hud-quests">委託 (L)</button>
+            <button class="btn-classic btn-jade" id="btn-hud-quests" data-tooltip="委託佈告欄・查看進度與領獎｜快捷鍵 L">委託 (L)</button>
             <span class="hud-badge sp" id="badge-quest" style="display:none">!</span>
           </div>
           <div class="hud-btn-wrap">
-            <button class="btn-classic btn-crimson" id="btn-hud-skills">技能樹 (K)</button>
+            <button class="btn-classic btn-crimson" id="btn-hud-skills" data-tooltip="5 階職業技能樹・消耗 SP 升級與配置｜快捷鍵 K">技能樹 (K)</button>
             <span class="hud-badge sp" id="badge-sp" style="display:none">+1</span>
           </div>
           <div class="hud-btn-wrap">
-            <button class="btn-classic btn-gold" id="btn-hud-char">角色／背包 (C)</button>
+            <button class="btn-classic btn-gold" id="btn-hud-char" data-tooltip="角色屬性配點、裝備詞條、背包與共用倉庫｜快捷鍵 C">角色／背包 (C)</button>
             <span class="hud-badge stat" id="badge-stat" style="display:none">+5</span>
           </div>
-          <button class="btn-classic btn-wood" id="btn-hud-save">存檔</button>
-          <button class="btn-classic btn-wood" id="btn-hud-touch">觸控: 關</button>
-          <button class="btn-classic btn-indigo" id="btn-hud-menu">主選單</button>
+          <button class="btn-classic btn-wood" id="btn-hud-save" data-tooltip="手動存檔、雲端同步與匯出／匯入存檔碼">存檔</button>
+          <button class="btn-classic btn-wood" id="btn-hud-touch" data-tooltip="切換電腦鍵鼠介面 / 手機觸控介面">觸控: 關</button>
+          <button class="btn-classic btn-wood" id="btn-hud-guide" data-tooltip="展開／收合電腦操作速查卡｜快捷鍵 H">? 操作</button>
+          <button class="btn-classic btn-indigo" id="btn-hud-menu" data-tooltip="自動存檔並返回主選單（切換角色槽位／帳號）">主選單</button>
         </div>
 
         <div class="camera-dock" aria-label="3D 鏡頭與氛圍控制">
-          <button class="cam-btn" id="btn-cam-left" title="左轉鏡頭 (Q)">⟲</button>
-          <button class="cam-btn" id="btn-cam-right" title="右轉鏡頭 (E)">⟳</button>
-          <button class="cam-btn" id="btn-cam-in" title="拉近鏡頭">＋</button>
-          <button class="cam-btn" id="btn-cam-out" title="拉遠鏡頭">－</button>
-          <button class="cam-btn cam-wide" id="btn-daytime" title="切換日夜光影">☀晨光</button>
-          <button class="cam-btn" id="btn-audio" title="音效與背景音樂開關">🔊</button>
+          <button class="cam-btn" id="btn-cam-left" data-tooltip="鏡頭左轉 45°｜快捷鍵 Q（或按住滑鼠右鍵拖曳）">⟲</button>
+          <button class="cam-btn" id="btn-cam-right" data-tooltip="鏡頭右轉 45°｜快捷鍵 E（或按住滑鼠右鍵拖曳）">⟳</button>
+          <button class="cam-btn" id="btn-cam-in" data-tooltip="拉近 3D 鏡頭｜滑鼠滾輪向上">＋</button>
+          <button class="cam-btn" id="btn-cam-out" data-tooltip="拉遠 3D 鏡頭｜滑鼠滾輪向下">－</button>
+          <button class="cam-btn cam-wide" id="btn-daytime" data-tooltip="切換日夜光影氛圍（晨光／黃昏／星夜）">☀晨光</button>
+          <button class="cam-btn" id="btn-audio" data-tooltip="開關奇幻背景音樂與戰鬥音效">🔊</button>
         </div>
 
         <div class="minimap-row">
-          <button class="btn-recall" id="btn-recall" title="回城捲軸（快捷鍵 T，冷卻 15 秒）">🌀 回城<br/><span>(T)</span></button>
-          <div class="minimap-wrap" id="minimap-wrap" title="即時小地圖（金點:自己 / 亮綠點:小隊隊友 / 青藍點:同圖玩家 / 青菱:傳送陣 / 紅點:怪物 / 紫星:魔王）">
+          <button class="btn-recall" id="btn-recall" data-tooltip="回城捲軸・立即返回晨光鎮（冷卻 15 秒）｜快捷鍵 T">🌀 回城<br/><span>(T)</span></button>
+          <div class="minimap-wrap" id="minimap-wrap" data-tooltip="即時小地圖（金:自己 / 亮綠:隊友 / 青藍:玩家 / 青菱:傳送陣 / 紅:怪物 / 紫星:魔王）">
             <div class="minimap-title" id="minimap-title">🗺 晨光鎮</div>
             <canvas id="hud-minimap" width="136" height="72"></canvas>
           </div>
@@ -246,6 +296,26 @@ export class HudOverlay {
         <div class="mp-status-row">
           <div class="mp-status-pill" id="hud-mp-badge">🛰 單機模式</div>
           <div class="autosave-pill" id="hud-autosave">💾 已存檔</div>
+        </div>
+
+        <div class="pc-guide-card" id="pc-guide-card" style="display:none">
+          <div class="pc-guide-header">
+            <span>🖱 電腦操作速查卡</span>
+            <span class="pc-guide-hotkey">按 H 開關</span>
+          </div>
+          <div class="pc-guide-body">
+            <div class="pc-guide-row"><span class="pc-kbd">左鍵點地</span><span>自動移動（金色光圈）</span></div>
+            <div class="pc-guide-row"><span class="pc-kbd">左鍵點怪</span><span>鎖定紅環・走近自動普攻</span></div>
+            <div class="pc-guide-row"><span class="pc-kbd">左鍵 NPC/礦</span><span>自動走近對話／採集／傳送</span></div>
+            <div class="pc-guide-row"><span class="pc-kbd">右鍵拖曳 / QE</span><span>360° 旋轉視角・滾輪縮放</span></div>
+            <div class="pc-guide-row"><span class="pc-kbd">WASD / 方向鍵</span><span>鍵盤自由移動（取消尋路）</span></div>
+            <div class="pc-guide-row"><span class="pc-kbd">1–5 / 6–7</span><span>施放技能 ／ 喝紅藍藥水</span></div>
+            <div class="pc-guide-row"><span class="pc-kbd">C / K / L / P</span><span>角色・技能樹・委託・組隊</span></div>
+            <div class="pc-guide-row"><span class="pc-kbd">T / Enter / F</span><span>回城・聊天室・就近互動</span></div>
+          </div>
+          <button class="btn-classic btn-gold pc-guide-dismiss" id="btn-pc-guide-dismiss">
+            ✔ 收合 / 記住了
+          </button>
         </div>
       </div>
 
@@ -259,12 +329,13 @@ export class HudOverlay {
       </div>
 
       <div class="toast-banner" id="hud-toast"></div>
+      <div class="hud-parchment-tooltip" id="hud-tooltip" style="display:none"></div>
 
       <div class="desktop-hotbar" id="desktop-hotbar">
         ${[0, 1, 2, 3, 4]
           .map(
             (i) => `
-          <button class="skill-slot" data-slot="${i}">
+          <button class="skill-slot" data-slot="${i}" data-tooltip="技能槽 ${i + 1}（左鍵點擊或按 ${i + 1} 施放）">
             <span class="slot-key">${i + 1}</span>
             <div class="slot-orb">鎖</div>
             <div class="slot-sub">T${i + 1}</div>
@@ -273,12 +344,12 @@ export class HudOverlay {
           )
           .join('')}
         <div class="hotbar-sep"></div>
-        <button class="skill-slot potion-slot-hp" id="slot-hp-pot">
+        <button class="skill-slot potion-slot-hp" id="slot-hp-pot" data-tooltip="飲用補血紅藥水（左鍵點擊或按 6）">
           <span class="slot-key">6</span>
           <div id="desk-hp-label" style="font-size:12px;font-weight:900;color:#ffe4e6">紅藥水</div>
           <div class="slot-sub" id="desk-hp-count">x3</div>
         </button>
-        <button class="skill-slot potion-slot-mp" id="slot-mp-pot">
+        <button class="skill-slot potion-slot-mp" id="slot-mp-pot" data-tooltip="飲用補魔藍藥水（左鍵點擊或按 7）">
           <span class="slot-key">7</span>
           <div id="desk-mp-label" style="font-size:12px;font-weight:900;color:#dbeafe">藍藥水</div>
           <div class="slot-sub" id="desk-mp-count">x3</div>
@@ -337,6 +408,10 @@ export class HudOverlay {
     this.partyInviteText = this.container.querySelector('#party-invite-text') as HTMLDivElement;
     this.partyBadge = this.container.querySelector('#badge-party') as HTMLSpanElement;
 
+    this.pcGuideBtn = this.container.querySelector('#btn-hud-guide') as HTMLButtonElement;
+    this.pcGuideCard = this.container.querySelector('#pc-guide-card') as HTMLDivElement;
+    this.tooltipEl = this.container.querySelector('#hud-tooltip') as HTMLDivElement;
+
     this.towerWrap = this.container.querySelector('#tower-hud') as HTMLDivElement;
     this.towerTitle = this.container.querySelector('#tower-hud-title') as HTMLDivElement;
     this.towerMeta = this.container.querySelector('#tower-hud-meta') as HTMLDivElement;
@@ -394,6 +469,13 @@ export class HudOverlay {
     this.container.querySelector('#btn-hud-party')?.addEventListener('click', () => {
       EventBus.emit(GAME_EVENTS.TOGGLE_PARTY_PANEL);
     });
+    this.pcGuideBtn.addEventListener('click', () => {
+      this.setPcGuideOpen(!this.pcGuideOpen, false);
+    });
+    this.container.querySelector('#btn-pc-guide-dismiss')?.addEventListener('click', () => {
+      this.setPcGuideOpen(false, true);
+      this.showToast('已收合操作速查卡（隨時可按 H 或點右上角「? 操作」重新開啟）', '#fde68a');
+    });
     this.partyRallyBtn.addEventListener('click', () => {
       EventBus.emit(GAME_EVENTS.ACTION_PARTY_RALLY_TO_LEADER);
     });
@@ -420,15 +502,21 @@ export class HudOverlay {
     });
     this.touchToggleBtn.addEventListener('click', () => {
       this.touchEnabled = !this.touchEnabled;
+      if (this.touchEnabled) {
+        this.pcGuideOpen = false;
+      }
       this.applyControlMode();
+      this.applyPcGuideVisibility();
       this.showToast(
-        this.touchEnabled ? '已切換為手機雙弧觸控操作介面' : '已切換為電腦 7 格快捷列介面',
+        this.touchEnabled ? '已切換為手機雙弧觸控操作介面' : '已切換為電腦鍵鼠＋點控介面',
         '#fff4cf',
       );
     });
     this.container.querySelector('#btn-hud-menu')?.addEventListener('click', () => {
       EventBus.emit(GAME_EVENTS.ACTION_RETURN_MENU);
     });
+
+    this.setupParchmentTooltips();
 
     this.container.querySelector('#btn-cam-left')?.addEventListener('click', () => {
       EventBus.emit(GAME_EVENTS.CAMERA_ROTATE_STEP, { delta: Math.PI / 4 });
@@ -546,20 +634,69 @@ export class HudOverlay {
     EventBus.emit(GAME_EVENTS.TOUCH_MOVE, { x: 0, y: 0 });
   }
 
+  private setupParchmentTooltips(): void {
+    const targets = this.container.querySelectorAll<HTMLElement>('[data-tooltip]');
+    targets.forEach((el) => {
+      el.addEventListener('pointerenter', (e: PointerEvent) => {
+        if (e.pointerType === 'touch' || this.touchEnabled || this.isModalOpen) return;
+        const text = el.dataset.tooltip;
+        if (!text) return;
+        this.showTooltip(el, text);
+      });
+      el.addEventListener('pointerleave', () => this.hideTooltip());
+      el.addEventListener('pointerdown', () => this.hideTooltip());
+    });
+  }
+
+  private showTooltip(anchor: HTMLElement, text: string): void {
+    if (!this.tooltipEl) return;
+    this.tooltipEl.textContent = text;
+    this.tooltipEl.style.display = 'block';
+    const rect = anchor.getBoundingClientRect();
+    const tipRect = this.tooltipEl.getBoundingClientRect();
+    const vw = window.innerWidth;
+    const vh = window.innerHeight;
+
+    let left = rect.left + rect.width / 2 - tipRect.width / 2;
+    left = Math.max(8, Math.min(vw - tipRect.width - 8, left));
+
+    // 下方有空間就貼在下方，否則貼在上方（例如底部快捷列）
+    let top = rect.bottom + 8;
+    if (top + tipRect.height > vh - 8) {
+      top = Math.max(8, rect.top - tipRect.height - 8);
+    }
+    this.tooltipEl.style.left = `${Math.round(left)}px`;
+    this.tooltipEl.style.top = `${Math.round(top)}px`;
+  }
+
+  private hideTooltip(): void {
+    if (this.tooltipEl) {
+      this.tooltipEl.style.display = 'none';
+    }
+  }
+
   private applyControlMode(): void {
     this.touchToggleBtn.textContent = `觸控: ${this.touchEnabled ? '開' : '關'}`;
     const showControls = !this.isModalOpen;
     this.desktopBar.style.display = !this.touchEnabled && showControls ? 'flex' : 'none';
     this.touchLayer.style.display = this.touchEnabled && showControls ? 'block' : 'none';
     this.chatOverlay?.setTouchMode(this.touchEnabled);
+    this.applyPcGuideVisibility();
     if (!this.touchEnabled || !showControls) {
       this.resetJoystick();
+    }
+    if (this.touchEnabled || !showControls) {
+      this.hideTooltip();
     }
   }
 
   private setupListeners(): void {
     EventBus.on(GAME_EVENTS.HUD_UPDATE, (payload: unknown) => {
       this.updateSnapshot(payload as HudSnapshot);
+    });
+    EventBus.on(GAME_EVENTS.TOGGLE_PC_GUIDE, () => {
+      if (this.isModalOpen) return;
+      this.setPcGuideOpen(!this.pcGuideOpen, false);
     });
     EventBus.on(GAME_EVENTS.TOAST, (payload: unknown) => {
       const { text, color } = payload as { text: string; color?: string };
@@ -977,6 +1114,9 @@ export class HudOverlay {
         desk.sub.style.color = lowMp ? '#7dd3fc' : slot.unlocked ? '#fde68a' : '#a89074';
         desk.cd.style.setProperty('--cd-deg', `${deg}deg`);
         desk.cd.textContent = cdStr;
+        desk.root.dataset.tooltip = slot.unlocked
+          ? `${slot.name} Lv.${slot.level}（耗魔 ${slot.mpCost} MP）｜左鍵點擊或按 ${idx + 1} 施放`
+          : `${slot.name}（尚未解鎖・按 K 開啟技能樹）`;
       }
 
       const touch = this.touchSkillBtns[idx];

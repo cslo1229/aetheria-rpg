@@ -716,6 +716,131 @@ export class VfxManager3D {
     });
   }
 
+  /** 電腦滑鼠左鍵點地移動：0.5 秒金色雙環擴散光圈標記 */
+  spawnClickMoveMarker(logicX: number, logicY: number): void {
+    const group = new THREE.Group();
+    const pos = logicToWorld3D(logicX, logicY, 0.14);
+    group.position.copy(pos);
+
+    const outerGeo = new THREE.RingGeometry(0.45, 0.65, 28);
+    outerGeo.rotateX(-Math.PI / 2);
+    const outerMat = new THREE.MeshBasicMaterial({
+      color: 0xfacc15,
+      transparent: true,
+      opacity: 0.95,
+      side: THREE.DoubleSide,
+      depthWrite: false,
+    });
+    const outer = new THREE.Mesh(outerGeo, outerMat);
+
+    const innerGeo = new THREE.RingGeometry(0.12, 0.28, 20);
+    innerGeo.rotateX(-Math.PI / 2);
+    const innerMat = new THREE.MeshBasicMaterial({
+      color: 0xfef08a,
+      transparent: true,
+      opacity: 0.92,
+      side: THREE.DoubleSide,
+      depthWrite: false,
+    });
+    const inner = new THREE.Mesh(innerGeo, innerMat);
+
+    group.add(outer, inner);
+    this.scene.add(group);
+
+    this.activeEffects.push({
+      elapsedMs: 0,
+      durationMs: 500,
+      update: (dt, t) => {
+        const ease = 1 - Math.pow(1 - t, 3);
+        const sOuter = 0.45 + ease * 1.45;
+        outer.scale.set(sOuter, 1, sOuter);
+        outer.rotation.y += dt * 4.5;
+        outerMat.opacity = 0.95 * (1 - t);
+
+        const sInner = Math.max(0.2, 1.15 - ease * 0.75);
+        inner.scale.set(sInner, 1, sInner);
+        innerMat.opacity = 0.92 * (1 - t * 0.9);
+      },
+      cleanup: () => {
+        this.scene.remove(group);
+        outerGeo.dispose();
+        outerMat.dispose();
+        innerGeo.dispose();
+        innerMat.dispose();
+      },
+    });
+  }
+
+  private targetLockGroup: THREE.Group | null = null;
+  private targetLockOuter: THREE.Mesh | null = null;
+  private targetLockTicks: THREE.Mesh | null = null;
+  private targetLockPhase = 0;
+
+  private ensureTargetLockRing(): THREE.Group {
+    if (this.targetLockGroup) return this.targetLockGroup;
+
+    const group = new THREE.Group();
+    const outerGeo = new THREE.RingGeometry(0.86, 1.06, 32);
+    outerGeo.rotateX(-Math.PI / 2);
+    const outerMat = new THREE.MeshBasicMaterial({
+      color: 0xef4444,
+      transparent: true,
+      opacity: 0.92,
+      side: THREE.DoubleSide,
+      depthWrite: false,
+    });
+    const outer = new THREE.Mesh(outerGeo, outerMat);
+
+    // 四角瞄準十字環（分段弧）
+    const ticksGeo = new THREE.RingGeometry(1.12, 1.32, 8);
+    ticksGeo.rotateX(-Math.PI / 2);
+    const ticksMat = new THREE.MeshBasicMaterial({
+      color: 0xfca5a5,
+      transparent: true,
+      opacity: 0.72,
+      side: THREE.DoubleSide,
+      depthWrite: false,
+    });
+    const ticks = new THREE.Mesh(ticksGeo, ticksMat);
+
+    group.add(outer, ticks);
+    group.visible = false;
+    this.scene.add(group);
+
+    this.targetLockGroup = group;
+    this.targetLockOuter = outer;
+    this.targetLockTicks = ticks;
+    return group;
+  }
+
+  /** 更新滑鼠左鍵鎖定怪物的腳底紅色旋轉鎖定光環 */
+  updateTargetLockRing(
+    target: { x: number; y: number; bodyRadius: number } | null,
+    deltaMs: number,
+  ): void {
+    if (!target) {
+      if (this.targetLockGroup) this.targetLockGroup.visible = false;
+      return;
+    }
+
+    const group = this.ensureTargetLockRing();
+    group.visible = true;
+    const pos = logicToWorld3D(target.x, target.y, 0.13);
+    group.position.copy(pos);
+
+    this.targetLockPhase += deltaMs * 0.004;
+    const baseScale = Math.max(0.95, target.bodyRadius * WORLD_SCALE * 1.45);
+    const pulse = 1 + Math.sin(this.targetLockPhase * 2.2) * 0.07;
+    group.scale.set(baseScale * pulse, 1, baseScale * pulse);
+
+    if (this.targetLockOuter) {
+      this.targetLockOuter.rotation.y = this.targetLockPhase;
+    }
+    if (this.targetLockTicks) {
+      this.targetLockTicks.rotation.y = -this.targetLockPhase * 1.4;
+    }
+  }
+
   private clearingAll = false;
 
   update(deltaMs: number): void {
@@ -738,6 +863,9 @@ export class VfxManager3D {
       eff.cleanup();
     }
     this.activeEffects = [];
+    if (this.targetLockGroup) {
+      this.targetLockGroup.visible = false;
+    }
     this.clearingAll = false;
   }
 }

@@ -13,6 +13,7 @@ export const GAME_EVENTS = {
   TOGGLE_SKILL_TREE: 'ui:toggle_skill_tree',
   TOGGLE_QUEST_PANEL: 'ui:toggle_quest_panel',
   TOGGLE_PARTY_PANEL: 'ui:toggle_party_panel',
+  TOGGLE_PC_GUIDE: 'ui:toggle_pc_guide',
   CLOSE_MODALS: 'ui:close_modals',
   UI_MODAL_STATE: 'ui:modal_state',
   SKILL_MP_FLASH: 'ui:skill_mp_flash',
