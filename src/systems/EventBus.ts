@@ -12,6 +12,7 @@ export const GAME_EVENTS = {
   TOGGLE_CHAR_PANEL: 'ui:toggle_char_panel',
   TOGGLE_SKILL_TREE: 'ui:toggle_skill_tree',
   TOGGLE_QUEST_PANEL: 'ui:toggle_quest_panel',
+  TOGGLE_PARTY_PANEL: 'ui:toggle_party_panel',
   CLOSE_MODALS: 'ui:close_modals',
   UI_MODAL_STATE: 'ui:modal_state',
   SKILL_MP_FLASH: 'ui:skill_mp_flash',
@@ -36,6 +37,7 @@ export const GAME_EVENTS = {
   ACTION_STASH_DEPOSIT_GEAR: 'action:stash_deposit_gear',
   ACTION_STASH_WITHDRAW: 'action:stash_withdraw',
   ACTION_START_TOWER: 'action:start_tower',
+  ACTION_START_PARTY_TOWER: 'action:start_party_tower',
   ACTION_RETREAT_TOWER: 'action:retreat_tower',
   ACTION_UPGRADE_SKILL: 'action:upgrade_skill',
   ACTION_ASSIGN_SKILL_SLOT: 'action:assign_skill_slot',
@@ -49,6 +51,16 @@ export const GAME_EVENTS = {
   ACTION_CYCLE_DAYTIME: 'action:cycle_daytime',
   ACTION_IMPORT_CURRENT_SLOT: 'action:import_current_slot',
 
+  ACTION_PARTY_CREATE: 'action:party_create',
+  ACTION_PARTY_JOIN_CODE: 'action:party_join_code',
+  ACTION_PARTY_INVITE: 'action:party_invite',
+  ACTION_PARTY_ACCEPT_INVITE: 'action:party_accept_invite',
+  ACTION_PARTY_DECLINE_INVITE: 'action:party_decline_invite',
+  ACTION_PARTY_LEAVE: 'action:party_leave',
+  ACTION_PARTY_KICK: 'action:party_kick',
+  ACTION_PARTY_TRANSFER_LEADER: 'action:party_transfer_leader',
+  ACTION_PARTY_RALLY_TO_LEADER: 'action:party_rally_to_leader',
+
   TOUCH_MOVE: 'touch:move',
   TOUCH_BASIC_ATTACK: 'touch:basic_attack',
   TOUCH_INTERACT: 'touch:interact',
@@ -57,6 +69,7 @@ export const GAME_EVENTS = {
 
   CHAT_SEND: 'chat:send',
   CHAT_MESSAGES: 'chat:messages',
+  PARTY_CHAT_MESSAGES: 'chat:party_messages',
   CHAT_INPUT_FOCUS: 'chat:input_focus',
   SPEECH_BUBBLE: 'world:speech_bubble',
 } as const;

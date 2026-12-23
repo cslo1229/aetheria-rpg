@@ -59,7 +59,7 @@ service cloud.firestore {
 
 ---
 
-## 步驟四：啟用 Realtime Database（多人同圖、共鬥 Boss 與即時聊天室）
+## 步驟四：啟用 Realtime Database（多人同圖、4 人即時組隊、組隊魔塔與即時聊天室）
 
 1. 在左側選單點選 **Build → Realtime Database**，按 **Create Database**。
 2. **重要 — 選擇地區**：建議選擇 **`Singapore (asia-southeast1)`**（亞洲延遲最低，遊玩手感最流暢）。
@@ -67,10 +67,10 @@ service cloud.firestore {
    ```text
    https://<your-project-id>-default-rtdb.asia-southeast1.firebasedatabase.app
    ```
-4. 切換至 Realtime Database 的 **Rules（規則）** 分頁，將專案根目錄的 **`database.rules.json`** 內容完整貼上並點擊 **Publish（發布）**：
-   - 僅允許已登入玩家（`auth != null`）存取 `rooms/` 下各張地圖的連線資料與全域聊天室。
+4. 切換至 Realtime Database 的 **Rules（規則）** 分頁，將專案根目錄的 **`database.rules.json`** 內容完整貼上並點擊 **Publish（發布）**（**⚠ 第 6 階段已新增 `parties`、`party_codes` 與 `party_invites` 規則，若先前已發佈過舊規則，請務必重新貼上發佈新版 `database.rules.json` 才能正常建立／加入小隊與接收組隊邀請！**）：
+   - 僅允許已登入玩家（`auth != null`）存取 `rooms/`（含野外地圖與 `rooms/tower_{partyId}` 組隊魔塔）、`parties/`（隊伍與隊伍聊天室）與 `party_codes/`（4 碼組隊碼查詢）。
    - `rooms/$mapId/players/$uid` 嚴格限定僅玩家本人（`auth.uid == $uid`）可寫入自己的角色座標與外觀。
-   - `rooms/global_chat` 自動驗證發言人 `uid` 與訊息長度（1–120 字）。
+   - `party_invites/$targetUid` 僅受邀本人可讀取與清除，且僅已登入玩家可發送邀請。
 
 ---
 

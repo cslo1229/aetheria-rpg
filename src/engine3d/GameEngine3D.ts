@@ -42,6 +42,7 @@ import { EventBus, GAME_EVENTS } from '../systems/EventBus';
 import { LeaderboardSystem } from '../systems/LeaderboardSystem';
 import { MiningSystem } from '../systems/MiningSystem';
 import { MultiplayerSystem } from '../systems/MultiplayerSystem';
+import { LocalMemberProfile, PartySystem } from '../systems/PartySystem';
 import { QuestSystem } from '../systems/QuestSystem';
 import { createWeaponUid, SaveSystem } from '../systems/SaveSystem';
 import { SharedStashSystem } from '../systems/SharedStashSystem';
@@ -49,6 +50,7 @@ import { ShopPotionKind, ShopSystem } from '../systems/ShopSystem';
 import { SkillHitPayload, SkillSystem } from '../systems/SkillSystem';
 import {
   BossHudSnapshot,
+  ChatChannel,
   ClassId,
   EquipQuality,
   GearId,
@@ -61,6 +63,7 @@ import {
   NetworkPlayerState,
   NetworkSupportEvent,
   NetworkVfxEvent,
+  PartyTowerSession,
   ReforgeProposal,
   SaveData,
   StatKey,
@@ -85,10 +88,12 @@ export interface ProjectedWorldEntities {
   remotePlayers: RemotePlayer3D[];
 }
 
+const RALLY_COOLDOWN_MS = 20000;
+
 /**
  * Three.js 3D 主遊戲引擎（GameEngine3D）：
  * 支援 3 張獨立 3D 主題地圖無縫傳送（含完整 GPU 資源釋放）、世界傳送陣、回城捲軸、
- * 3 角色槽位自動存檔，以及 Firebase Realtime Database 即時多人同圖與組隊共鬥 Boss。
+ * 3 角色槽位自動存檔、無盡魔塔（單人與 4 人組隊共鬥）、以及 Firebase Realtime Database 即時多人組隊系統。
  */
 export class GameEngine3D {
   public readonly renderer: THREE.WebGLRenderer;
@@ -98,6 +103,7 @@ export class GameEngine3D {
   public readonly vfx: VfxManager3D;
   public readonly audio = new AudioSystem();
   public readonly multiplayer: MultiplayerSystem;
+  public readonly partySystem: PartySystem;
 
   private player: Player3D | null = null;
   private currentMapId: MapId = 'dawn_town';
@@ -120,6 +126,11 @@ export class GameEngine3D {
     clearingCountdownMs: number | null;
     sessionClearedFloors: number;
     sessionDropsCount: number;
+    isPartyCoop: boolean;
+    partyId: string | null;
+    partySize: number;
+    sessionNonce: string | null;
+    lastClearedNonce: string | null;
   } = {
     active: false,
     floor: 1,
@@ -129,6 +140,11 @@ export class GameEngine3D {
     clearingCountdownMs: null,
     sessionClearedFloors: 0,
     sessionDropsCount: 0,
+    isPartyCoop: false,
+    partyId: null,
+    partySize: 1,
+    sessionNonce: null,
+    lastClearedNonce: null,
   };
 
   private miningSystem = new MiningSystem();
@@ -144,6 +160,7 @@ export class GameEngine3D {
   private hudEmitTimerMs = 0;
   private autoSaveTimerMs = 0;
   private recallCooldownMs = 0;
+  private rallyCooldownMs = 0;
 
   private comboCount = 0;
   private comboTimerMs = 0;
@@ -219,6 +236,44 @@ export class GameEngine3D {
       },
     });
 
+    this.partySystem = new PartySystem({
+      onPartyChange: (party) => {
+        this.refreshRemotePartyBadges();
+        if (this.towerRun.active && this.towerRun.isPartyCoop) {
+          if (party) {
+            this.multiplayer.setForcedHostUid(party.leaderUid);
+            this.towerRun.partySize = Math.max(1, Object.keys(party.members).length);
+          } else {
+            this.multiplayer.setForcedHostUid(null);
+          }
+        }
+        if (this.isPlaying) this.emitHudSnapshot();
+      },
+      onInviteChange: (invite) => {
+        if (invite && this.isPlaying) {
+          this.audio.playSfx('coin');
+        }
+        if (this.isPlaying) this.emitHudSnapshot();
+      },
+      onPartyChatMessages: (messages, latestNew) => {
+        EventBus.emit(GAME_EVENTS.PARTY_CHAT_MESSAGES, { messages, latestNew });
+        if (latestNew && this.isPlaying && latestNew.mapId === this.currentMapId) {
+          const targetKey =
+            latestNew.uid === this.multiplayer.getMyUid() ? 'local' : latestNew.uid;
+          EventBus.emit(GAME_EVENTS.SPEECH_BUBBLE, {
+            targetKey,
+            text: `[隊] ${latestNew.text}`,
+          });
+        }
+      },
+      onTowerSessionUpdate: (session) => {
+        this.handlePartyTowerSessionUpdate(session);
+      },
+      onNotice: (msg, color) => {
+        if (this.isPlaying) this.emitToast(msg, color ?? '#34d399');
+      },
+    });
+
     this.spawnMapStaticEntities('dawn_town');
     this.setupInputListeners();
     this.setupEventBusListeners();
@@ -271,10 +326,15 @@ export class GameEngine3D {
     this.comboTimerMs = 0;
     this.autoSaveTimerMs = 0;
     this.recallCooldownMs = 0;
+    this.rallyCooldownMs = 0;
     this.pendingReforge = null;
     this.flameDragonFightStartMs = null;
     this.towerRun.active = false;
     this.towerRun.clearingCountdownMs = null;
+    this.towerRun.isPartyCoop = false;
+    this.towerRun.partyId = null;
+    this.towerRun.sessionNonce = null;
+    this.towerRun.lastClearedNonce = null;
 
     const targetMap: MapId =
       saveData.mapId && saveData.mapId !== 'endless_tower' ? saveData.mapId : 'dawn_town';
@@ -308,9 +368,14 @@ export class GameEngine3D {
    * 無縫切換 3D 主題地圖：
    * 1. 徹底釋放舊地圖實體、特效與 WorldBuilder mapRoot GPU 資源
    * 2. 載入目標地圖地形／氛圍／傳送陣／怪物／礦脈
-   * 3. 移動玩家至出生點、切換音樂、切換 RTDB 房間並立即自動存檔
+   * 3. 移動玩家至出生點（或指定座標，如一鍵集合至隊長身邊）、切換音樂、切換 RTDB 房間並立即自動存檔
    */
-  public teleportToMap(targetMapId: MapId, isRecall = false): void {
+  public teleportToMap(
+    targetMapId: MapId,
+    isRecall = false,
+    customPos?: { x: number; y: number },
+    customToast?: string,
+  ): void {
     if (!this.player) return;
     const cfg = MAP_CONFIGS[targetMapId];
     if (!cfg) return;
@@ -328,8 +393,11 @@ export class GameEngine3D {
     this.spawnMapStaticEntities(targetMapId);
     this.spawnMapMonsters(targetMapId);
 
+    const destX = customPos ? clamp(customPos.x, 80, WORLD_WIDTH - 80) : cfg.spawn.x;
+    const destY = customPos ? clamp(customPos.y, 80, WORLD_HEIGHT - 80) : cfg.spawn.y;
+
     this.player.stopMovement();
-    this.player.setPosition(cfg.spawn.x, cfg.spawn.y);
+    this.player.setPosition(destX, destY);
     this.player.model.syncTransform(this.player.x, this.player.y, this.player.facingAngle, 16);
 
     this.currentZone = isInsideSafeZone(this.player.x, this.player.y, targetMapId) ? 'town' : 'wilderness';
@@ -351,9 +419,10 @@ export class GameEngine3D {
         ? `（⚠ 建議 Lv.${cfg.recommendedMinLv} 以上，請小心迎戰！）`
         : '';
     this.emitToast(
-      isRecall
-        ? `🌀 已使用回城捲軸返回「${cfg.name}」！`
-        : `🌀 已傳送至「${cfg.name}」${warnHigh}`,
+      customToast ??
+        (isRecall
+          ? `🌀 已使用回城捲軸返回「${cfg.name}」！`
+          : `🌀 已傳送至「${cfg.name}」${warnHigh}`),
       this.player.state.level < cfg.recommendedMinLv ? '#fca5a5' : '#67e8f9',
     );
 
@@ -366,6 +435,10 @@ export class GameEngine3D {
     if (this.player) {
       this.saveProgressSilent(false);
     }
+    if (this.towerRun.active && this.towerRun.isPartyCoop && this.partySystem.isLeader()) {
+      this.partySystem.endPartyTowerSession();
+    }
+    void this.partySystem.leaveParty(true);
     this.multiplayer.disconnectAll(true);
     this.unloadAllMapEntities(true);
     this.miningSystem.cancel();
@@ -377,6 +450,10 @@ export class GameEngine3D {
     this.isChatFocused = false;
     this.towerRun.active = false;
     this.towerRun.clearingCountdownMs = null;
+    this.towerRun.isPartyCoop = false;
+    this.towerRun.partyId = null;
+    this.towerRun.sessionNonce = null;
+    this.towerRun.lastClearedNonce = null;
 
     // 回到主選單固定渲染明亮的晨光鎮背景
     if (this.currentMapId !== 'dawn_town') {
@@ -484,6 +561,10 @@ export class GameEngine3D {
       }
       if (code === 'KeyL') {
         EventBus.emit(GAME_EVENTS.TOGGLE_QUEST_PANEL);
+        return;
+      }
+      if (code === 'KeyP') {
+        EventBus.emit(GAME_EVENTS.TOGGLE_PARTY_PANEL);
         return;
       }
       if (code === 'Escape' && this.isModalOpen) {
@@ -939,12 +1020,116 @@ export class GameEngine3D {
       if (!this.player) return;
       const { startFloor } = (payload as { startFloor?: number }) ?? {};
       EventBus.emit(GAME_EVENTS.CLOSE_MODALS);
-      this.startTowerRun(startFloor ?? 1);
+      this.startTowerRun(startFloor ?? 1, null);
+    });
+
+    EventBus.on(GAME_EVENTS.ACTION_START_PARTY_TOWER, (payload: unknown) => {
+      if (!this.player) return;
+      const { startFloor } = (payload as { startFloor?: number }) ?? {};
+      if (!this.partySystem.isInParty()) {
+        this.emitToast('你目前尚未加入小隊，請先建立或加入小隊！', '#fca5a5');
+        return;
+      }
+      if (!this.partySystem.isLeader()) {
+        this.emitToast('僅小隊隊長可發起「全隊挑戰」無盡魔塔！', '#fca5a5');
+        return;
+      }
+      const maxUnlocked = Math.min(
+        46,
+        Math.max(1, Math.floor(this.player.state.highestTowerFloor / 5) * 5 + 1),
+      );
+      const floor = Math.max(1, Math.min(maxUnlocked, Math.floor(startFloor ?? 1)));
+      EventBus.emit(GAME_EVENTS.CLOSE_MODALS);
+      void this.partySystem.startPartyTowerSession(floor).then((res) => {
+        if (!res.ok || !res.session) {
+          this.emitToast(res.message, '#fca5a5');
+          return;
+        }
+        this.startTowerRun(floor, res.session);
+      });
     });
 
     EventBus.on(GAME_EVENTS.ACTION_RETREAT_TOWER, () => {
       if (!this.player || !this.towerRun.active) return;
       this.retreatFromTower('retreat');
+    });
+
+    EventBus.on(GAME_EVENTS.ACTION_PARTY_CREATE, () => {
+      const prof = this.buildLocalPartyProfile();
+      if (!prof) return;
+      void this.partySystem.createParty(prof).then((res) => {
+        if (res.ok) this.audio.playSfx('heal');
+        this.emitToast(res.message, res.ok ? '#34d399' : '#fca5a5');
+        this.emitHudSnapshot();
+      });
+    });
+
+    EventBus.on(GAME_EVENTS.ACTION_PARTY_JOIN_CODE, (payload: unknown) => {
+      const prof = this.buildLocalPartyProfile();
+      if (!prof) return;
+      const { code } = (payload as { code?: string }) ?? {};
+      void this.partySystem.joinByCode(code ?? '', prof).then((res) => {
+        if (res.ok) this.audio.playSfx('heal');
+        this.emitToast(res.message, res.ok ? '#34d399' : '#fca5a5');
+        this.emitHudSnapshot();
+      });
+    });
+
+    EventBus.on(GAME_EVENTS.ACTION_PARTY_INVITE, (payload: unknown) => {
+      const prof = this.buildLocalPartyProfile();
+      if (!prof) return;
+      const { targetUid, targetName } = (payload as { targetUid: string; targetName: string }) ?? {};
+      void this.partySystem.sendInvite(targetUid, targetName, prof).then((res) => {
+        if (res.ok) this.audio.playSfx('coin');
+        this.emitToast(res.message, res.ok ? '#67e8f9' : '#fca5a5');
+        this.emitHudSnapshot();
+      });
+    });
+
+    EventBus.on(GAME_EVENTS.ACTION_PARTY_ACCEPT_INVITE, () => {
+      const prof = this.buildLocalPartyProfile();
+      if (!prof) return;
+      void this.partySystem.acceptIncomingInvite(prof).then((res) => {
+        if (res.ok) this.audio.playSfx('heal');
+        this.emitToast(res.message, res.ok ? '#34d399' : '#fca5a5');
+        this.emitHudSnapshot();
+      });
+    });
+
+    EventBus.on(GAME_EVENTS.ACTION_PARTY_DECLINE_INVITE, () => {
+      this.partySystem.declineIncomingInvite();
+      this.emitToast('已拒絕組隊邀請。', '#cbd5e1');
+      this.emitHudSnapshot();
+    });
+
+    EventBus.on(GAME_EVENTS.ACTION_PARTY_LEAVE, () => {
+      if (this.towerRun.active && this.towerRun.isPartyCoop && this.partySystem.isLeader()) {
+        this.partySystem.endPartyTowerSession();
+      }
+      void this.partySystem.leaveParty(false).then(() => {
+        this.emitHudSnapshot();
+      });
+    });
+
+    EventBus.on(GAME_EVENTS.ACTION_PARTY_KICK, (payload: unknown) => {
+      const { targetUid } = (payload as { targetUid: string }) ?? {};
+      void this.partySystem.kickMember(targetUid).then((res) => {
+        this.emitToast(res.message, res.ok ? '#fde047' : '#fca5a5');
+        this.emitHudSnapshot();
+      });
+    });
+
+    EventBus.on(GAME_EVENTS.ACTION_PARTY_TRANSFER_LEADER, (payload: unknown) => {
+      const { targetUid } = (payload as { targetUid: string }) ?? {};
+      void this.partySystem.transferLeader(targetUid).then((res) => {
+        if (res.ok) this.audio.playSfx('coin');
+        this.emitToast(res.message, res.ok ? '#fde047' : '#fca5a5');
+        this.emitHudSnapshot();
+      });
+    });
+
+    EventBus.on(GAME_EVENTS.ACTION_PARTY_RALLY_TO_LEADER, () => {
+      this.handleRallyToLeader();
     });
 
     EventBus.on(GAME_EVENTS.ACTION_TELEPORT_MAP, (payload: unknown) => {
@@ -1003,8 +1188,22 @@ export class GameEngine3D {
 
     EventBus.on(GAME_EVENTS.CHAT_SEND, (payload: unknown) => {
       if (!this.player || !this.isPlaying) return;
-      const { text } = payload as { text: string };
+      const { text, channel } = payload as { text: string; channel?: ChatChannel };
       const mapCfg = MAP_CONFIGS[this.currentMapId];
+      if (channel === 'party') {
+        if (!this.partySystem.isInParty()) {
+          this.emitToast('請先建立或加入小隊（按 P），才能在隊伍頻道發言！', '#fca5a5');
+          return;
+        }
+        this.partySystem.sendPartyChatMessage({
+          name: this.player.state.characterName,
+          className: this.player.classConfig.name,
+          mapId: this.currentMapId,
+          mapName: mapCfg.shortName,
+          text,
+        });
+        return;
+      }
       this.multiplayer.sendChatMessage({
         name: this.player.state.characterName,
         className: this.player.classConfig.name,
@@ -1015,7 +1214,24 @@ export class GameEngine3D {
     });
   }
 
-  // ==================== Phase 4: 多人即時同步與共鬥方法 ====================
+  // ==================== Phase 4 & 6: 多人即時同步、組隊與共鬥方法 ====================
+
+  private buildLocalPartyProfile(): LocalMemberProfile | null {
+    if (!this.player) return null;
+    return {
+      name: this.player.state.characterName,
+      classId: this.player.state.classId,
+      gender: this.player.state.gender,
+      level: this.player.state.level,
+      hp: Math.round(this.player.state.hp),
+      maxHp: this.player.derived.maxHp,
+      mp: Math.round(this.player.state.mp),
+      maxMp: this.player.derived.maxMp,
+      mapId: this.currentMapId,
+      x: Math.round(this.player.x),
+      y: Math.round(this.player.y),
+    };
+  }
 
   private buildLocalNetworkState(): Omit<NetworkPlayerState, 'uid' | 'updatedAt'> | null {
     if (!this.player) return null;
@@ -1031,6 +1247,8 @@ export class GameEngine3D {
       isMoving,
       hp: Math.round(this.player.state.hp),
       maxHp: this.player.derived.maxHp,
+      mp: Math.round(this.player.state.mp),
+      maxMp: this.player.derived.maxMp,
       equippedGear: { ...this.player.state.equippedGear },
     };
   }
@@ -1046,6 +1264,12 @@ export class GameEngine3D {
     });
   }
 
+  private refreshRemotePartyBadges(): void {
+    for (const [uid, rp] of this.remotePlayersMap.entries()) {
+      rp.setPartyMember(this.partySystem.isPartyMember(uid));
+    }
+  }
+
   private syncRemotePlayers(players: Record<string, NetworkPlayerState>): void {
     if (!this.isPlaying) return;
     const activeUids = new Set<string>(Object.keys(players));
@@ -1054,8 +1278,11 @@ export class GameEngine3D {
       const existing = this.remotePlayersMap.get(uid);
       if (existing) {
         existing.applyNetworkState(state);
+        existing.setPartyMember(this.partySystem.isPartyMember(uid));
       } else {
-        this.remotePlayersMap.set(uid, new RemotePlayer3D(this.scene, state));
+        const rp = new RemotePlayer3D(this.scene, state);
+        rp.setPartyMember(this.partySystem.isPartyMember(uid));
+        this.remotePlayersMap.set(uid, rp);
       }
     }
 
@@ -1065,6 +1292,73 @@ export class GameEngine3D {
         this.remotePlayersMap.delete(uid);
       }
     }
+  }
+
+  /** 一鍵傳送至隊長身邊（冷卻 20 秒） */
+  private handleRallyToLeader(): void {
+    if (!this.player) return;
+    const party = this.partySystem.getParty();
+    if (!party) {
+      this.emitToast('你目前不在小隊中。', '#fca5a5');
+      return;
+    }
+    if (this.partySystem.isLeader()) {
+      this.emitToast('你就是隊長！隊友可點擊「傳送至隊長身邊」飛到你身旁。', '#fde047');
+      return;
+    }
+    if (this.rallyCooldownMs > 0) {
+      this.emitToast(`傳送至隊長冷卻中（剩餘 ${Math.ceil(this.rallyCooldownMs / 1000)} 秒）`, '#fca5a5');
+      return;
+    }
+    const leader = this.partySystem.getLeaderMember();
+    if (!leader) {
+      this.emitToast('暫時無法取得隊長位置，請稍後再試。', '#fca5a5');
+      return;
+    }
+    if (leader.mapId === 'endless_tower') {
+      if (party.towerSession?.active) {
+        this.rallyCooldownMs = RALLY_COOLDOWN_MS;
+        this.startTowerRun(party.towerSession.floor, party.towerSession);
+      } else {
+        this.emitToast('隊長目前正位於單人無盡魔塔副本中，無法直接傳送。', '#fca5a5');
+      }
+      return;
+    }
+
+    this.rallyCooldownMs = RALLY_COOLDOWN_MS;
+    const targetX = clamp(leader.x + 56, 80, WORLD_WIDTH - 80);
+    const targetY = clamp(leader.y + 42, 80, WORLD_HEIGHT - 80);
+
+    if (this.towerRun.active) {
+      this.towerRun.active = false;
+      this.towerRun.isPartyCoop = false;
+      this.towerRun.clearingCountdownMs = null;
+    }
+
+    if (leader.mapId === this.currentMapId) {
+      this.player.stopMovement();
+      this.player.setPosition(targetX, targetY);
+      this.player.model.syncTransform(this.player.x, this.player.y, this.player.facingAngle, 16);
+      this.cameraController.snapToTarget(
+        this.player.x * WORLD_SCALE,
+        getTerrainHeight(this.player.x, this.player.y, this.currentMapId),
+        this.player.y * WORLD_SCALE,
+      );
+      this.audio.playSfx('portal');
+      this.vfx.spawnHolyPillar(this.player.x, this.player.y, 54, 0x10b981, 640);
+      this.vfx.spawnRingWave(this.player.x, this.player.y, 110, 0x34d399, 420);
+      this.emitToast(`🧭 已閃現集合至隊長「${leader.name}」身邊！`, '#34d399');
+      this.emitHudSnapshot();
+      return;
+    }
+
+    const mapCfg = MAP_CONFIGS[leader.mapId];
+    this.teleportToMap(
+      leader.mapId,
+      false,
+      { x: targetX, y: targetY },
+      `🧭 已跨圖傳送至隊長「${leader.name}」所在的【${mapCfg.shortName}】！`,
+    );
   }
 
   private applyRemoteMonsters(remoteMap: Record<string, import('../types/game').NetworkMonsterState>): void {
@@ -1080,8 +1374,8 @@ export class GameEngine3D {
   /**
    * 統一本機對怪物造成傷害入口：
    * - 自動套用裝備隨機詞條（暴傷加成、對 Boss 增傷、吸血回復）
-   * - 房主／單機：直接計算扣血、紀錄自己為參戰貢獻者，死亡時廣播 15 秒共鬥擊殺獎勵
-   * - 非房主連線玩家：推送至 `damage_queue` 由房主統一結算，本機立即給予命中閃白與粒子手感
+   * - 房主／單機／單人魔塔：直接計算扣血、紀錄自己為參戰貢獻者，死亡時廣播共鬥擊殺獎勵
+   * - 非房主連線玩家（含組隊魔塔隊友）：推送至 `damage_queue` 由房主統一結算，本機立即給予命中閃白與粒子手感
    */
   private applyLocalDamageToMonster(
     monster: Monster3D,
@@ -1102,7 +1396,12 @@ export class GameEngine3D {
       this.flameDragonFightStartMs = performance.now();
     }
 
-    if (!this.multiplayer.isOnline() || this.multiplayer.isHost() || this.towerRun.active) {
+    const isLocalSimulated =
+      !this.multiplayer.isOnline() ||
+      this.multiplayer.isHost() ||
+      (this.towerRun.active && !this.towerRun.isPartyCoop);
+
+    if (isLocalSimulated) {
       const res = monster.takeDamage(
         payload.rawAttack,
         payload.critChance,
@@ -1185,7 +1484,18 @@ export class GameEngine3D {
   private handleIncomingKillEvent(evt: NetworkKillEvent): void {
     if (!this.isPlaying || !this.player) return;
     const myUid = this.multiplayer.getMyUid();
-    if (!Array.isArray(evt.participants) || !evt.participants.includes(myUid)) return;
+    const isParticipant = Array.isArray(evt.participants) && evt.participants.includes(myUid);
+
+    // 同圖 1000 邏輯單位內的同隊隊友，即使未摸到最後一刀也能共享經驗與委託進度！
+    const myPartyId = this.partySystem.getPartyId();
+    const isNearbyPartyShare =
+      Boolean(myPartyId && evt.killerPartyId && evt.killerPartyId === myPartyId) &&
+      Math.hypot(this.player.x - evt.x, this.player.y - evt.y) <= 1000;
+
+    if (!isParticipant && !isNearbyPartyShare && !(this.towerRun.active && this.towerRun.isPartyCoop)) {
+      return;
+    }
+
     const key = `${evt.monsterId}_${Math.floor(evt.timestamp / 2000)}`;
     if (this.rewardedKillKeys.has(key)) return;
     this.rewardedKillKeys.add(key);
@@ -1193,13 +1503,27 @@ export class GameEngine3D {
       const first = this.rewardedKillKeys.values().next().value;
       if (first) this.rewardedKillKeys.delete(first);
     }
+
+    if (this.towerRun.active && this.towerRun.isPartyCoop) {
+      const isBoss = Boolean(MONSTER_CONFIGS[evt.monsterConfigId]?.isBoss);
+      this.grantTowerMonsterKillExpGold(this.towerRun.floor, isBoss, evt.x, evt.y);
+      return;
+    }
+
     this.grantIndependentKillRewards(evt.monsterConfigId, evt.x, evt.y);
   }
 
   private handleIncomingSupportEvent(evt: NetworkSupportEvent): void {
     if (!this.isPlaying || !this.player) return;
+    const isPartyMate = this.partySystem.isPartyMember(evt.uid);
+    // 戰士「戰吼狂暴」與祭司「治癒之光／神聖祝福」對同隊隊友生效範圍擴大 +40%！
+    const effectiveRadius = isPartyMate ? evt.radius * 1.4 : evt.radius;
     const dist = Math.hypot(this.player.x - evt.x, this.player.y - evt.y);
-    if (dist > evt.radius) return;
+    if (dist > effectiveRadius) return;
+
+    if (evt.kind === 'warCry' && !isPartyMate) return;
+
+    const tag = isPartyMate ? '小隊隊友' : '同圖戰友';
 
     if (evt.kind === 'heal') {
       const amt = Math.max(15, Math.round(evt.amount));
@@ -1215,7 +1539,7 @@ export class GameEngine3D {
         17,
         3.0,
       );
-      this.emitToast(`✦ 隊友祭司「${evt.casterName}」為你回復了 ${amt} HP！`, '#4ade80');
+      this.emitToast(`✦ ${tag}祭司「${evt.casterName}」為你回復了 ${amt} HP！`, '#4ade80');
       this.emitHudSnapshot();
     } else if (evt.kind === 'blessing') {
       const durMs = evt.durationMs ?? 12000;
@@ -1232,7 +1556,24 @@ export class GameEngine3D {
         18,
         3.0,
       );
-      this.emitToast(`✦ 獲得隊友祭司「${evt.casterName}」的神聖祝福增益！`, '#fde047');
+      this.emitToast(`✦ 獲得${tag}祭司「${evt.casterName}」的神聖祝福增益！`, '#fde047');
+      this.emitHudSnapshot();
+    } else if (evt.kind === 'warCry') {
+      const durMs = evt.durationMs ?? 8000;
+      const lv = Math.max(1, Math.min(5, Math.round(evt.amount)));
+      this.player.applyBuff('warCry', '戰吼狂暴', '#f87171', durMs, lv);
+      this.audio.playSfx('levelUp');
+      this.vfx.spawnHolyPillar(this.player.x, this.player.y, 48, 0xef4444, 520);
+      this.vfx.spawnRingWave(this.player.x, this.player.y, 95, 0xef4444, 380);
+      this.vfx.spawnFloatingText(
+        this.player.x,
+        this.player.y,
+        `✦ ${evt.casterName} 戰吼狂暴！`,
+        '#fca5a5',
+        18,
+        3.0,
+      );
+      this.emitToast(`⚔ 獲得小隊戰士「${evt.casterName}」的戰吼狂暴增益（物攻／攻速／減傷）！`, '#fca5a5');
       this.emitHudSnapshot();
     }
   }
@@ -1499,46 +1840,76 @@ export class GameEngine3D {
     }
   }
 
+  /** 給予魔塔單隻怪物擊殺的經驗與銀兩（含組隊經驗加成） */
+  private grantTowerMonsterKillExpGold(floor: number, isBoss: boolean, x: number, y: number): void {
+    if (!this.player) return;
+    const baseExp = Math.round((32 + floor * 18) * (isBoss ? 3.2 : 1));
+    const nearby = this.partySystem.getNearbyPartyInfo(this.currentMapId, this.player.x, this.player.y, 1000);
+    const expGain = Math.round(baseExp * (1 + nearby.expBonusPct / 100));
+    const goldGain = Math.round((14 + floor * 9) * (isBoss ? 3.0 : 1));
+    this.player.addGold(goldGain);
+    const leveledUp = this.player.addExp(expGain);
+    const bonusTxt = nearby.expBonusPct > 0 ? ` (組隊+${nearby.expBonusPct}%)` : '';
+    this.vfx.spawnFloatingText(
+      x,
+      y,
+      `+${expGain} EXP${bonusTxt}  +${goldGain}G`,
+      '#fde68a',
+      isBoss ? 19 : 14,
+      2.6,
+    );
+    if (leveledUp) {
+      this.audio.playSfx('levelUp');
+      this.emitToast(
+        `升級至 Lv.${this.player.state.level}！獲得 5 屬性點 (C) 與 1 技能點 SP (K)`,
+        '#fde047',
+      );
+      this.syncCombatPowerLeaderboard();
+    }
+  }
+
   /**
    * 房主結算怪物死亡：
-   * - 收集過去 15 秒內所有參戰玩家 uid，廣播 kill_events（每位參與者獨立領獎不搶裝）
-   * - 若房主本人也在參戰清單中（或單機模式），立即領取自己的獨立獎勵
+   * - 收集過去 15 秒內所有參戰玩家 uid＋同圖 1000 單位內小隊隊友，廣播 kill_events（獨立掉落不搶裝）
+   * - 若房主本人也在參戰或同隊清單中（或單機模式），立即領取自己的獨立獎勵
    */
   private handleMonsterKilled(monster: Monster3D): void {
     if (!this.player) return;
+    const myUid = this.multiplayer.getMyUid();
 
     if (this.towerRun.active) {
-      const floor = this.towerRun.floor;
-      const expGain = Math.round((32 + floor * 18) * (monster.config.isBoss ? 3.2 : 1));
-      const goldGain = Math.round((14 + floor * 9) * (monster.config.isBoss ? 3.0 : 1));
-      this.player.addGold(goldGain);
-      const leveledUp = this.player.addExp(expGain);
-      this.vfx.spawnFloatingText(
+      if (this.towerRun.isPartyCoop && this.multiplayer.isOnline()) {
+        const now = Date.now();
+        const key = `${monster.id}_${Math.floor(now / 2000)}`;
+        this.rewardedKillKeys.add(key);
+        this.multiplayer.broadcastKillEvent({
+          monsterId: monster.id,
+          monsterConfigId: monster.config.id,
+          x: Math.round(monster.x),
+          y: Math.round(monster.y),
+          participants: this.partySystem.getMemberUids(),
+          killerPartyId: this.partySystem.getPartyId() ?? undefined,
+        });
+      }
+
+      this.grantTowerMonsterKillExpGold(
+        this.towerRun.floor,
+        Boolean(monster.config.isBoss),
         monster.x,
         monster.y,
-        `+${expGain} EXP  +${goldGain}G`,
-        '#fde68a',
-        monster.config.isBoss ? 19 : 14,
-        2.6,
       );
-      if (leveledUp) {
-        this.audio.playSfx('levelUp');
-        this.emitToast(
-          `升級至 Lv.${this.player.state.level}！獲得 5 屬性點 (C) 與 1 技能點 SP (K)`,
-          '#fde047',
-        );
-        this.syncCombatPowerLeaderboard();
-      }
 
       const anyAlive = this.monsters.some((m) => m.isAlive());
       if (!anyAlive && this.towerRun.clearingCountdownMs === null) {
+        if (this.towerRun.isPartyCoop && this.partySystem.isLeader()) {
+          this.partySystem.markPartyTowerFloorCleared(this.towerRun.floor);
+        }
         this.handleTowerFloorCleared(monster.x, monster.y);
       }
       this.emitHudSnapshot();
       return;
     }
 
-    const myUid = this.multiplayer.getMyUid();
     const participants = monster.getRecentParticipants(15000);
     if (!this.multiplayer.isOnline()) {
       this.grantIndependentKillRewards(monster.config.id, monster.x, monster.y);
@@ -1549,6 +1920,22 @@ export class GameEngine3D {
       participants.push(myUid);
     }
 
+    // 檢查是否有同圖小隊隊友參與或位於 1000 單位內，納入共享名單
+    const myParty = this.partySystem.getParty();
+    let killerPartyId: string | undefined;
+    if (myParty) {
+      const anyPartyParticipant = participants.some((uid) => Boolean(myParty.members[uid]));
+      if (anyPartyParticipant) {
+        killerPartyId = myParty.id;
+        for (const mem of Object.values(myParty.members)) {
+          if (mem.mapId !== this.currentMapId) continue;
+          if (Math.hypot(mem.x - monster.x, mem.y - monster.y) <= 1000) {
+            if (!participants.includes(mem.uid)) participants.push(mem.uid);
+          }
+        }
+      }
+    }
+
     const now = Date.now();
     this.multiplayer.broadcastKillEvent({
       monsterId: monster.id,
@@ -1556,6 +1943,7 @@ export class GameEngine3D {
       x: Math.round(monster.x),
       y: Math.round(monster.y),
       participants,
+      killerPartyId,
     });
 
     if (participants.includes(myUid)) {
@@ -1577,15 +1965,18 @@ export class GameEngine3D {
     const cfg = MONSTER_CONFIGS[monsterConfigId];
     if (!cfg) return;
 
+    const nearby = this.partySystem.getNearbyPartyInfo(this.currentMapId, this.player.x, this.player.y, 1000);
+    const expGain = Math.round(cfg.expReward * (1 + nearby.expBonusPct / 100));
     const goldGain = randomBetween(cfg.goldMin, cfg.goldMax);
     this.player.addGold(goldGain);
-    const leveledUp = this.player.addExp(cfg.expReward);
+    const leveledUp = this.player.addExp(expGain);
 
+    const bonusTxt = nearby.expBonusPct > 0 ? ` (組隊+${nearby.expBonusPct}%)` : '';
     this.vfx.spawnFloatingText(
       dropX,
       dropY,
-      `+${cfg.expReward} EXP  +${goldGain}G`,
-      '#fde68a',
+      `+${expGain} EXP${bonusTxt}  +${goldGain}G`,
+      nearby.expBonusPct > 0 ? '#6ee7b7' : '#fde68a',
       cfg.isBoss ? 19 : 14,
       2.6,
     );
@@ -1712,7 +2103,56 @@ export class GameEngine3D {
     this.emitHudSnapshot();
   }
 
-  // ==================== 第 5B 階段：無盡魔塔副本（1–50 層）與 3D 拾取系統 ====================
+  // ==================== 第 5B & 6 階段：無盡魔塔副本（單人／4人組隊共鬥）與 3D 拾取系統 ====================
+
+  private handlePartyTowerSessionUpdate(session: PartyTowerSession | null): void {
+    if (!this.isPlaying || !this.player) return;
+
+    if (!session || !session.active) {
+      // 若隊長結束共鬥魔塔，非隊長成員若仍在副本中則友善提示
+      if (this.towerRun.active && this.towerRun.isPartyCoop && !this.partySystem.isLeader()) {
+        this.emitToast('🗼 隊長已結束本次全隊魔塔挑戰，可隨時點擊「領獎撤退」安全回城！', '#fbbf24');
+      }
+      return;
+    }
+
+    // 1. 收到新的全隊挑戰魔塔通知 → 全隊同步傳送至小隊專屬房間 rooms/tower_{partyId}
+    if (!this.towerRun.active || !this.towerRun.isPartyCoop || this.towerRun.sessionNonce !== session.nonce) {
+      EventBus.emit(GAME_EVENTS.CLOSE_MODALS);
+      this.startTowerRun(session.floor, session);
+      return;
+    }
+
+    // 2. 非房主隊友收到房主通關事件 → 各自結算本層通關獎勵、獨立掉寶光柱與個人紀錄！
+    if (
+      !this.multiplayer.isHost() &&
+      session.status === 'clearing' &&
+      session.floorClearedNonce &&
+      session.floorClearedNonce !== this.towerRun.lastClearedNonce
+    ) {
+      this.towerRun.lastClearedNonce = session.floorClearedNonce;
+      const dropX = TOWER_ARENA_CENTER.x + (Math.random() - 0.5) * 80;
+      const dropY = TOWER_ARENA_CENTER.y - 40 + (Math.random() - 0.5) * 60;
+      this.handleTowerFloorCleared(dropX, dropY);
+      this.emitHudSnapshot();
+      return;
+    }
+
+    // 3. 非房主隊友收到進入下一層通知 → 回收光柱並同步生成下一層怪物骨架供房主同步血量座標
+    if (!this.multiplayer.isHost() && session.status === 'running' && session.floor > this.towerRun.floor) {
+      for (const drop of this.lootDrops) {
+        if (!drop.collected) {
+          this.collectLootDrop(drop, false);
+          drop.dispose();
+        }
+      }
+      this.lootDrops = [];
+      this.towerRun.partySize = Math.max(1, session.partySize);
+      this.spawnTowerFloor(session.floor, this.towerRun.partySize);
+      this.emitToast(`⚔ 小隊前進至無盡魔塔第 ${session.floor} 層！`, '#c084fc');
+      this.emitHudSnapshot();
+    }
+  }
 
   private syncCombatPowerLeaderboard(): void {
     if (!this.player) return;
@@ -1851,22 +2291,28 @@ export class GameEngine3D {
     this.saveProgressSilent(true);
   }
 
-  private startTowerRun(startFloor: number): void {
+  private startTowerRun(startFloor: number, partySession: PartyTowerSession | null = null): void {
     if (!this.player) return;
-    const maxUnlocked = Math.min(
-      46,
-      Math.max(1, Math.floor(this.player.state.highestTowerFloor / 5) * 5 + 1),
-    );
-    const floor = Math.max(1, Math.min(maxUnlocked, Math.floor(startFloor)));
+    const isPartyCoop = Boolean(partySession && this.partySystem.isInParty());
+    const partyId = isPartyCoop ? this.partySystem.getPartyId() : null;
+    const partySize = isPartyCoop
+      ? Math.max(1, partySession?.partySize ?? this.partySystem.getPartySize())
+      : 1;
+
+    let floor = Math.max(1, Math.min(50, Math.floor(startFloor)));
+    if (!isPartyCoop) {
+      const maxUnlocked = Math.min(
+        46,
+        Math.max(1, Math.floor(this.player.state.highestTowerFloor / 5) * 5 + 1),
+      );
+      floor = Math.max(1, Math.min(maxUnlocked, floor));
+    }
 
     this.miningSystem.cancel();
     this.skillSystem.reset();
     this.vfx.clear();
     this.onClearOverlay?.();
     this.unloadAllMapEntities(false);
-
-    // 魔塔為單人副本：離開多人房間避免干擾
-    this.multiplayer.disconnectAll(true);
 
     this.currentMapId = 'endless_tower';
     setActiveMap('endless_tower');
@@ -1876,7 +2322,8 @@ export class GameEngine3D {
     this.currentZone = 'wilderness';
 
     this.player.state.mapId = 'endless_tower';
-    this.player.setPosition(TOWER_ARENA_CENTER.x, TOWER_ARENA_CENTER.y + 180);
+    const spreadOffset = isPartyCoop ? ((this.multiplayer.getMyUid().charCodeAt(0) % 4) - 1.5) * 32 : 0;
+    this.player.setPosition(TOWER_ARENA_CENTER.x + spreadOffset, TOWER_ARENA_CENTER.y + 180);
     this.player.stopMovement();
     this.player.fullHeal();
     this.player.model.syncTransform(this.player.x, this.player.y, this.player.facingAngle, 16);
@@ -1885,6 +2332,21 @@ export class GameEngine3D {
       getTerrainHeight(this.player.x, this.player.y, 'endless_tower'),
       this.player.y * WORLD_SCALE,
     );
+
+    if (isPartyCoop && partyId) {
+      const local = this.buildLocalNetworkState();
+      if (local) {
+        const leaderUid = this.partySystem.getParty()?.leaderUid ?? partySession?.leaderUid ?? null;
+        this.multiplayer.joinRoom(
+          `tower_${partyId}`,
+          { ...local, uid: this.multiplayer.getMyUid(), updatedAt: Date.now() },
+          leaderUid,
+        );
+      }
+    } else {
+      // 單人魔塔離開多人房間避免干擾
+      this.multiplayer.disconnectAll(true);
+    }
 
     this.towerRun = {
       active: true,
@@ -1895,21 +2357,31 @@ export class GameEngine3D {
       clearingCountdownMs: null,
       sessionClearedFloors: 0,
       sessionDropsCount: 0,
+      isPartyCoop,
+      partyId,
+      partySize,
+      sessionNonce: partySession?.nonce ?? null,
+      lastClearedNonce: null,
     };
 
     this.audio.playSfx('portal');
-    this.spawnTowerFloor(floor);
+    this.spawnTowerFloor(floor, partySize);
     this.vfx.spawnHolyPillar(this.player.x, this.player.y, 58, 0xa855f7, 720);
     this.vfx.spawnRingWave(this.player.x, this.player.y, 120, 0xc084fc, 460);
     this.emitToast(
-      `⚔ 進入無盡魔塔第 ${floor} 層！限時 90 秒清光魔物，每 5 層頭目必掉全職業神裝！`,
+      isPartyCoop
+        ? `🗼【${partySize} 人小隊共鬥】全隊進入無盡魔塔第 ${floor} 層！（怪物血量 +${Math.round((partySize - 1) * 45)}%，各隊員獨立掉寶）`
+        : `⚔ 進入無盡魔塔第 ${floor} 層！限時 90 秒清光魔物，每 5 層頭目必掉全職業神裝！`,
       '#c084fc',
     );
     this.emitHudSnapshot();
   }
 
-  private spawnTowerFloor(floor: number): void {
+  private spawnTowerFloor(floor: number, partySize = 1): void {
     if (!this.player) return;
+    if (this.towerRun.isPartyCoop && this.multiplayer.isHost()) {
+      this.multiplayer.resetRoomMonsters();
+    }
     for (const m of this.monsters) m.dispose();
     this.monsters = [];
     for (const p of this.projectiles) p.destroy();
@@ -1918,8 +2390,13 @@ export class GameEngine3D {
     const isBoss = floor % 5 === 0;
     const cx = TOWER_ARENA_CENTER.x;
     const cy = TOWER_ARENA_CENTER.y;
+    // 組隊共鬥每多 1 人怪物血量 +45%，維持刺激挑戰感
+    const partyHpScale = 1 + Math.max(0, partySize - 1) * 0.45;
 
-    this.player.setPosition(cx, cy + 175);
+    const spreadOffset = this.towerRun.isPartyCoop
+      ? ((this.multiplayer.getMyUid().charCodeAt(0) % 4) - 1.5) * 32
+      : 0;
+    this.player.setPosition(cx + spreadOffset, cy + 175);
     this.player.stopMovement();
     this.player.model.syncTransform(this.player.x, this.player.y, -Math.PI / 2, 16);
     this.cameraController.snapToTarget(
@@ -1934,7 +2411,7 @@ export class GameEngine3D {
         cycle === 0 ? 'boss_lich' : cycle === 1 ? 'boss_frost_dragon' : 'boss_flame_dragon';
       const baseLv = MONSTER_CONFIGS[bossId].level;
       const targetLv = Math.max(8, floor + 4);
-      const hpMult = Math.max(0.65, (targetLv / baseLv) * (1 + floor * 0.025));
+      const hpMult = Math.max(0.65, (targetLv / baseLv) * (1 + floor * 0.025)) * partyHpScale;
       const atkMult = Math.max(0.65, (targetLv / baseLv) * (1 + floor * 0.015));
       const defMult = Math.max(0.7, targetLv / baseLv);
 
@@ -1962,7 +2439,7 @@ export class GameEngine3D {
         const mId = pool[(floor + i) % pool.length];
         const baseLv = MONSTER_CONFIGS[mId].level;
         const targetLv = Math.max(5, floor + 2);
-        const hpMult = Math.max(0.7, (targetLv / baseLv) * (0.95 + floor * 0.024));
+        const hpMult = Math.max(0.7, (targetLv / baseLv) * (0.95 + floor * 0.024)) * partyHpScale;
         const atkMult = Math.max(0.65, (targetLv / baseLv) * (0.9 + floor * 0.014));
         const defMult = Math.max(0.7, targetLv / baseLv);
 
@@ -2029,7 +2506,7 @@ export class GameEngine3D {
     if (floor >= 50) {
       this.audio.playSfx('dropMythic');
       this.emitToast(
-        '👑 傳奇登頂！你已通關無盡魔塔第 50 層！3 秒後攜帶所有戰利品凱旋回城！',
+        '👑 傳奇登頂！已通關無盡魔塔第 50 層！3 秒後攜帶所有戰利品凱旋回城！',
         '#ef4444',
       );
       this.towerRun.clearingCountdownMs = 3500;
@@ -2134,6 +2611,8 @@ export class GameEngine3D {
   private updateTowerLoop(deltaMs: number): void {
     if (!this.towerRun.active || !this.player) return;
 
+    const isLeaderOrSolo = !this.towerRun.isPartyCoop || this.multiplayer.isHost();
+
     if (this.towerRun.clearingCountdownMs !== null) {
       this.towerRun.clearingCountdownMs -= deltaMs;
       if (this.towerRun.clearingCountdownMs <= 0) {
@@ -2148,10 +2627,19 @@ export class GameEngine3D {
 
         if (this.towerRun.floor >= 50) {
           this.retreatFromTower('victory');
-        } else {
-          this.spawnTowerFloor(this.towerRun.floor + 1);
+        } else if (isLeaderOrSolo) {
+          const nextFloor = this.towerRun.floor + 1;
+          const curPartySize = this.towerRun.isPartyCoop ? this.partySystem.getPartySize() : 1;
+          this.towerRun.partySize = curPartySize;
+          if (this.towerRun.isPartyCoop) {
+            this.partySystem.advancePartyTowerFloor(nextFloor);
+          }
+          this.spawnTowerFloor(nextFloor, curPartySize);
           this.emitToast(`⚔ 進入無盡魔塔第 ${this.towerRun.floor} 層！`, '#c084fc');
           this.emitHudSnapshot();
+        } else {
+          // 非房主隊友靜待房主推進至下一層
+          this.towerRun.clearingCountdownMs = null;
         }
       }
       return;
@@ -2175,11 +2663,19 @@ export class GameEngine3D {
     }
     this.lootDrops = [];
 
+    if (this.towerRun.isPartyCoop && this.partySystem.isLeader()) {
+      this.partySystem.endPartyTowerSession();
+    }
+
     const cleared = this.towerRun.sessionClearedFloors;
     const drops = this.towerRun.sessionDropsCount;
     const reachedFloor = this.towerRun.floor;
     this.towerRun.active = false;
     this.towerRun.clearingCountdownMs = null;
+    this.towerRun.isPartyCoop = false;
+    this.towerRun.partyId = null;
+    this.towerRun.sessionNonce = null;
+    this.towerRun.lastClearedNonce = null;
 
     this.player.fullHeal();
     this.teleportToMap('dawn_town', true);
@@ -2295,6 +2791,9 @@ export class GameEngine3D {
     if (this.recallCooldownMs > 0) {
       this.recallCooldownMs = Math.max(0, this.recallCooldownMs - deltaMs);
     }
+    if (this.rallyCooldownMs > 0) {
+      this.rallyCooldownMs = Math.max(0, this.rallyCooldownMs - deltaMs);
+    }
 
     if (this.isPlaying && !this.isModalOpen && !this.isChatFocused) {
       if (this.keysDown.has('KeyQ')) this.cameraController.rotateBy(dtSec * 2.0);
@@ -2335,6 +2834,10 @@ export class GameEngine3D {
       if (localNet) {
         this.multiplayer.syncLocalPlayer(localNet, nowMs);
       }
+      const localPartyProfile = this.buildLocalPartyProfile();
+      if (localPartyProfile) {
+        this.partySystem.syncLocalMemberState(localPartyProfile, nowMs);
+      }
 
       const playerY = getTerrainHeight(this.player.x, this.player.y, this.currentMapId);
       this.cameraController.setFollowTarget(
@@ -2363,7 +2866,10 @@ export class GameEngine3D {
         this.updateTowerLoop(deltaMs);
       }
 
-      if (this.multiplayer.isHost() || this.towerRun.active) {
+      const shouldSimulateMonsters =
+        this.multiplayer.isHost() || (this.towerRun.active && !this.towerRun.isPartyCoop);
+
+      if (shouldSimulateMonsters) {
         for (const m of this.monsters) {
           const wasCasting = Boolean(m.castingLabel);
           m.update(
@@ -2414,7 +2920,7 @@ export class GameEngine3D {
           }
         }
 
-        if (this.multiplayer.isOnline() && !this.towerRun.active) {
+        if (this.multiplayer.isOnline() && (!this.towerRun.active || this.towerRun.isPartyCoop)) {
           this.multiplayer.syncHostMonsters(
             this.monsters.map((m) => m.toNetworkState()),
             nowMs,
@@ -2631,6 +3137,15 @@ export class GameEngine3D {
       name: rp.name,
       x: rp.x,
       y: rp.y,
+      isPartyMember: this.partySystem.isPartyMember(rp.uid),
+    }));
+
+    const sameMapPlayers = Array.from(this.remotePlayersMap.values()).map((rp) => ({
+      uid: rp.uid,
+      name: rp.name,
+      classId: rp.classId,
+      level: rp.level,
+      isPartyMember: this.partySystem.isPartyMember(rp.uid),
     }));
 
     const combatPower = computeCombatPower(
@@ -2657,6 +3172,8 @@ export class GameEngine3D {
               : null,
           sessionClearedFloors: this.towerRun.sessionClearedFloors,
           sessionDropsCount: this.towerRun.sessionDropsCount,
+          isPartyCoop: this.towerRun.isPartyCoop,
+          partyMemberCount: this.towerRun.partySize,
         }
       : null;
 
@@ -2722,6 +3239,11 @@ export class GameEngine3D {
       audioMuted: this.audio.isMuted(),
       recallCooldownMs: this.recallCooldownMs,
       recallTotalMs: RECALL_COOLDOWN_MS,
+      rallyCooldownMs: this.rallyCooldownMs,
+      rallyTotalMs: RALLY_COOLDOWN_MS,
+      party: this.partySystem.buildHudSnapshot(this.currentMapId, this.player.x, this.player.y),
+      sameMapPlayers,
+      incomingInvite: this.partySystem.getIncomingInvite(),
       multiplayer: this.multiplayer.getStatusSnapshot(),
       minimap: {
         mapId: this.currentMapId,
@@ -2759,6 +3281,7 @@ export class GameEngine3D {
     window.visualViewport?.removeEventListener('resize', this.handleResize);
     window.removeEventListener('beforeunload', this.handleBeforeUnload);
     document.removeEventListener('visibilitychange', this.handleVisibilityChange);
+    this.partySystem.dispose();
     this.multiplayer.dispose();
     this.unloadAllMapEntities(true);
     this.worldBuilder.disposeCurrentMap();

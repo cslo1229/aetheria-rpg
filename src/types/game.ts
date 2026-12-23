@@ -427,7 +427,7 @@ export interface MinimapSnapshot {
   monsters: Array<{ x: number; y: number; alive: boolean; isBoss: boolean }>;
   ores: Array<{ x: number; y: number; available: boolean; oreType: OreItemId }>;
   portals: Array<{ id: string; x: number; y: number }>;
-  remotePlayers: Array<{ uid: string; name: string; x: number; y: number }>;
+  remotePlayers: Array<{ uid: string; name: string; x: number; y: number; isPartyMember?: boolean }>;
 }
 
 export interface MultiplayerStatusSnapshot {
@@ -449,6 +449,8 @@ export interface TowerHudSnapshot {
   clearingCountdownMs: number | null;
   sessionClearedFloors: number;
   sessionDropsCount: number;
+  isPartyCoop?: boolean;
+  partyMemberCount?: number;
 }
 
 export type StashItem =
@@ -522,6 +524,11 @@ export interface HudSnapshot {
   audioMuted: boolean;
   recallCooldownMs: number;
   recallTotalMs: number;
+  rallyCooldownMs: number;
+  rallyTotalMs: number;
+  party: PartyHudSnapshot | null;
+  sameMapPlayers: SameMapPlayerInfo[];
+  incomingInvite: PartyInvite | null;
   multiplayer: MultiplayerStatusSnapshot;
   minimap: MinimapSnapshot;
   nearbyPrompt: string | null;
@@ -549,6 +556,8 @@ export interface NetworkPlayerState {
   isMoving: boolean;
   hp: number;
   maxHp: number;
+  mp?: number;
+  maxMp?: number;
   equippedGear: Record<GearSlot, GearId | null>;
   updatedAt: number;
 }
@@ -601,6 +610,7 @@ export interface NetworkKillEvent {
   x: number;
   y: number;
   participants: string[];
+  killerPartyId?: string;
   timestamp: number;
 }
 
@@ -619,7 +629,7 @@ export interface NetworkVfxEvent {
 export interface NetworkSupportEvent {
   uid: string;
   casterName: string;
-  kind: 'heal' | 'blessing';
+  kind: 'heal' | 'blessing' | 'warCry';
   x: number;
   y: number;
   radius: number;
@@ -627,6 +637,8 @@ export interface NetworkSupportEvent {
   durationMs?: number;
   timestamp: number;
 }
+
+export type ChatChannel = 'world' | 'party';
 
 export interface ChatMessage {
   id: string;
@@ -637,6 +649,81 @@ export interface ChatMessage {
   mapName: string;
   text: string;
   timestamp: number;
+  channel?: ChatChannel;
   isLocalOffline?: boolean;
 }
+
+// ==================== Phase 6: 4-Player Party & Co-op Tower Types ====================
+
+export interface PartyMemberState {
+  uid: string;
+  name: string;
+  classId: ClassId;
+  gender: Gender;
+  level: number;
+  hp: number;
+  maxHp: number;
+  mp: number;
+  maxMp: number;
+  mapId: MapId;
+  x: number;
+  y: number;
+  joinedAt: number;
+  updatedAt: number;
+}
+
+export interface PartyTowerSession {
+  active: boolean;
+  nonce: string;
+  startFloor: number;
+  floor: number;
+  partySize: number;
+  leaderUid: string;
+  floorClearedNonce?: string;
+  clearedFloor?: number;
+  status: 'running' | 'clearing' | 'ended';
+  updatedAt: number;
+}
+
+export interface PartyState {
+  id: string;
+  code: string;
+  leaderUid: string;
+  createdAt: number;
+  members: Record<string, PartyMemberState>;
+  towerSession?: PartyTowerSession | null;
+}
+
+export interface PartyInvite {
+  id: string;
+  partyId: string;
+  partyCode: string;
+  fromUid: string;
+  fromName: string;
+  fromClassId: ClassId;
+  fromLevel: number;
+  createdAt: number;
+}
+
+export interface SameMapPlayerInfo {
+  uid: string;
+  name: string;
+  classId: ClassId;
+  level: number;
+  isPartyMember: boolean;
+}
+
+export interface PartyHudSnapshot {
+  id: string;
+  code: string;
+  leaderUid: string;
+  isLeader: boolean;
+  myUid: string;
+  members: PartyMemberState[];
+  maxMembers: number;
+  expBonusPct: number;
+  nearbyTeammateCount: number;
+  towerSessionActive: boolean;
+}
+
 

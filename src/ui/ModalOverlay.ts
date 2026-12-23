@@ -11,7 +11,7 @@ import {
   SHOP_POTION_PRICES,
 } from '../config/gear';
 import { ITEM_CONFIGS } from '../config/items';
-import { MAP_LIST } from '../config/mapConfig';
+import { MAP_CONFIGS, MAP_LIST } from '../config/mapConfig';
 import { QUEST_LIST } from '../config/quests';
 import { getSkillsForClass, getSkillUnlockCheck, MAX_SKILL_LEVEL } from '../config/skills';
 import {
@@ -54,7 +54,8 @@ type ActiveModal =
   | 'towerEntry'
   | 'sharedStash'
   | 'leaderboard'
-  | 'saveManager';
+  | 'saveManager'
+  | 'party';
 type BlacksmithTab = 'enhance' | 'craft' | 'reforge';
 type ShopTab = 'potions' | 'gear';
 
@@ -73,10 +74,11 @@ const RARITY_BADGE: Record<string, { label: string; color: string }> = {
  * 3. 鐵匠巴隆的鑄劍坊（T1–T5 武器強化、秘銀／龍晶鍛造、裝備詞條洗鍊／重鑄）
  * 4. 雜貨防具商瑪莎（普／高級藥水與 15 件防具飾品）
  * 5. 晨光鎮委託佈告欄（9 大成長委託進度與領獎）
- * 6. 世界傳送門 & 無盡魔塔入口（1–50 層每 5 層檢查點選擇）
+ * 6. 世界傳送門 & 無盡魔塔入口（單人／4 人組隊全隊挑戰 1–50 層）
  * 7. 24 格帳號共用倉庫（跨角色槽位互通裝備）
  * 8. Firestore 全服三榜排行榜（魔塔層數／綜合戰力／深淵炎龍速刷）
- * 9. 存檔與跨裝置同步管理
+ * 9. 4 人即時小隊管理視窗（4 碼組隊碼、同圖邀請、轉移隊長、踢出與一鍵集合）
+ * 10. 存檔與跨裝置同步管理
  */
 export class ModalOverlay {
   private snapshot: HudSnapshot | null = null;
@@ -134,6 +136,7 @@ export class ModalOverlay {
     EventBus.on(GAME_EVENTS.TOGGLE_CHAR_PANEL, () => this.toggle('character'));
     EventBus.on(GAME_EVENTS.TOGGLE_SKILL_TREE, () => this.toggle('skillTree'));
     EventBus.on(GAME_EVENTS.TOGGLE_QUEST_PANEL, () => this.toggle('quests'));
+    EventBus.on(GAME_EVENTS.TOGGLE_PARTY_PANEL, () => this.toggle('party'));
     EventBus.on(GAME_EVENTS.OPEN_BLACKSMITH, () => this.open('blacksmith'));
     EventBus.on(GAME_EVENTS.OPEN_SHOP, () => this.open('shop'));
     EventBus.on(GAME_EVENTS.OPEN_PORTAL, () => this.open('portal'));
@@ -186,40 +189,68 @@ export class ModalOverlay {
   private render(force: boolean): void {
     if (!this.snapshot || this.activeModal === 'none') return;
     const s = this.snapshot;
-    const hash = JSON.stringify({
-      modal: this.activeModal,
-      bTab: this.blacksmithTab,
-      sTab: this.shopTab,
-      lbTab: this.leaderboardTab,
-      lbLoading: this.leaderboardState.loading,
-      lbLen: this.leaderboardState.entries.length,
-      tier: this.selectedSkillTier,
-      reforgeTarget: this.selectedReforgeTarget,
-      pendingReforge: s.pendingReforge,
-      mapId: s.mapId,
-      gender: s.gender,
-      level: s.level,
-      hp: s.hp,
-      mp: s.mp,
-      gold: s.gold,
-      combatPower: s.combatPower,
-      highestTowerFloor: s.highestTowerFloor,
-      stashCount: s.stashCount,
-      statPoints: s.statPoints,
-      skillPoints: s.skillPoints,
-      stats: s.stats,
-      affixTotals: s.derived.affixTotals,
-      skillLevels: s.skillLevels,
-      slots: s.skillSlots.map((sl) => sl.skillId),
-      eq: s.equippedWeapon,
-      gear: s.equippedGear,
-      ownedGear: s.ownedGear,
-      gearRolls: s.gearRolls,
-      quests: s.quests,
-      items: s.inventory.items,
-      weapons: s.inventory.weapons,
-      prof: s.professions,
-    });
+
+    const hash =
+      this.activeModal === 'party'
+        ? JSON.stringify({
+            modal: 'party',
+            online: s.multiplayer.online,
+            rallyCdSec: Math.ceil(s.rallyCooldownMs / 1000),
+            party: s.party
+              ? {
+                  id: s.party.id,
+                  code: s.party.code,
+                  leaderUid: s.party.leaderUid,
+                  expBonusPct: s.party.expBonusPct,
+                  members: s.party.members.map((m) => [
+                    m.uid,
+                    m.name,
+                    m.level,
+                    m.mapId,
+                    Math.round(m.hp / 10),
+                    Math.round(m.mp / 10),
+                  ]),
+                }
+              : null,
+            sameMapPlayers: s.sameMapPlayers,
+          })
+        : JSON.stringify({
+            modal: this.activeModal,
+            bTab: this.blacksmithTab,
+            sTab: this.shopTab,
+            lbTab: this.leaderboardTab,
+            lbLoading: this.leaderboardState.loading,
+            lbLen: this.leaderboardState.entries.length,
+            tier: this.selectedSkillTier,
+            reforgeTarget: this.selectedReforgeTarget,
+            pendingReforge: s.pendingReforge,
+            mapId: s.mapId,
+            gender: s.gender,
+            level: s.level,
+            hp: s.hp,
+            mp: s.mp,
+            gold: s.gold,
+            combatPower: s.combatPower,
+            highestTowerFloor: s.highestTowerFloor,
+            stashCount: s.stashCount,
+            statPoints: s.statPoints,
+            skillPoints: s.skillPoints,
+            stats: s.stats,
+            affixTotals: s.derived.affixTotals,
+            skillLevels: s.skillLevels,
+            slots: s.skillSlots.map((sl) => sl.skillId),
+            eq: s.equippedWeapon,
+            gear: s.equippedGear,
+            ownedGear: s.ownedGear,
+            gearRolls: s.gearRolls,
+            quests: s.quests,
+            items: s.inventory.items,
+            weapons: s.inventory.weapons,
+            prof: s.professions,
+            inParty: Boolean(s.party),
+            isPartyLeader: Boolean(s.party?.isLeader),
+            partySize: s.party?.members.length ?? 0,
+          });
     if (!force && hash === this.lastHash) return;
     this.lastHash = hash;
 
@@ -233,6 +264,7 @@ export class ModalOverlay {
     else if (this.activeModal === 'sharedStash') this.renderSharedStash(s);
     else if (this.activeModal === 'leaderboard') this.renderLeaderboard(s);
     else if (this.activeModal === 'saveManager') this.renderSaveManager(s);
+    else if (this.activeModal === 'party') this.renderParty(s);
   }
 
   private renderPortal(s: HudSnapshot): void {
@@ -1341,16 +1373,56 @@ export class ModalOverlay {
       .map(
         (fl) => `
         <button class="btn-classic ${fl === 1 ? 'btn-jade' : 'btn-gold'}" data-start-tower="${fl}" style="min-width:128px;height:40px;font-size:13px">
-          ⚔ 從第 ${fl} 層出發
+          ⚔ 單人第 ${fl} 層
         </button>`,
       )
       .join('');
 
+    const party = s.party;
+    let partyTowerSection = '';
+    if (party) {
+      const partySize = party.members.length;
+      const hpBonusPct = Math.max(0, partySize - 1) * 45;
+      if (party.isLeader) {
+        const partyCpButtons = checkpoints
+          .map(
+            (fl) => `
+            <button class="btn-classic btn-crimson" data-start-party-tower="${fl}" style="min-width:136px;height:40px;font-size:13px">
+              🛡 全隊挑戰 ${fl}F
+            </button>`,
+          )
+          .join('');
+        partyTowerSection = `
+          <div class="parchment-box" style="border-color:#059669;background:rgba(209,250,229,0.58)">
+            <div style="display:flex;justify-content:space-between;align-items:center;flex-wrap:wrap;gap:6px">
+              <strong style="font-size:14.5px;color:#065f46">👑 組隊共闖無盡魔塔（目前 ${partySize} 人小隊 [${party.code}]）</strong>
+              <span style="font-size:12px;font-weight:800;color:#047857">怪物 HP +${hpBonusPct}% ｜ 各隊員獨立掉寶＋更新個人紀錄</span>
+            </div>
+            <div style="font-size:12px;color:#064e3b;margin-top:2px">
+              點擊下方任一檢查點，將向所有在線隊友發送「進入魔塔副本」通知，全隊同步傳送至專屬共鬥房間！
+            </div>
+            <div style="display:flex;flex-wrap:wrap;gap:8px;margin-top:6px">
+              ${partyCpButtons}
+            </div>
+          </div>
+        `;
+      } else {
+        partyTowerSection = `
+          <div class="parchment-box" style="border-color:#059669;background:rgba(209,250,229,0.48)">
+            <strong style="font-size:14px;color:#065f46">🛡 你目前身處 ${partySize} 人小隊 [${party.code}]</strong>
+            <div style="font-size:12.5px;color:#064e3b;margin-top:2px">
+              由<strong>隊長</strong>在此點擊「全隊挑戰」後，全隊將自動同步傳送進專屬共鬥魔塔房間；你也可以直接於下方自行單人挑戰。
+            </div>
+          </div>
+        `;
+      }
+    }
+
     this.container.innerHTML = `
       <div class="modal-backdrop" id="modal-bg">
-        <div class="scroll-modal" id="modal-card" style="max-width:740px">
+        <div class="scroll-modal" id="modal-card" style="max-width:760px">
           <div class="scroll-modal-header" style="background:linear-gradient(180deg,#6b21a8,#3b0764)">
-            <h2>🗼 無盡魔塔（1–50 層單人試煉擂台）</h2>
+            <h2>🗼 無盡魔塔（1–50 層單人／4 人組隊試煉擂台）</h2>
             <button class="btn-classic btn-crimson" id="btn-modal-close">關閉</button>
           </div>
           <div class="scroll-modal-body">
@@ -1367,8 +1439,10 @@ export class ModalOverlay {
               </div>
             </div>
 
+            ${partyTowerSection}
+
             <div class="parchment-box">
-              <strong style="font-size:14px;color:#9e2219">選擇出發檢查點（每通關 5 層永久解鎖新起點）：</strong>
+              <strong style="font-size:14px;color:#9e2219">單人出發檢查點（每通關 5 層永久解鎖新起點）：</strong>
               <div style="display:flex;flex-wrap:wrap;gap:8px;margin-top:4px">
                 ${cpButtonsHtml}
               </div>
@@ -1383,6 +1457,232 @@ export class ModalOverlay {
       btn.addEventListener('click', () => {
         const startFloor = Number(btn.dataset.startTower ?? 1);
         EventBus.emit(GAME_EVENTS.ACTION_START_TOWER, { startFloor });
+      });
+    });
+    this.container.querySelectorAll<HTMLButtonElement>('[data-start-party-tower]').forEach((btn) => {
+      btn.addEventListener('click', () => {
+        const startFloor = Number(btn.dataset.startPartyTower ?? 1);
+        EventBus.emit(GAME_EVENTS.ACTION_START_PARTY_TOWER, { startFloor });
+      });
+    });
+  }
+
+  private escapeHtml(raw: string): string {
+    return raw
+      .replace(/&/g, '&amp;')
+      .replace(/</g, '&lt;')
+      .replace(/>/g, '&gt;')
+      .replace(/"/g, '&quot;');
+  }
+
+  private renderParty(s: HudSnapshot): void {
+    const isOnline = s.multiplayer.online;
+    const party = s.party;
+
+    let bodyHtml = '';
+    if (!isOnline) {
+      bodyHtml = `
+        <div class="parchment-box" style="text-align:center;padding:24px 18px">
+          <div style="font-size:18px;font-weight:900;color:#9e2219">🛰 目前為訪客／離線模式</div>
+          <div style="font-size:13.5px;color:#381e10;line-height:1.8;margin-top:8px">
+            即時多人組隊（最多 4 人小隊）、同圖共享經驗加成、隊伍專屬聊天頻道與「組隊共闖無盡魔塔」需要登入帳號連線。<br/>
+            請點擊右上角「<strong>主選單</strong>」並使用 Email／帳號登入，即可與朋友連線組隊冒險！
+          </div>
+        </div>
+      `;
+    } else {
+      const sameMapHtml =
+        s.sameMapPlayers.length === 0
+          ? `<div style="font-size:12.5px;color:#5c422c">目前地圖（${this.escapeHtml(s.mapName)}）暫無其他在線冒險者；你可以直接建立小隊並將 <strong>4 碼組隊碼</strong> 透過 WhatsApp／語音報給朋友加入！</div>`
+          : s.sameMapPlayers
+              .map((p) => {
+                const cls = CLASS_CONFIGS[p.classId];
+                return `
+                  <div class="craft-row" style="padding:7px 10px">
+                    <div style="display:flex;align-items:center;gap:8px;flex-wrap:wrap">
+                      <strong style="color:${p.isPartyMember ? '#047857' : '#381e10'}">${this.escapeHtml(p.name)}</strong>
+                      <span style="font-size:12px;color:#1f4b87;font-weight:800">${cls?.name ?? p.classId} Lv.${p.level}</span>
+                      ${p.isPartyMember ? `<span class="quality-pill" style="background:#d1fae5;color:#047857;border-color:#059669">同隊隊友</span>` : ''}
+                    </div>
+                    ${
+                      p.isPartyMember
+                        ? `<span style="font-size:12px;color:#059669;font-weight:800">已在隊伍中</span>`
+                        : `<button class="btn-classic btn-jade" data-party-invite-uid="${this.escapeHtml(p.uid)}" data-party-invite-name="${this.escapeHtml(p.name)}" style="font-size:12px;padding:4px 10px">📨 邀請組隊</button>`
+                    }
+                  </div>
+                `;
+              })
+              .join('');
+
+      if (!party) {
+        bodyHtml = `
+          <div class="parchment-box">
+            <div style="font-size:13px;line-height:1.75;color:#381e10">
+              • <strong>組隊紅利</strong>：同圖 1000 範圍內共享經驗值與委託任務進度，<strong>2 人 +10%、3 人 +20%、4 人 +30%</strong>，且各自獨立掉寶不搶裝！<br/>
+              • <strong>團隊輔助</strong>：祭司「治癒之光／神聖祝福」與戰士「戰吼狂暴」對同隊隊友生效範圍 <strong>+40%</strong>。<br/>
+              • <strong>組隊魔塔</strong>：隊長於「試煉之塔傳送門」點「全隊挑戰」，全隊同步進入專屬魔塔共鬥！
+            </div>
+            <div style="display:flex;flex-wrap:wrap;gap:10px;align-items:center;margin-top:8px">
+              <button class="btn-classic btn-jade" id="btn-party-create" style="height:40px;font-size:14px;padding:0 16px">
+                ✨ 建立小隊（產生 4 碼代碼）
+              </button>
+              <form id="party-join-form" style="display:flex;gap:6px;align-items:center;flex-wrap:wrap">
+                <input
+                  id="party-code-input"
+                  class="party-code-input"
+                  type="text"
+                  maxlength="4"
+                  placeholder="輸入4碼代碼"
+                  autocomplete="off"
+                />
+                <button type="submit" class="btn-classic btn-gold" style="height:38px;font-size:13px">🤝 加入小隊</button>
+              </form>
+            </div>
+          </div>
+
+          <div class="parchment-box">
+            <strong style="font-size:14px;color:#9e2219">📍 目前同圖在線玩家（${this.escapeHtml(s.mapName)}）：</strong>
+            <div style="display:flex;flex-direction:column;gap:6px;margin-top:6px">
+              ${sameMapHtml}
+            </div>
+          </div>
+        `;
+      } else {
+        const rallyCdSec = Math.ceil(s.rallyCooldownMs / 1000);
+        const membersHtml = party.members
+          .map((m) => {
+            const cls = CLASS_CONFIGS[m.classId];
+            const mapName = MAP_CONFIGS[m.mapId]?.shortName ?? m.mapId;
+            const isLeader = m.uid === party.leaderUid;
+            const isMe = m.uid === party.myUid;
+            return `
+              <div class="craft-row" style="border-left:4px solid ${isLeader ? '#eab308' : '#10b981'};padding:8px 10px">
+                <div style="flex:1;min-width:190px">
+                  <div style="display:flex;align-items:center;gap:6px;flex-wrap:wrap">
+                    <strong style="font-size:14.5px;color:#065f46">${isLeader ? '👑 ' : ''}${this.escapeHtml(m.name)}${isMe ? '（你）' : ''}</strong>
+                    <span style="font-size:12px;font-weight:800;color:#1f4b87">${cls?.name ?? m.classId} Lv.${m.level}</span>
+                    <span style="font-size:11.5px;color:#5c422c">📍 ${this.escapeHtml(mapName)}</span>
+                  </div>
+                  <div style="font-size:11.5px;color:#381e10;margin-top:3px">
+                    HP ${m.hp}/${m.maxHp} ｜ MP ${m.mp}/${m.maxMp}
+                  </div>
+                </div>
+                <div style="display:flex;gap:6px;flex-wrap:wrap">
+                  ${
+                    party.isLeader && !isMe
+                      ? `
+                        <button class="btn-classic btn-gold" data-party-transfer="${this.escapeHtml(m.uid)}" style="font-size:11.5px;padding:4px 9px">👑 轉移隊長</button>
+                        <button class="btn-classic btn-crimson" data-party-kick="${this.escapeHtml(m.uid)}" style="font-size:11.5px;padding:4px 9px">踢出</button>
+                      `
+                      : ''
+                  }
+                </div>
+              </div>
+            `;
+          })
+          .join('');
+
+        bodyHtml = `
+          <div class="parchment-box" style="border-color:#059669;background:rgba(209,250,229,0.42)">
+            <div style="display:flex;justify-content:space-between;align-items:center;flex-wrap:wrap;gap:10px">
+              <div style="display:flex;align-items:center;gap:10px;flex-wrap:wrap">
+                <span style="font-size:13.5px;font-weight:800;color:#065f46">組隊代碼：</span>
+                <span class="party-code-badge">${this.escapeHtml(party.code)}</span>
+                <button class="btn-classic btn-wood" id="btn-copy-party-code" style="font-size:12px;padding:4px 10px">📋 複製代碼</button>
+              </div>
+              <div style="font-size:12.5px;font-weight:900;color:#047857">
+                成員 ${party.members.length} / ${party.maxMembers} ｜ 目前經驗加成：${party.expBonusPct > 0 ? `+${party.expBonusPct}%` : '同圖集合即生效'}
+              </div>
+            </div>
+            <div style="display:flex;gap:8px;flex-wrap:wrap;margin-top:8px">
+              ${
+                !party.isLeader
+                  ? `<button class="btn-classic btn-jade" id="btn-modal-rally" ${rallyCdSec > 0 ? 'disabled' : ''}>
+                      ${rallyCdSec > 0 ? `🧭 傳送冷卻中 (${rallyCdSec}s)` : '🧭 傳送至隊長身邊'}
+                    </button>`
+                  : `<span style="font-size:12px;color:#065f46;font-weight:800;align-self:center">👑 你是隊長：可於試煉之塔發起「全隊挑戰」</span>`
+              }
+              <button class="btn-classic btn-crimson" id="btn-party-leave" style="margin-left:auto">🚪 退出隊伍</button>
+            </div>
+          </div>
+
+          <div class="parchment-box">
+            <strong style="font-size:14px;color:#9e2219">🛡 小隊成員清單：</strong>
+            <div style="display:flex;flex-direction:column;gap:6px;margin-top:6px">
+              ${membersHtml}
+            </div>
+          </div>
+
+          <div class="parchment-box">
+            <strong style="font-size:14px;color:#9e2219">📍 同圖在線玩家快速邀請（${this.escapeHtml(s.mapName)}）：</strong>
+            <div style="display:flex;flex-direction:column;gap:6px;margin-top:6px">
+              ${sameMapHtml}
+            </div>
+          </div>
+        `;
+      }
+    }
+
+    this.container.innerHTML = `
+      <div class="modal-backdrop" id="modal-bg">
+        <div class="scroll-modal" id="modal-card" style="max-width:740px">
+          <div class="scroll-modal-header" style="background:linear-gradient(180deg,#0f766e,#064e3b)">
+            <h2>👥 即時多人小隊（上限 4 人・經驗共享・共闖魔塔）</h2>
+            <button class="btn-classic btn-crimson" id="btn-modal-close">關閉</button>
+          </div>
+          <div class="scroll-modal-body">
+            ${bodyHtml}
+          </div>
+        </div>
+      </div>
+    `;
+
+    this.bindCommonClose();
+    this.container.querySelector('#btn-party-create')?.addEventListener('click', () => {
+      EventBus.emit(GAME_EVENTS.ACTION_PARTY_CREATE);
+    });
+    this.container.querySelector('#party-join-form')?.addEventListener('submit', (e) => {
+      e.preventDefault();
+      const input = this.container.querySelector('#party-code-input') as HTMLInputElement | null;
+      const code = input?.value.trim() ?? '';
+      if (code) {
+        EventBus.emit(GAME_EVENTS.ACTION_PARTY_JOIN_CODE, { code });
+      }
+    });
+    this.container.querySelector('#btn-copy-party-code')?.addEventListener('click', () => {
+      if (!party) return;
+      void navigator.clipboard?.writeText(party.code).then(
+        () => EventBus.emit(GAME_EVENTS.TOAST, { text: `📋 已複製組隊碼【${party.code}】！快貼給朋友吧！`, color: '#34d399' }),
+        () => EventBus.emit(GAME_EVENTS.TOAST, { text: `組隊碼：【${party.code}】（請手動抄寫分享）`, color: '#fde047' }),
+      );
+    });
+    this.container.querySelector('#btn-modal-rally')?.addEventListener('click', () => {
+      this.close();
+      EventBus.emit(GAME_EVENTS.ACTION_PARTY_RALLY_TO_LEADER);
+    });
+    this.container.querySelector('#btn-party-leave')?.addEventListener('click', () => {
+      EventBus.emit(GAME_EVENTS.ACTION_PARTY_LEAVE);
+    });
+    this.container.querySelectorAll<HTMLButtonElement>('[data-party-invite-uid]').forEach((btn) => {
+      btn.addEventListener('click', () => {
+        EventBus.emit(GAME_EVENTS.ACTION_PARTY_INVITE, {
+          targetUid: btn.dataset.partyInviteUid ?? '',
+          targetName: btn.dataset.partyInviteName ?? '冒險者',
+        });
+      });
+    });
+    this.container.querySelectorAll<HTMLButtonElement>('[data-party-kick]').forEach((btn) => {
+      btn.addEventListener('click', () => {
+        EventBus.emit(GAME_EVENTS.ACTION_PARTY_KICK, {
+          targetUid: btn.dataset.partyKick ?? '',
+        });
+      });
+    });
+    this.container.querySelectorAll<HTMLButtonElement>('[data-party-transfer]').forEach((btn) => {
+      btn.addEventListener('click', () => {
+        EventBus.emit(GAME_EVENTS.ACTION_PARTY_TRANSFER_LEADER, {
+          targetUid: btn.dataset.partyTransfer ?? '',
+        });
       });
     });
   }

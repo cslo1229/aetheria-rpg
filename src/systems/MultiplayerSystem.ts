@@ -49,7 +49,8 @@ const MONSTER_SYNC_INTERVAL_MS = 150;
  * - 優雅降級：未設定 Firebase、訪客離線或網路斷線時自動以單機模式零報錯運行
  */
 export class MultiplayerSystem {
-  private currentMapId: MapId | null = null;
+  private currentRoomKey: string | null = null;
+  private forcedHostUid: string | null = null;
   private roomUnsubs: Unsubscribe[] = [];
   private connUnsub: Unsubscribe | null = null;
   private chatUnsub: Unsubscribe | null = null;
@@ -74,9 +75,9 @@ export class MultiplayerSystem {
 
   constructor(private readonly callbacks: MultiplayerCallbacks) {
     this.authUnsub = AuthSystem.subscribe(() => {
-      if (this.currentMapId && this.latestLocalState) {
+      if (this.currentRoomKey && this.latestLocalState) {
         if (this.canGoOnline()) {
-          this.connectRoom(this.currentMapId, this.latestLocalState);
+          this.connectRoom(this.currentRoomKey, this.latestLocalState);
         } else {
           this.disconnectAll(false);
           this.emitStatus();
@@ -96,12 +97,24 @@ export class MultiplayerSystem {
   }
 
   isOnline(): boolean {
-    return this.canGoOnline() && this.connectedToRtdb && this.currentMapId !== null;
+    return this.canGoOnline() && this.connectedToRtdb && this.currentRoomKey !== null;
   }
 
-  /** 單機離線或自己為同圖字典序最小 UID 時即為房主（負責模擬怪物 AI） */
+  getCurrentRoomKey(): string | null {
+    return this.currentRoomKey;
+  }
+
+  setForcedHostUid(uid: string | null): void {
+    this.forcedHostUid = uid;
+    this.emitStatus();
+  }
+
+  /** 單機離線或自己為指定房主（如小隊隊長）或字典序最小 UID 時即為房主（負責模擬怪物 AI） */
   isHost(): boolean {
     if (!this.isOnline()) return true;
+    if (this.forcedHostUid) {
+      return this.forcedHostUid === this.getMyUid();
+    }
     return !this.hostUid || this.hostUid === this.getMyUid();
   }
 
@@ -122,13 +135,15 @@ export class MultiplayerSystem {
         modeLabel: '連線中...',
       };
     }
+    const isTowerRoom = Boolean(this.currentRoomKey?.startsWith('tower_'));
+    const prefix = isTowerRoom ? '魔塔共鬥' : '同圖';
     return {
       online: true,
       isHost: this.isHost(),
       playerCount: Math.max(1, this.onlineCount),
       modeLabel: this.isHost()
-        ? `同圖 ${Math.max(1, this.onlineCount)} 人 · 房主`
-        : `同圖 ${Math.max(1, this.onlineCount)} 人 · 連線`,
+        ? `${prefix} ${Math.max(1, this.onlineCount)} 人 · 房主`
+        : `${prefix} ${Math.max(1, this.onlineCount)} 人 · 連線`,
     };
   }
 
@@ -138,8 +153,14 @@ export class MultiplayerSystem {
 
   /** 進入或切換至指定地圖房間 */
   joinMap(mapId: MapId, localState: NetworkPlayerState): void {
+    this.joinRoom(mapId, localState, null);
+  }
+
+  /** 進入任意房間鍵（野外地圖 `dawn_town` 或小隊魔塔 `tower_{partyId}`） */
+  joinRoom(roomKey: string, localState: NetworkPlayerState, forcedHostUid: string | null = null): void {
     this.latestLocalState = { ...localState, uid: this.getMyUid() };
-    this.currentMapId = mapId;
+    this.currentRoomKey = roomKey;
+    this.forcedHostUid = forcedHostUid;
     this.lastPlayerPayload = null;
     this.lastMonsterHash.clear();
 
@@ -150,10 +171,10 @@ export class MultiplayerSystem {
       return;
     }
 
-    this.connectRoom(mapId, this.latestLocalState);
+    this.connectRoom(roomKey, this.latestLocalState);
   }
 
-  private connectRoom(mapId: MapId, localState: NetworkPlayerState): void {
+  private connectRoom(roomKey: string, localState: NetworkPlayerState): void {
     if (!rtdb || !AuthSystem.isSignedIn()) return;
 
     this.leaveRoomOnly();
@@ -169,8 +190,8 @@ export class MultiplayerSystem {
     this.connUnsub = onValue(connRef, (snap) => {
       const isConn = Boolean(snap.val());
       this.connectedToRtdb = isConn;
-      if (isConn && this.currentMapId === mapId && rtdb) {
-        const playerRef = ref(rtdb, `rooms/${mapId}/players/${myUid}`);
+      if (isConn && this.currentRoomKey === roomKey && rtdb) {
+        const playerRef = ref(rtdb, `rooms/${roomKey}/players/${myUid}`);
         try {
           void onDisconnect(playerRef).remove();
           const payload: NetworkPlayerState = {
@@ -188,14 +209,18 @@ export class MultiplayerSystem {
     });
 
     // 1. 監聽同圖在線玩家與自動房主選舉
-    const playersRef = ref(rtdb, `rooms/${mapId}/players`);
+    const playersRef = ref(rtdb, `rooms/${roomKey}/players`);
     const unsubPlayers = onValue(
       playersRef,
       (snap) => {
         const raw = (snap.val() as Record<string, NetworkPlayerState> | null) ?? {};
         const uids = Object.keys(raw).sort();
         this.onlineCount = Math.max(1, uids.length);
-        this.hostUid = uids.length > 0 ? uids[0] : myUid;
+        if (this.forcedHostUid && raw[this.forcedHostUid]) {
+          this.hostUid = this.forcedHostUid;
+        } else {
+          this.hostUid = uids.length > 0 ? uids[0] : myUid;
+        }
 
         const remotes: Record<string, NetworkPlayerState> = {};
         for (const [uid, p] of Object.entries(raw)) {
@@ -215,7 +240,7 @@ export class MultiplayerSystem {
     this.roomUnsubs.push(unsubPlayers);
 
     // 2. 監聽房主同步的怪物／Boss 狀態
-    const monstersRef = ref(rtdb, `rooms/${mapId}/monsters`);
+    const monstersRef = ref(rtdb, `rooms/${roomKey}/monsters`);
     const unsubMonsters = onValue(
       monstersRef,
       (snap) => {
@@ -230,7 +255,7 @@ export class MultiplayerSystem {
     this.roomUnsubs.push(unsubMonsters);
 
     // 3. 監聽非房主玩家的命中傷害事件（僅由房主統一結算並清除佇列）
-    const dmgRef = ref(rtdb, `rooms/${mapId}/damage_queue`);
+    const dmgRef = ref(rtdb, `rooms/${roomKey}/damage_queue`);
     const unsubDmg = onChildAdded(
       dmgRef,
       (snap: DataSnapshot) => {
@@ -249,7 +274,7 @@ export class MultiplayerSystem {
     this.roomUnsubs.push(unsubDmg);
 
     // 4. 監聽共鬥擊殺公平獎勵廣播
-    const killRef = ref(rtdb, `rooms/${mapId}/kill_events`);
+    const killRef = ref(rtdb, `rooms/${roomKey}/kill_events`);
     const unsubKill = onChildAdded(
       killRef,
       (snap: DataSnapshot) => {
@@ -262,7 +287,7 @@ export class MultiplayerSystem {
     this.roomUnsubs.push(unsubKill);
 
     // 5. 監聽同圖遠端技能特效廣播
-    const vfxRef = ref(rtdb, `rooms/${mapId}/vfx_events`);
+    const vfxRef = ref(rtdb, `rooms/${roomKey}/vfx_events`);
     const unsubVfx = onChildAdded(
       vfxRef,
       (snap: DataSnapshot) => {
@@ -275,8 +300,8 @@ export class MultiplayerSystem {
     );
     this.roomUnsubs.push(unsubVfx);
 
-    // 6. 監聽祭司團隊補血／祝福廣播
-    const supRef = ref(rtdb, `rooms/${mapId}/support_events`);
+    // 6. 監聽祭司／戰士團隊輔助廣播
+    const supRef = ref(rtdb, `rooms/${roomKey}/support_events`);
     const unsubSup = onChildAdded(
       supRef,
       (snap: DataSnapshot) => {
@@ -303,7 +328,7 @@ export class MultiplayerSystem {
           if (!val || !val.text) return;
           const id = child.key ?? `${val.timestamp}_${Math.random()}`;
           keys.push(id);
-          list.push({ id, ...val });
+          list.push({ id, ...val, channel: 'world' });
         });
         list.sort((a, b) => a.timestamp - b.timestamp);
 
@@ -335,7 +360,7 @@ export class MultiplayerSystem {
     };
     this.latestLocalState = fullState;
 
-    if (!this.isOnline() || !rtdb || !this.currentMapId) return;
+    if (!this.isOnline() || !rtdb || !this.currentRoomKey) return;
     if (nowMs - this.lastPlayerSyncMs < PLAYER_SYNC_INTERVAL_MS) return;
 
     const prev = this.lastPlayerPayload;
@@ -353,6 +378,8 @@ export class MultiplayerSystem {
         fullState.isMoving !== prev.isMoving ||
         fullState.hp !== prev.hp ||
         fullState.maxHp !== prev.maxHp ||
+        fullState.mp !== prev.mp ||
+        fullState.maxMp !== prev.maxMp ||
         fullState.level !== prev.level ||
         fullState.name !== prev.name;
       if (!changed) return;
@@ -364,13 +391,20 @@ export class MultiplayerSystem {
       equippedGear: { ...fullState.equippedGear },
     };
 
-    const playerRef = ref(rtdb, `rooms/${this.currentMapId}/players/${myUid}`);
+    const playerRef = ref(rtdb, `rooms/${this.currentRoomKey}/players/${myUid}`);
     void update(playerRef, fullState).catch(() => {});
+  }
+
+  /** 房主切換魔塔層數前重置房間怪物節點，避免殘留上一層怪物資料 */
+  resetRoomMonsters(): void {
+    this.lastMonsterHash.clear();
+    if (!this.isOnline() || !this.isHost() || !rtdb || !this.currentRoomKey) return;
+    void remove(ref(rtdb, `rooms/${this.currentRoomKey}/monsters`)).catch(() => {});
   }
 
   /** 房主 150ms 節流同步該地圖有變動的怪物／Boss 狀態 */
   syncHostMonsters(monsters: NetworkMonsterState[], nowMs: number): void {
-    if (!this.isOnline() || !this.isHost() || !rtdb || !this.currentMapId) return;
+    if (!this.isOnline() || !this.isHost() || !rtdb || !this.currentRoomKey) return;
     if (nowMs - this.lastMonsterSyncMs < MONSTER_SYNC_INTERVAL_MS) return;
     this.lastMonsterSyncMs = nowMs;
 
@@ -398,14 +432,14 @@ export class MultiplayerSystem {
     }
 
     if (!hasChanges) return;
-    const monstersRef = ref(rtdb, `rooms/${this.currentMapId}/monsters`);
+    const monstersRef = ref(rtdb, `rooms/${this.currentRoomKey}/monsters`);
     void update(monstersRef, patch).catch(() => {});
   }
 
   /** 非房主玩家發送命中傷害事件至房主佇列 */
   sendDamageEvent(evt: Omit<NetworkDamageEvent, 'attackerUid' | 'timestamp'>): void {
-    if (!this.isOnline() || !rtdb || !this.currentMapId) return;
-    const dmgRef = ref(rtdb, `rooms/${this.currentMapId}/damage_queue`);
+    if (!this.isOnline() || !rtdb || !this.currentRoomKey) return;
+    const dmgRef = ref(rtdb, `rooms/${this.currentRoomKey}/damage_queue`);
     const payload: NetworkDamageEvent = {
       ...evt,
       attackerUid: this.getMyUid(),
@@ -418,8 +452,8 @@ export class MultiplayerSystem {
 
   /** 房主廣播怪物死亡與 15 秒內所有參戰玩家清單（公平獨立獎勵，不搶裝） */
   broadcastKillEvent(evt: Omit<NetworkKillEvent, 'timestamp'>): void {
-    if (!this.isOnline() || !rtdb || !this.currentMapId) return;
-    const killRef = ref(rtdb, `rooms/${this.currentMapId}/kill_events`);
+    if (!this.isOnline() || !rtdb || !this.currentRoomKey) return;
+    const killRef = ref(rtdb, `rooms/${this.currentRoomKey}/kill_events`);
     const newRef = push(killRef);
     void set(newRef, { ...evt, timestamp: Date.now() }).catch(() => {});
     this.scheduleRefCleanup(newRef, 4000);
@@ -427,8 +461,8 @@ export class MultiplayerSystem {
 
   /** 廣播普攻或 25 招技能的 3D 視覺特效給同圖玩家 */
   broadcastVfxEvent(evt: Omit<NetworkVfxEvent, 'uid' | 'timestamp'>): void {
-    if (!this.isOnline() || !rtdb || !this.currentMapId) return;
-    const vfxRef = ref(rtdb, `rooms/${this.currentMapId}/vfx_events`);
+    if (!this.isOnline() || !rtdb || !this.currentRoomKey) return;
+    const vfxRef = ref(rtdb, `rooms/${this.currentRoomKey}/vfx_events`);
     const newRef = push(vfxRef);
     void set(newRef, {
       ...evt,
@@ -438,10 +472,10 @@ export class MultiplayerSystem {
     this.scheduleRefCleanup(newRef, 3200);
   }
 
-  /** 祭司廣播「治癒之光」／「神聖祝福」團隊輔助事件 */
+  /** 祭司／戰士廣播團隊輔助事件 */
   broadcastSupportEvent(evt: Omit<NetworkSupportEvent, 'uid' | 'timestamp'>): void {
-    if (!this.isOnline() || !rtdb || !this.currentMapId) return;
-    const supRef = ref(rtdb, `rooms/${this.currentMapId}/support_events`);
+    if (!this.isOnline() || !rtdb || !this.currentRoomKey) return;
+    const supRef = ref(rtdb, `rooms/${this.currentRoomKey}/support_events`);
     const newRef = push(supRef);
     void set(newRef, {
       ...evt,
@@ -451,7 +485,7 @@ export class MultiplayerSystem {
     this.scheduleRefCleanup(newRef, 3200);
   }
 
-  /** 發送聊天訊息（連線寫入 `rooms/global_chat` 保留最新 30 則；離線本機即時顯示與氣泡預覽） */
+  /** 發送世界聊天訊息（連線寫入 `rooms/global_chat` 保留最新 30 則；離線本機即時顯示與氣泡預覽） */
   sendChatMessage(payload: {
     name: string;
     className: string;
@@ -475,6 +509,7 @@ export class MultiplayerSystem {
         mapId: payload.mapId,
         mapName: payload.mapName,
         text: cleanText,
+        channel: 'world' as const,
         timestamp: now,
       };
       void set(newRef, msgData).catch(() => {});
@@ -498,6 +533,7 @@ export class MultiplayerSystem {
       mapId: payload.mapId,
       mapName: payload.mapName,
       text: cleanText,
+      channel: 'world',
       timestamp: now,
       isLocalOffline: true,
     };
@@ -519,7 +555,7 @@ export class MultiplayerSystem {
   }
 
   private leaveRoomOnly(): void {
-    const prevMap = this.currentMapId;
+    const prevRoom = this.currentRoomKey;
     if (this.connUnsub) {
       this.connUnsub();
       this.connUnsub = null;
@@ -529,9 +565,9 @@ export class MultiplayerSystem {
     }
     this.roomUnsubs = [];
 
-    if (prevMap && rtdb && AuthSystem.isSignedIn()) {
+    if (prevRoom && rtdb && AuthSystem.isSignedIn()) {
       const myUid = this.getMyUid();
-      const playerRef = ref(rtdb, `rooms/${prevMap}/players/${myUid}`);
+      const playerRef = ref(rtdb, `rooms/${prevRoom}/players/${myUid}`);
       void remove(playerRef).catch(() => {});
     }
     this.hostUid = null;
@@ -548,7 +584,8 @@ export class MultiplayerSystem {
     this.connectedToRtdb = false;
     this.chatInitialized = false;
     if (clearMap) {
-      this.currentMapId = null;
+      this.currentRoomKey = null;
+      this.forcedHostUid = null;
       this.latestLocalState = null;
     }
     this.callbacks.onRemotePlayersChange({});

@@ -2732,5 +2732,323 @@ body {
   }
 }
 
+/* ==================== Phase 6: 4-Player Party HUD, Invite Toast & Party Chat ==================== */
+.hud-badge.party {
+  background: #059669;
+  color: #ecfdf5;
+  border-color: #6ee7b7;
+}
+
+.party-hud-wrap {
+  position: fixed;
+  left: max(12px, env(safe-area-inset-left));
+  top: 142px;
+  width: 214px;
+  display: flex;
+  flex-direction: column;
+  gap: 5px;
+  padding: 6px 8px;
+  border-radius: 10px;
+  background: rgba(10, 32, 26, 0.78);
+  border: 1.5px solid rgba(52, 211, 153, 0.65);
+  box-shadow: 0 4px 14px rgba(0, 0, 0, 0.45);
+  backdrop-filter: blur(4px);
+  pointer-events: auto;
+  z-index: 36;
+}
+
+.party-hud-header {
+  font-size: 11px;
+  font-weight: 900;
+  color: #6ee7b7;
+  letter-spacing: 0.3px;
+  border-bottom: 1px solid rgba(110, 231, 183, 0.28);
+  padding-bottom: 3px;
+}
+
+.party-hud-list {
+  display: flex;
+  flex-direction: column;
+  gap: 4px;
+}
+
+.party-hud-empty {
+  font-size: 11px;
+  color: #a7f3d0;
+  opacity: 0.9;
+  padding: 2px 0;
+}
+
+.party-member-card {
+  display: flex;
+  flex-direction: column;
+  gap: 2px;
+  padding: 4px 6px;
+  border-radius: 7px;
+  background: rgba(6, 78, 59, 0.55);
+  border: 1px solid rgba(52, 211, 153, 0.35);
+}
+
+.pm-top {
+  display: flex;
+  justify-content: space-between;
+  align-items: center;
+  gap: 4px;
+  font-size: 11px;
+  font-weight: 800;
+}
+
+.pm-name {
+  color: #ecfdf5;
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+
+.pm-meta {
+  font-size: 10px;
+  font-weight: 800;
+  white-space: nowrap;
+}
+
+.pm-bars {
+  display: flex;
+  flex-direction: column;
+  gap: 2px;
+}
+
+.pm-bar-track {
+  width: 100%;
+  height: 5px;
+  border-radius: 3px;
+  background: rgba(0, 0, 0, 0.52);
+  overflow: hidden;
+}
+
+.pm-bar-fill.hp {
+  height: 100%;
+  background: linear-gradient(90deg, #16a34a, #4ade80);
+  transition: width 0.15s linear;
+}
+
+.pm-bar-fill.mp {
+  height: 100%;
+  background: linear-gradient(90deg, #2563eb, #60a5fa);
+  transition: width 0.15s linear;
+}
+
+.pm-bottom {
+  display: flex;
+  justify-content: space-between;
+  align-items: center;
+  font-size: 9.5px;
+  color: #d1fae5;
+}
+
+.pm-map {
+  color: #fde68a;
+  font-weight: 700;
+}
+
+.party-rally-btn {
+  margin-top: 2px;
+  padding: 4px 8px;
+  border-radius: 7px;
+  border: 1.5px solid #34d399;
+  background: linear-gradient(180deg, #059669, #065f46);
+  color: #ecfdf5;
+  font-size: 11px;
+  font-weight: 900;
+  cursor: pointer;
+  transition: filter 0.12s ease, transform 0.1s ease;
+}
+
+.party-rally-btn:hover:not(:disabled) {
+  filter: brightness(1.12);
+}
+
+.party-rally-btn:active:not(:disabled) {
+  transform: scale(0.97);
+}
+
+.party-rally-btn:disabled {
+  opacity: 0.65;
+  cursor: not-allowed;
+}
+
+.party-invite-banner {
+  position: fixed;
+  top: max(12px, env(safe-area-inset-top));
+  left: 50%;
+  transform: translateX(-50%);
+  display: flex;
+  align-items: center;
+  gap: 10px;
+  padding: 7px 14px;
+  border-radius: 10px;
+  background: linear-gradient(180deg, #fdf3d7, #ecd6a5);
+  border: 2px solid #8a4b1f;
+  box-shadow: 0 6px 20px rgba(0, 0, 0, 0.55);
+  color: #381e10;
+  font-size: 12.5px;
+  font-weight: 800;
+  z-index: 95;
+  pointer-events: auto;
+  max-width: 92vw;
+  animation: partyBannerIn 0.22s ease-out;
+}
+
+@keyframes partyBannerIn {
+  from {
+    opacity: 0;
+    transform: translate(-50%, -12px);
+  }
+  to {
+    opacity: 1;
+    transform: translate(-50%, 0);
+  }
+}
+
+.party-invite-actions {
+  display: flex;
+  gap: 6px;
+  flex-shrink: 0;
+}
+
+/* 3D 遠端隊友醒目翠綠色名牌與血條 */
+.remote-player-label.party-member {
+  color: #34d399 !important;
+  border-color: rgba(16, 185, 129, 0.9) !important;
+  background: rgba(4, 47, 36, 0.85) !important;
+  text-shadow: 0 1px 4px rgba(0, 0, 0, 0.95), 0 0 8px rgba(16, 185, 129, 0.65);
+}
+
+.remote-player-hud.party-member .remote-hp-fill {
+  background: linear-gradient(90deg, #10b981, #34d399) !important;
+}
+
+/* 組隊代碼標籤與輸入框 */
+.party-code-badge {
+  display: inline-block;
+  padding: 3px 12px;
+  border-radius: 8px;
+  background: #064e3b;
+  color: #fef08a;
+  border: 2px solid #34d399;
+  font-family: ui-monospace, SFMono-Regular, Menlo, monospace;
+  font-size: 18px;
+  font-weight: 900;
+  letter-spacing: 3px;
+}
+
+.party-code-input {
+  width: 118px;
+  height: 38px;
+  padding: 0 10px;
+  border-radius: 8px;
+  border: 2px solid #8c5a2b;
+  background: #fffdf5;
+  color: #2c1608;
+  font-family: ui-monospace, SFMono-Regular, Menlo, monospace;
+  font-size: 15px;
+  font-weight: 900;
+  letter-spacing: 2px;
+  text-transform: uppercase;
+  text-align: center;
+}
+
+/* 聊天室「世界 / 隊伍」雙分頁切換 */
+.chat-tab-group {
+  display: flex;
+  align-items: center;
+  gap: 4px;
+}
+
+.chat-chan-tab {
+  position: relative;
+  border: 1px solid rgba(139, 90, 43, 0.55);
+  background: rgba(255, 248, 228, 0.55);
+  color: #4a230b;
+  font-size: 11px;
+  font-weight: 800;
+  padding: 2px 7px;
+  border-radius: 6px;
+  cursor: pointer;
+}
+
+.chat-chan-tab.active {
+  background: #7c3f16;
+  color: #fef3c7;
+  border-color: #d97706;
+}
+
+.chat-chan-tab.party-tab-active {
+  background: #065f46;
+  color: #d1fae5;
+  border-color: #34d399;
+}
+
+.chat-tab-dot {
+  display: inline-block;
+  width: 7px;
+  height: 7px;
+  border-radius: 50%;
+  background: #22c55e;
+  margin-left: 3px;
+  vertical-align: middle;
+}
+
+.chat-party-tag {
+  display: inline-block;
+  padding: 0 4px;
+  margin-right: 3px;
+  border-radius: 4px;
+  background: #059669;
+  color: #ecfdf5;
+  font-size: 10px;
+  font-weight: 800;
+}
+
+.chat-line.party-line {
+  background: rgba(16, 185, 129, 0.14);
+  border-radius: 4px;
+  padding: 1px 4px;
+}
+
+/* 手機橫屏／小螢幕：壓縮隊友狀態欄並固定於左上狀態欄下方、完全避開左下虛擬搖桿 */
+@media (max-height: 540px), (max-width: 900px) {
+  .party-hud-wrap {
+    top: 124px;
+    width: 170px;
+    padding: 4px 6px;
+    gap: 3px;
+    max-height: calc(100vh - 255px);
+    overflow-y: auto;
+  }
+  .party-hud-header {
+    font-size: 9.5px;
+  }
+  .party-member-card {
+    padding: 3px 5px;
+  }
+  .pm-top {
+    font-size: 9.5px;
+  }
+  .pm-meta,
+  .pm-bottom {
+    font-size: 8.5px;
+  }
+  .party-rally-btn {
+    padding: 3px 6px;
+    font-size: 10px;
+  }
+  .party-invite-banner {
+    font-size: 11px;
+    padding: 5px 10px;
+    gap: 6px;
+  }
+}
+
+
 
 

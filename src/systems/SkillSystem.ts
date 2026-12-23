@@ -66,7 +66,7 @@ export interface SkillExecutionContext {
     targetY?: number;
   }) => void;
   onPriestSupport?: (evt: {
-    kind: 'heal' | 'blessing';
+    kind: 'heal' | 'blessing' | 'warCry';
     x: number;
     y: number;
     radius: number;
@@ -448,6 +448,15 @@ export class SkillSystem {
         vfx.spawnBurstParticles(player.x, player.y, 0xfef08a, 16, 110, 1.2);
         vfx.spawnFloatingText(player.x, player.y, '戰吼狂暴！', '#fca5a5', 20, 3.0);
         vfx.shakeCamera(130, 0.26);
+        // 廣播戰吼狂暴給附近同隊隊友（對隊友額外擴大 +40% 範圍）
+        ctx.onPriestSupport?.({
+          kind: 'warCry',
+          x: player.x,
+          y: player.y,
+          radius: 300,
+          amount: lv,
+          durationMs: durMs,
+        });
         break;
       }
 

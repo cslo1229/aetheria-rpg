@@ -1,15 +1,10 @@
 {
   "rules": {
-    ".read": false,
-    ".write": false,
     "rooms": {
       "global_chat": {
         ".read": "auth != null",
         ".write": "auth != null",
-        ".indexOn": ["timestamp"],
-        "$msgId": {
-          ".validate": "!newData.exists() || (newData.hasChildren(['uid', 'name', 'text', 'timestamp']) && newData.child('uid').val() == auth.uid && newData.child('text').isString() && newData.child('text').val().length > 0 && newData.child('text').val().length <= 120)"
-        }
+        ".indexOn": ["timestamp"]
       },
       "$mapId": {
         "players": {
@@ -37,6 +32,29 @@
         "support_events": {
           ".read": "auth != null",
           ".write": "auth != null"
+        }
+      }
+    },
+    "parties": {
+      "$partyId": {
+        ".read": "auth != null",
+        ".write": "auth != null",
+        "chat": {
+          ".indexOn": ["timestamp"]
+        }
+      }
+    },
+    "party_codes": {
+      "$code": {
+        ".read": "auth != null",
+        ".write": "auth != null"
+      }
+    },
+    "party_invites": {
+      "$targetUid": {
+        ".read": "auth != null && auth.uid == $targetUid",
+        "$inviteId": {
+          ".write": "auth != null && (auth.uid == $targetUid || !data.exists())"
         }
       }
     }

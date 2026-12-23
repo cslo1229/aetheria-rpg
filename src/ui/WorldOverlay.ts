@@ -202,7 +202,11 @@ export class WorldOverlay {
       entry.root.style.display = 'flex';
       entry.root.style.left = `${p.x}px`;
       entry.root.style.top = `${p.y}px`;
-      entry.label.textContent = `Lv.${rp.level} ${rp.name}`;
+      entry.label.classList.toggle('party-member', rp.isPartyMember);
+      entry.root.classList.toggle('party-member', rp.isPartyMember);
+      entry.label.textContent = rp.isPartyMember
+        ? `🛡 Lv.${rp.level} ${rp.name}`
+        : `Lv.${rp.level} ${rp.name}`;
       const ratio = Math.max(0, Math.min(1, rp.hp / Math.max(1, rp.maxHp)));
       entry.fill.style.width = `${ratio * 100}%`;
     }

@@ -22,6 +22,7 @@ export class RemotePlayer3D {
   public y: number;
   public facingAngle: number;
   public model: CharacterModel3D;
+  public isPartyMember = false;
 
   private targetX: number;
   private targetY: number;
@@ -74,6 +75,14 @@ export class RemotePlayer3D {
     this.model = this.createModel(this.classId, this.gender);
     this.applyGearIfNeeded(this.equippedGear);
     this.model.syncTransform(this.x, this.y, this.facingAngle, 16);
+  }
+
+  setPartyMember(isParty: boolean): void {
+    if (this.isPartyMember === isParty) return;
+    this.isPartyMember = isParty;
+    const mat = this.allyRing.material as THREE.MeshBasicMaterial;
+    mat.color.setHex(isParty ? 0x10b981 : 0x2dd4bf);
+    mat.opacity = isParty ? 0.72 : 0.45;
   }
 
   private createModel(classId: ClassId, gender: Gender): CharacterModel3D {

@@ -1,4 +1,4 @@
-import { getClassTextureKey, getGenderLabel } from '../config/classes';
+import { CLASS_CONFIGS, getClassTextureKey, getGenderLabel } from '../config/classes';
 import { WORLD_HEIGHT, WORLD_WIDTH } from '../config/gameConfig';
 import { MAP_CONFIGS } from '../config/mapConfig';
 import { QUEST_LIST } from '../config/quests';
@@ -10,16 +10,19 @@ import { ChatOverlay } from './ChatOverlay';
 /**
  * 遊戲中 HTML/CSS HUD 覆蓋層：
  * - 左上角：角色名稱／頭像、等級、HP/MP/EXP、銀兩／鐵礦／秘銀／龍晶／SP、Buff/Debuff、連擊計數
- * - 中上方：野外魔王 Boss 專用血條與紅圈大招警告條
- * - 右上角：委託 (L)、技能樹 (K)、角色背包 (C)、存檔管理、觸控切換、主選單
- * - 右側邊：RO 鏡頭快控＋日夜切換＋音效開關＋多地圖即時小地圖（含青綠隊友點與傳送陣）＋回城捲軸 (T)＋連線人數徽章
- * - 左下／側邊：可摺疊羊皮紙即時聊天室（ChatOverlay）
+ * - 左側邊：組隊後顯示隊友狀態卡片（即時 HP/MP、隊長皇冠、所在地圖）與「傳送至隊長身邊」一鍵集合鈕
+ * - 中上方：組隊邀請羊皮紙通知條、無盡魔塔狀態列、野外魔王 Boss 專用血條與紅圈大招警告條
+ * - 右上角：組隊 (P)、排行、委託 (L)、技能樹 (K)、角色背包 (C)、存檔管理、觸控切換、主選單
+ * - 右側邊：RO 鏡頭快控＋日夜切換＋音效開關＋多地圖即時小地圖（亮綠隊友點／青藍路人／青菱傳送陣）＋回城捲軸 (T)＋連線人數徽章
+ * - 左下／側邊：可摺疊羊皮紙即時聊天室（世界／隊伍雙頻道 ChatOverlay）
  */
 export class HudOverlay {
   private touchEnabled = false;
   private isModalOpen = false;
   private toastTimer = 0;
   private autoSaveTimer = 0;
+  private lastPartyHudHash = '';
+  private lastInviteId: string | null = null;
 
   private portraitImg!: HTMLImageElement;
   private lvBadge!: HTMLDivElement;
@@ -34,6 +37,14 @@ export class HudOverlay {
   private resRow!: HTMLDivElement;
   private buffsRow!: HTMLDivElement;
   private comboEl!: HTMLDivElement;
+
+  private partyHudWrap!: HTMLDivElement;
+  private partyHudList!: HTMLDivElement;
+  private partyHudHeader!: HTMLDivElement;
+  private partyRallyBtn!: HTMLButtonElement;
+  private partyInviteBanner!: HTMLDivElement;
+  private partyInviteText!: HTMLDivElement;
+  private partyBadge!: HTMLSpanElement;
 
   private bossWrap!: HTMLDivElement;
   private bossTitle!: HTMLDivElement;
@@ -159,6 +170,20 @@ export class HudOverlay {
       <div class="hud-buffs" id="hud-buffs"></div>
       <div class="combo-badge" id="hud-combo" style="display:none">2 COMBO!</div>
 
+      <div class="party-hud-wrap" id="party-hud" style="display:none">
+        <div class="party-hud-header" id="party-hud-header">🛡 小隊 [----]</div>
+        <div class="party-hud-list" id="party-hud-list"></div>
+        <button class="party-rally-btn" id="btn-party-rally" style="display:none">🧭 傳送至隊長身邊</button>
+      </div>
+
+      <div class="party-invite-banner" id="party-invite-banner" style="display:none">
+        <div class="party-invite-text" id="party-invite-text">📨 收到組隊邀請！</div>
+        <div class="party-invite-actions">
+          <button class="btn-classic btn-jade" id="btn-invite-accept" style="padding:3px 11px;font-size:12px">接受</button>
+          <button class="btn-classic btn-crimson" id="btn-invite-decline" style="padding:3px 10px;font-size:12px">拒絕</button>
+        </div>
+      </div>
+
       <div class="tower-hud-banner" id="tower-hud" style="display:none">
         <div class="tower-hud-info">
           <div class="tower-hud-title" id="tower-hud-title">🗼 無盡魔塔 第 1 層</div>
@@ -180,6 +205,10 @@ export class HudOverlay {
 
       <div class="hud-right-stack">
         <div class="hud-top-right">
+          <div class="hud-btn-wrap">
+            <button class="btn-classic btn-jade" id="btn-hud-party" title="開啟 4 人即時組隊視窗 (P)">👥 組隊 (P)</button>
+            <span class="hud-badge party" id="badge-party" style="display:none">1/4</span>
+          </div>
           <button class="btn-classic btn-gold" id="btn-hud-rank" title="查看全服排行榜">🏆 排行</button>
           <div class="hud-btn-wrap">
             <button class="btn-classic btn-jade" id="btn-hud-quests">委託 (L)</button>
@@ -209,7 +238,7 @@ export class HudOverlay {
 
         <div class="minimap-row">
           <button class="btn-recall" id="btn-recall" title="回城捲軸（快捷鍵 T，冷卻 15 秒）">🌀 回城<br/><span>(T)</span></button>
-          <div class="minimap-wrap" id="minimap-wrap" title="即時小地圖（金點:自己 / 青綠點:同圖玩家 / 青菱:傳送陣 / 綠點:NPC / 紅點:怪物 / 紫星:魔王）">
+          <div class="minimap-wrap" id="minimap-wrap" title="即時小地圖（金點:自己 / 亮綠點:小隊隊友 / 青藍點:同圖玩家 / 青菱:傳送陣 / 紅點:怪物 / 紫星:魔王）">
             <div class="minimap-title" id="minimap-title">🗺 晨光鎮</div>
             <canvas id="hud-minimap" width="136" height="72"></canvas>
           </div>
@@ -300,6 +329,14 @@ export class HudOverlay {
     this.bossHpTxt = this.container.querySelector('#boss-hp-txt') as HTMLDivElement;
     this.bossWarn = this.container.querySelector('#boss-warn') as HTMLDivElement;
 
+    this.partyHudWrap = this.container.querySelector('#party-hud') as HTMLDivElement;
+    this.partyHudHeader = this.container.querySelector('#party-hud-header') as HTMLDivElement;
+    this.partyHudList = this.container.querySelector('#party-hud-list') as HTMLDivElement;
+    this.partyRallyBtn = this.container.querySelector('#btn-party-rally') as HTMLButtonElement;
+    this.partyInviteBanner = this.container.querySelector('#party-invite-banner') as HTMLDivElement;
+    this.partyInviteText = this.container.querySelector('#party-invite-text') as HTMLDivElement;
+    this.partyBadge = this.container.querySelector('#badge-party') as HTMLSpanElement;
+
     this.towerWrap = this.container.querySelector('#tower-hud') as HTMLDivElement;
     this.towerTitle = this.container.querySelector('#tower-hud-title') as HTMLDivElement;
     this.towerMeta = this.container.querySelector('#tower-hud-meta') as HTMLDivElement;
@@ -353,6 +390,18 @@ export class HudOverlay {
 
     this.container.querySelector('#btn-tower-retreat')?.addEventListener('click', () => {
       EventBus.emit(GAME_EVENTS.ACTION_RETREAT_TOWER);
+    });
+    this.container.querySelector('#btn-hud-party')?.addEventListener('click', () => {
+      EventBus.emit(GAME_EVENTS.TOGGLE_PARTY_PANEL);
+    });
+    this.partyRallyBtn.addEventListener('click', () => {
+      EventBus.emit(GAME_EVENTS.ACTION_PARTY_RALLY_TO_LEADER);
+    });
+    this.container.querySelector('#btn-invite-accept')?.addEventListener('click', () => {
+      EventBus.emit(GAME_EVENTS.ACTION_PARTY_ACCEPT_INVITE);
+    });
+    this.container.querySelector('#btn-invite-decline')?.addEventListener('click', () => {
+      EventBus.emit(GAME_EVENTS.ACTION_PARTY_DECLINE_INVITE);
     });
     this.container.querySelector('#btn-hud-rank')?.addEventListener('click', () => {
       EventBus.emit(GAME_EVENTS.OPEN_LEADERBOARD);
@@ -674,13 +723,14 @@ export class HudOverlay {
       }
     }
 
-    // 同圖遠端隊友／其他玩家（青綠色圓點）
+    // 同圖遠端隊友（亮綠色圓點）與其他玩家（青藍色圓點）
     for (const rp of m.remotePlayers) {
-      ctx.fillStyle = '#2dd4bf';
-      ctx.strokeStyle = '#042f2e';
-      ctx.lineWidth = 1.2;
+      const isMate = Boolean(rp.isPartyMember);
+      ctx.fillStyle = isMate ? '#22c55e' : '#2dd4bf';
+      ctx.strokeStyle = isMate ? '#052e16' : '#042f2e';
+      ctx.lineWidth = isMate ? 1.5 : 1.2;
       ctx.beginPath();
-      ctx.arc(rp.x * sx, rp.y * sy, 2.9, 0, Math.PI * 2);
+      ctx.arc(rp.x * sx, rp.y * sy, isMate ? 3.5 : 2.8, 0, Math.PI * 2);
       ctx.fill();
       ctx.stroke();
     }
@@ -705,6 +755,14 @@ export class HudOverlay {
     ctx.stroke();
   }
 
+  private escapeText(raw: string): string {
+    return raw
+      .replace(/&/g, '&amp;')
+      .replace(/</g, '&lt;')
+      .replace(/>/g, '&gt;')
+      .replace(/"/g, '&quot;');
+  }
+
   private updateSnapshot(s: HudSnapshot): void {
     const texKey = getClassTextureKey(s.classId, s.gender);
     const portraitUrl = SpriteTextureFactory.getPortraitDataUrl(texKey);
@@ -725,6 +783,84 @@ export class HudOverlay {
     this.expFill.style.width = `${Math.max(0, Math.min(100, (s.exp / Math.max(1, s.expToNext)) * 100))}%`;
     this.expText.textContent = `${s.exp} / ${s.expToNext}`;
     this.resRow.textContent = `銀兩 ${s.gold}G ｜ 鐵${s.inventory.items.iron_ore} 銀${s.inventory.items.mithril_ore} 晶${s.inventory.items.dragon_crystal} ｜ SP ${s.skillPoints}`;
+
+    // 右上角組隊人數徽章與左側隊友狀態欄
+    if (s.party) {
+      this.partyBadge.style.display = 'inline-block';
+      this.partyBadge.textContent = `${s.party.members.length}/${s.party.maxMembers}`;
+      this.partyHudWrap.style.display = 'flex';
+      const bonusStr = s.party.expBonusPct > 0 ? ` · EXP+${s.party.expBonusPct}%` : '';
+      this.partyHudHeader.textContent = `🛡 小隊 [${s.party.code}] (${s.party.members.length}/${s.party.maxMembers})${bonusStr}`;
+
+      const teammates = s.party.members.filter((m) => m.uid !== s.party!.myUid);
+      const partyHash = JSON.stringify(
+        teammates.map((m) => [m.uid, m.name, m.level, m.hp, m.maxHp, m.mp, m.maxMp, m.mapId, m.uid === s.party!.leaderUid]),
+      );
+      if (partyHash !== this.lastPartyHudHash) {
+        this.lastPartyHudHash = partyHash;
+        if (teammates.length === 0) {
+          this.partyHudList.innerHTML = `<div class="party-hud-empty">代碼 <strong>${s.party.code}</strong> · 等待隊友加入...</div>`;
+        } else {
+          this.partyHudList.innerHTML = teammates
+            .map((m) => {
+              const cls = CLASS_CONFIGS[m.classId];
+              const mapLabel = MAP_CONFIGS[m.mapId]?.shortName ?? m.mapId;
+              const isLeader = m.uid === s.party!.leaderUid;
+              const hpPct = Math.max(0, Math.min(100, Math.round((m.hp / Math.max(1, m.maxHp)) * 100)));
+              const mpPct = Math.max(0, Math.min(100, Math.round((m.mp / Math.max(1, m.maxMp)) * 100)));
+              return `
+                <div class="party-member-card">
+                  <div class="pm-top">
+                    <span class="pm-name">${isLeader ? '👑 ' : ''}${this.escapeText(m.name)}</span>
+                    <span class="pm-meta" style="color:${cls?.accentHex ?? '#86efac'}">${cls?.name ?? ''} Lv.${m.level}</span>
+                  </div>
+                  <div class="pm-bars">
+                    <div class="pm-bar-track"><div class="pm-bar-fill hp" style="width:${hpPct}%"></div></div>
+                    <div class="pm-bar-track"><div class="pm-bar-fill mp" style="width:${mpPct}%"></div></div>
+                  </div>
+                  <div class="pm-bottom">
+                    <span>HP ${m.hp}/${m.maxHp}</span>
+                    <span class="pm-map">📍 ${this.escapeText(mapLabel)}</span>
+                  </div>
+                </div>
+              `;
+            })
+            .join('');
+        }
+      }
+
+      if (!s.party.isLeader) {
+        this.partyRallyBtn.style.display = 'block';
+        if (s.rallyCooldownMs > 0) {
+          const sec = Math.ceil(s.rallyCooldownMs / 1000);
+          this.partyRallyBtn.disabled = true;
+          this.partyRallyBtn.textContent = `🧭 集合冷卻 (${sec}s)`;
+        } else {
+          this.partyRallyBtn.disabled = false;
+          this.partyRallyBtn.textContent = '🧭 傳送至隊長身邊';
+        }
+      } else {
+        this.partyRallyBtn.style.display = 'none';
+      }
+    } else {
+      this.partyBadge.style.display = 'none';
+      this.partyHudWrap.style.display = 'none';
+      this.lastPartyHudHash = '';
+    }
+
+    // 頂部組隊邀請通知條（15 秒自動消失）
+    const inv = s.incomingInvite;
+    if (inv) {
+      this.partyInviteBanner.style.display = 'flex';
+      if (this.lastInviteId !== inv.id) {
+        this.lastInviteId = inv.id;
+        const clsName = CLASS_CONFIGS[inv.fromClassId]?.name ?? inv.fromClassId;
+        this.partyInviteText.innerHTML = `📨 <strong>${this.escapeText(inv.fromName)}</strong>（${clsName} Lv.${inv.fromLevel}）邀請你加入小隊 <strong>[${inv.partyCode}]</strong>！`;
+      }
+    } else {
+      this.partyInviteBanner.style.display = 'none';
+      this.lastInviteId = null;
+    }
 
     const readyQuests = QUEST_LIST.filter((q) => {
       const p = s.quests[q.id];
@@ -764,8 +900,9 @@ export class HudOverlay {
 
     if (s.tower?.active) {
       this.towerWrap.style.display = 'flex';
+      const coopTag = s.tower.isPartyCoop ? `【${s.tower.partyMemberCount ?? 2}人共鬥】` : '';
       const bossTag = s.tower.isBossFloor ? '【頭目層・必掉專屬神裝】' : '';
-      this.towerTitle.textContent = `🗼 無盡魔塔 第 ${s.tower.floor} / ${s.tower.maxFloor} 層 ${bossTag}`;
+      this.towerTitle.textContent = `🗼 無盡魔塔${coopTag} 第 ${s.tower.floor} / ${s.tower.maxFloor} 層 ${bossTag}`;
       if (s.tower.clearingCountdownMs !== null) {
         const nextSec = Math.max(1, Math.ceil(s.tower.clearingCountdownMs / 1000));
         this.towerMeta.textContent =
@@ -808,6 +945,7 @@ export class HudOverlay {
       : `🛰 ${s.multiplayer.modeLabel}`;
     this.mpBadge.classList.toggle('online', s.multiplayer.online);
     this.chatOverlay.setOnlineMode(s.multiplayer.online);
+    this.chatOverlay.setInParty(Boolean(s.party));
 
     this.minimapTitle.textContent = `🗺 ${s.minimap.mapName}`;
     this.drawMinimap(s.minimap);
