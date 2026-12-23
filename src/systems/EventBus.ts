@@ -14,6 +14,7 @@ export const GAME_EVENTS = {
   TOGGLE_QUEST_PANEL: 'ui:toggle_quest_panel',
   TOGGLE_PARTY_PANEL: 'ui:toggle_party_panel',
   TOGGLE_GUILD_PANEL: 'ui:toggle_guild_panel',
+  TOGGLE_MARKET_MAIL: 'ui:toggle_market_mail',
   TOGGLE_PC_GUIDE: 'ui:toggle_pc_guide',
   CLOSE_MODALS: 'ui:close_modals',
   UI_MODAL_STATE: 'ui:modal_state',
@@ -77,6 +78,13 @@ export const GAME_EVENTS = {
   ACTION_GUILD_VAULT_DEPOSIT_GEAR: 'action:guild_vault_deposit_gear',
   ACTION_GUILD_VAULT_DEPOSIT_ORE: 'action:guild_vault_deposit_ore',
   ACTION_GUILD_VAULT_WITHDRAW: 'action:guild_vault_withdraw',
+
+  ACTION_MAIL_SEND: 'action:mail_send',
+  ACTION_MAIL_CLAIM: 'action:mail_claim',
+  ACTION_MAIL_DELETE: 'action:mail_delete',
+  ACTION_MARKET_LIST: 'action:market_list',
+  ACTION_MARKET_BUY: 'action:market_buy',
+  ACTION_MARKET_CANCEL: 'action:market_cancel',
 
   TOUCH_MOVE: 'touch:move',
   TOUCH_BASIC_ATTACK: 'touch:basic_attack',

@@ -533,6 +533,8 @@ export interface HudSnapshot {
   rallyTotalMs: number;
   party: PartyHudSnapshot | null;
   guild: GuildHudSnapshot | null;
+  myUid: string;
+  unreadMailCount: number;
   sameMapPlayers: SameMapPlayerInfo[];
   incomingInvite: PartyInvite | null;
   multiplayer: MultiplayerStatusSnapshot;
@@ -868,3 +870,55 @@ export interface GuildHudSnapshot {
 
 
 
+// ==================== Phase 8: Friend Mail (Gift/COD) & Global Auction House ====================
+
+export type MarketAttachment =
+  | {
+      kind: 'weapon';
+      weapon: OwnedWeapon;
+    }
+  | {
+      kind: 'gear';
+      gearId: GearId;
+      roll: OwnedGearRoll;
+    }
+  | {
+      kind: 'ore';
+      oreId: OreItemId;
+      quantity: number;
+    };
+
+export type MailKind = 'player' | 'cod_payout' | 'market_sale';
+
+export interface MailMessage {
+  id: string;
+  kind: MailKind;
+  senderUid: string;
+  senderName: string;
+  title: string;
+  body: string;
+  gold: number;
+  codGold: number;
+  attachment: MarketAttachment | null;
+  claimed: boolean;
+  createdAt: string;
+}
+
+export type MarketCategory = 'weapon' | 'gear' | 'ore';
+export type MarketListingStatus = 'active' | 'sold' | 'cancelled';
+
+export interface MarketListing {
+  id: string;
+  sellerUid: string;
+  sellerName: string;
+  itemCategory: MarketCategory;
+  classFilter: ClassId | null;
+  itemName: string;
+  quality: EquipQuality;
+  attachment: MarketAttachment;
+  priceGold: number;
+  status: MarketListingStatus;
+  buyerUid?: string | null;
+  createdAt: string;
+  updatedAt: string;
+}

@@ -41,6 +41,7 @@ import { CraftingSystem } from '../systems/CraftingSystem';
 import { EventBus, GAME_EVENTS } from '../systems/EventBus';
 import { GUILD_CREATE_COST, GUILD_DONATE_CONFIGS, GuildSystem } from '../systems/GuildSystem';
 import { LeaderboardSystem } from '../systems/LeaderboardSystem';
+import { MARKET_LISTING_FEE, MarketMailSystem } from '../systems/MarketMailSystem';
 import { MiningSystem } from '../systems/MiningSystem';
 import { MultiplayerSystem } from '../systems/MultiplayerSystem';
 import { LocalMemberProfile, PartySystem } from '../systems/PartySystem';
@@ -60,6 +61,7 @@ import {
   HudSnapshot,
   ItemId,
   MapId,
+  MarketAttachment,
   MonsterId,
   NetworkDamageEvent,
   NetworkKillEvent,
@@ -324,6 +326,18 @@ export class GameEngine3D {
       },
       onNotice: (msg, color) => {
         if (this.isPlaying) this.emitToast(msg, color ?? '#fbbf24');
+      },
+    });
+
+    MarketMailSystem.bindCallbacks({
+      onInboxChange: () => {
+        if (this.isPlaying) this.emitHudSnapshot();
+      },
+      onNotice: (msg, color) => {
+        if (this.isPlaying) {
+          this.audio.playSfx('coin');
+          this.emitToast(msg, color ?? '#fde047');
+        }
       },
     });
 
@@ -787,6 +801,10 @@ export class GameEngine3D {
       }
       if (code === 'KeyG') {
         EventBus.emit(GAME_EVENTS.TOGGLE_GUILD_PANEL);
+        return;
+      }
+      if (code === 'KeyM') {
+        EventBus.emit(GAME_EVENTS.TOGGLE_MARKET_MAIL);
         return;
       }
       if (code === 'KeyH') {
@@ -1694,6 +1712,224 @@ export class GameEngine3D {
           this.syncCombatPowerLeaderboard();
         }
         this.emitToast(res.message, res.ok ? '#4ade80' : '#fca5a5');
+        this.emitHudSnapshot();
+      });
+    });
+
+    // ==================== Phase 8: 好友郵箱（贈送／貨到付款）與全服拍賣行事件 ====================
+    const resolvePlayerAttachment = (
+      spec:
+        | { kind: 'none' }
+        | { kind: 'weapon'; weaponUid: string }
+        | { kind: 'gear'; gearId: GearId }
+        | { kind: 'ore'; oreId: OreItemId; quantity: number }
+        | undefined,
+    ): { ok: true; attachment: MarketAttachment | null } | { ok: false; error: string } => {
+      if (!this.player || !spec || spec.kind === 'none') {
+        return { ok: true, attachment: null };
+      }
+      if (spec.kind === 'weapon') {
+        if (spec.weaponUid === this.player.state.equippedWeaponUid) {
+          return { ok: false, error: '穿戴中的武器無法寄出或上架，請先切換其他武器！' };
+        }
+        const wp = this.player.state.inventory.weapons.find((w) => w.uid === spec.weaponUid);
+        if (!wp) return { ok: false, error: '背包中找不到該把武器。' };
+        return { ok: true, attachment: { kind: 'weapon', weapon: JSON.parse(JSON.stringify(wp)) } };
+      }
+      if (spec.kind === 'gear') {
+        const equipped = Object.values(this.player.state.equippedGear).includes(spec.gearId);
+        if (equipped) return { ok: false, error: '穿戴中的防具／飾品無法寄出或上架！' };
+        if (!this.player.state.ownedGear.includes(spec.gearId)) {
+          return { ok: false, error: '背包中沒有該件防具。' };
+        }
+        const roll = this.player.state.gearRolls[spec.gearId] ?? { quality: 'common', affixes: [] };
+        return {
+          ok: true,
+          attachment: { kind: 'gear', gearId: spec.gearId, roll: JSON.parse(JSON.stringify(roll)) },
+        };
+      }
+      const qty = Math.max(1, Math.min(999, Math.floor(Number(spec.quantity) || 1)));
+      const owned = this.player.state.inventory.items[spec.oreId] ?? 0;
+      if (owned < qty) {
+        return { ok: false, error: `${ITEM_CONFIGS[spec.oreId]?.name ?? '礦石'} 數量不足！` };
+      }
+      return { ok: true, attachment: { kind: 'ore', oreId: spec.oreId, quantity: qty } };
+    };
+
+    const deductPlayerAttachment = (att: MarketAttachment | null): void => {
+      if (!this.player || !att) return;
+      if (att.kind === 'weapon') {
+        const idx = this.player.state.inventory.weapons.findIndex((w) => w.uid === att.weapon.uid);
+        if (idx >= 0) this.player.state.inventory.weapons.splice(idx, 1);
+      } else if (att.kind === 'gear') {
+        this.player.state.ownedGear = this.player.state.ownedGear.filter((g) => g !== att.gearId);
+        delete this.player.state.gearRolls[att.gearId];
+      } else if (att.kind === 'ore') {
+        this.player.state.inventory.items[att.oreId] = Math.max(
+          0,
+          (this.player.state.inventory.items[att.oreId] ?? 0) - att.quantity,
+        );
+      }
+    };
+
+    const grantPlayerAttachment = (att: MarketAttachment | null): void => {
+      if (!this.player || !att) return;
+      if (att.kind === 'weapon') {
+        const dup = this.player.state.inventory.weapons.some((w) => w.uid === att.weapon.uid);
+        const wp = dup ? { ...att.weapon, uid: createWeaponUid(att.weapon.weaponId) } : att.weapon;
+        this.player.state.inventory.weapons.push(wp);
+      } else if (att.kind === 'gear') {
+        if (!this.player.state.ownedGear.includes(att.gearId)) {
+          this.player.state.ownedGear.push(att.gearId);
+        }
+        this.player.state.gearRolls[att.gearId] = att.roll;
+        this.player.recalculateDerivedStats();
+      } else if (att.kind === 'ore') {
+        this.player.addItem(att.oreId, att.quantity);
+      }
+    };
+
+    EventBus.on(GAME_EVENTS.ACTION_MAIL_SEND, (payload: unknown) => {
+      if (!this.player) return;
+      const p = (payload as {
+        targetUid: string;
+        title: string;
+        body: string;
+        gold: number;
+        codGold: number;
+        attachmentSpec?:
+          | { kind: 'none' }
+          | { kind: 'weapon'; weaponUid: string }
+          | { kind: 'gear'; gearId: GearId }
+          | { kind: 'ore'; oreId: OreItemId; quantity: number };
+      }) ?? {};
+      const gold = Math.max(0, Math.floor(Number(p.gold) || 0));
+      const codGold = Math.max(0, Math.floor(Number(p.codGold) || 0));
+      if (gold > this.player.state.gold) {
+        this.emitToast(`銀兩不足（附帶金額 ${gold}G，目前僅有 ${this.player.state.gold}G）！`, '#fca5a5');
+        return;
+      }
+      const resolved = resolvePlayerAttachment(p.attachmentSpec);
+      if (!resolved.ok) {
+        this.emitToast(resolved.error, '#fca5a5');
+        return;
+      }
+      const senderName = this.player.state.characterName;
+      void MarketMailSystem.sendPlayerMail({
+        targetUid: p.targetUid ?? '',
+        senderName,
+        title: p.title ?? '',
+        body: p.body ?? '',
+        gold,
+        codGold,
+        attachment: resolved.attachment,
+      }).then((res) => {
+        if (res.ok && this.player) {
+          if (gold > 0) this.player.state.gold = Math.max(0, this.player.state.gold - gold);
+          deductPlayerAttachment(resolved.attachment);
+          this.audio.playSfx('coin');
+          this.saveProgressSilent(true);
+        }
+        this.emitToast(res.message, res.ok ? '#86efac' : '#fca5a5');
+        this.emitHudSnapshot();
+      });
+    });
+
+    EventBus.on(GAME_EVENTS.ACTION_MAIL_CLAIM, (payload: unknown) => {
+      if (!this.player) return;
+      const { mailId } = (payload as { mailId: string }) ?? {};
+      const myGold = this.player.state.gold;
+      const myName = this.player.state.characterName;
+      void MarketMailSystem.claimMail(mailId, myGold, myName).then((res) => {
+        if (res.ok && res.mail && this.player) {
+          if (res.paidCodGold && res.paidCodGold > 0) {
+            this.player.state.gold = Math.max(0, this.player.state.gold - res.paidCodGold);
+          }
+          if (res.mail.gold > 0) {
+            this.player.addGold(res.mail.gold);
+          }
+          grantPlayerAttachment(res.mail.attachment);
+          this.audio.playSfx('coin');
+          this.saveProgressSilent(true);
+          this.syncCombatPowerLeaderboard();
+        }
+        this.emitToast(res.message, res.ok ? '#fde047' : '#fca5a5');
+        this.emitHudSnapshot();
+      });
+    });
+
+    EventBus.on(GAME_EVENTS.ACTION_MAIL_DELETE, (payload: unknown) => {
+      const { mailId } = (payload as { mailId: string }) ?? {};
+      void MarketMailSystem.deleteClaimedMail(mailId).then((res) => {
+        this.emitToast(res.message, res.ok ? '#cbd5e1' : '#fca5a5');
+        this.emitHudSnapshot();
+      });
+    });
+
+    EventBus.on(GAME_EVENTS.ACTION_MARKET_LIST, (payload: unknown) => {
+      if (!this.player) return;
+      const p = (payload as {
+        priceGold: number;
+        attachmentSpec:
+          | { kind: 'weapon'; weaponUid: string }
+          | { kind: 'gear'; gearId: GearId }
+          | { kind: 'ore'; oreId: OreItemId; quantity: number };
+      }) ?? {};
+      if (this.player.state.gold < MARKET_LISTING_FEE) {
+        this.emitToast(`上架手續費需 ${MARKET_LISTING_FEE}G，目前銀兩不足！`, '#fca5a5');
+        return;
+      }
+      const resolved = resolvePlayerAttachment(p.attachmentSpec);
+      if (!resolved.ok || !resolved.attachment) {
+        this.emitToast(resolved.ok ? '請選擇 1 件未穿戴裝備或礦石上架！' : resolved.error, '#fca5a5');
+        return;
+      }
+      const sellerName = this.player.state.characterName;
+      void MarketMailSystem.createListing({
+        sellerName,
+        attachment: resolved.attachment,
+        priceGold: p.priceGold,
+      }).then((res) => {
+        if (res.ok && this.player) {
+          this.player.state.gold = Math.max(0, this.player.state.gold - MARKET_LISTING_FEE);
+          deductPlayerAttachment(resolved.attachment);
+          this.audio.playSfx('coin');
+          this.saveProgressSilent(true);
+        }
+        this.emitToast(res.message, res.ok ? '#fde047' : '#fca5a5');
+        this.emitHudSnapshot();
+      });
+    });
+
+    EventBus.on(GAME_EVENTS.ACTION_MARKET_BUY, (payload: unknown) => {
+      if (!this.player) return;
+      const { listingId } = (payload as { listingId: string }) ?? {};
+      const myGold = this.player.state.gold;
+      const myName = this.player.state.characterName;
+      void MarketMailSystem.buyListing(listingId, myGold, myName).then((res) => {
+        if (res.ok && res.listing && this.player) {
+          this.player.state.gold = Math.max(0, this.player.state.gold - res.listing.priceGold);
+          grantPlayerAttachment(res.listing.attachment);
+          this.audio.playSfx('levelUp');
+          this.saveProgressSilent(true);
+          this.syncCombatPowerLeaderboard();
+        }
+        this.emitToast(res.message, res.ok ? '#4ade80' : '#fca5a5');
+        this.emitHudSnapshot();
+      });
+    });
+
+    EventBus.on(GAME_EVENTS.ACTION_MARKET_CANCEL, (payload: unknown) => {
+      if (!this.player) return;
+      const { listingId } = (payload as { listingId: string }) ?? {};
+      void MarketMailSystem.cancelListing(listingId).then((res) => {
+        if (res.ok && res.listing && this.player) {
+          grantPlayerAttachment(res.listing.attachment);
+          this.audio.playSfx('coin');
+          this.saveProgressSilent(true);
+          this.syncCombatPowerLeaderboard();
+        }
+        this.emitToast(res.message, res.ok ? '#86efac' : '#fca5a5');
         this.emitHudSnapshot();
       });
     });
@@ -3976,6 +4212,8 @@ export class GameEngine3D {
       rallyTotalMs: RALLY_COOLDOWN_MS,
       party: this.partySystem.buildHudSnapshot(this.currentMapId, this.player.x, this.player.y),
       guild: GuildSystem.buildHudSnapshot(),
+      myUid: AuthSystem.getUser()?.uid ?? '',
+      unreadMailCount: MarketMailSystem.getUnreadCount(),
       sameMapPlayers,
       incomingInvite: this.partySystem.getIncomingInvite(),
       multiplayer: this.multiplayer.getStatusSnapshot(),
@@ -4015,6 +4253,7 @@ export class GameEngine3D {
     window.visualViewport?.removeEventListener('resize', this.handleResize);
     window.removeEventListener('beforeunload', this.handleBeforeUnload);
     document.removeEventListener('visibilitychange', this.handleVisibilityChange);
+    MarketMailSystem.unbindCallbacks();
     GuildSystem.unbindCallbacks();
     this.partySystem.dispose();
     this.multiplayer.dispose();

@@ -160,6 +160,23 @@ class LeaderboardService {
     const rem = CACHE_TTL_MS - (Date.now() - cached.fetchedAt);
     return rem > 0 ? Math.ceil(rem / 1000) : 0;
   }
+
+  /** 零額度：從已快取的排行榜取出已知玩家清單（供寄信下拉選單選擇收件人） */
+  getKnownPlayers(): Array<{ uid: string; name: string; classId: ClassId; level: number }> {
+    const map = new Map<string, { uid: string; name: string; classId: ClassId; level: number }>();
+    for (const cached of this.cache.values()) {
+      for (const e of cached.entries) {
+        if (!e.uid || map.has(e.uid)) continue;
+        map.set(e.uid, {
+          uid: e.uid,
+          name: e.characterName,
+          classId: e.classId,
+          level: e.level,
+        });
+      }
+    }
+    return Array.from(map.values());
+  }
 }
 
 export const LeaderboardSystem = new LeaderboardService();

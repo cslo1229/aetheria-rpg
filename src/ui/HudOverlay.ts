@@ -49,6 +49,7 @@ export class HudOverlay {
   private partyInviteText!: HTMLDivElement;
   private partyBadge!: HTMLSpanElement;
   private guildBadge!: HTMLSpanElement;
+  private mailBadge!: HTMLSpanElement;
 
   private pcGuideBtn!: HTMLButtonElement;
   private pcGuideCard!: HTMLDivElement;
@@ -263,6 +264,10 @@ export class HudOverlay {
             <button class="btn-classic btn-indigo" id="btn-hud-guild" data-tooltip="公會系統・專屬稱號、等級光環、24 格公會倉庫與公會頻道｜快捷鍵 G">🏰 公會 (G)</button>
             <span class="hud-badge sp" id="badge-guild" style="display:none">!</span>
           </div>
+          <div class="hud-btn-wrap">
+            <button class="btn-classic btn-gold" id="btn-hud-mail" data-tooltip="好友郵箱（送裝／貨到付款）與全服拍賣行｜快捷鍵 M">✉ 郵箱/拍賣 (M)</button>
+            <span class="hud-badge sp" id="badge-mail" style="display:none">1</span>
+          </div>
           <button class="btn-classic btn-gold" id="btn-hud-rank" data-tooltip="全服榮耀排行榜（魔塔層數／戰力／炎龍速刷）">🏆 排行</button>
           <div class="hud-btn-wrap">
             <button class="btn-classic btn-jade" id="btn-hud-quests" data-tooltip="委託佈告欄・查看進度與領獎｜快捷鍵 L">委託 (L)</button>
@@ -315,7 +320,7 @@ export class HudOverlay {
             <div class="pc-guide-row"><span class="pc-kbd">右鍵拖曳 / QE</span><span>360° 旋轉視角・滾輪縮放</span></div>
             <div class="pc-guide-row"><span class="pc-kbd">WASD / 方向鍵</span><span>鍵盤自由移動（取消尋路）</span></div>
             <div class="pc-guide-row"><span class="pc-kbd">1–5 / 6–7</span><span>施放技能 ／ 喝紅藍藥水</span></div>
-            <div class="pc-guide-row"><span class="pc-kbd">C/K/L/P/G</span><span>角色・技能・委託・組隊・公會</span></div>
+            <div class="pc-guide-row"><span class="pc-kbd">C/K/L/P/G/M</span><span>角色・技能・委託・組隊・公會・郵箱</span></div>
             <div class="pc-guide-row"><span class="pc-kbd">T / Enter / F</span><span>回城・聊天室・就近互動</span></div>
           </div>
           <button class="btn-classic btn-gold pc-guide-dismiss" id="btn-pc-guide-dismiss">
@@ -413,6 +418,7 @@ export class HudOverlay {
     this.partyInviteText = this.container.querySelector('#party-invite-text') as HTMLDivElement;
     this.partyBadge = this.container.querySelector('#badge-party') as HTMLSpanElement;
     this.guildBadge = this.container.querySelector('#badge-guild') as HTMLSpanElement;
+    this.mailBadge = this.container.querySelector('#badge-mail') as HTMLSpanElement;
 
     this.pcGuideBtn = this.container.querySelector('#btn-hud-guide') as HTMLButtonElement;
     this.pcGuideCard = this.container.querySelector('#pc-guide-card') as HTMLDivElement;
@@ -477,6 +483,9 @@ export class HudOverlay {
     });
     this.container.querySelector('#btn-hud-guild')?.addEventListener('click', () => {
       EventBus.emit(GAME_EVENTS.TOGGLE_GUILD_PANEL);
+    });
+    this.container.querySelector('#btn-hud-mail')?.addEventListener('click', () => {
+      EventBus.emit(GAME_EVENTS.TOGGLE_MARKET_MAIL);
     });
     this.pcGuideBtn.addEventListener('click', () => {
       this.setPcGuideOpen(!this.pcGuideOpen, false);
@@ -939,6 +948,14 @@ export class HudOverlay {
       this.guildBadge.textContent = `${s.guild.pendingCount}`;
     } else {
       this.guildBadge.style.display = 'none';
+    }
+
+    // 右上角郵箱／拍賣未領取紅點徽章
+    if (s.unreadMailCount > 0) {
+      this.mailBadge.style.display = 'inline-block';
+      this.mailBadge.textContent = s.unreadMailCount > 9 ? '9+' : `${s.unreadMailCount}`;
+    } else {
+      this.mailBadge.style.display = 'none';
     }
 
     // 右上角組隊人數徽章與左側隊友狀態欄

@@ -21,15 +21,16 @@
 
 ---
 
-## 步驟三：啟用 Cloud Firestore（3 槽位雲端備份、共用倉庫、全服排行榜與公會系統）
+## 步驟三：啟用 Cloud Firestore（雲端備份、共用倉庫、排行榜、公會與郵箱／拍賣行）
 
 1. 在左側選單點選 **Build → Firestore Database**，按 **Create database**。
 2. 地區建議選擇 **`asia-east1`（台灣）** 或 **`asia-southeast1`（新加坡）**，以 **Production mode** 建立。
-3. 進入 **Rules（規則）** 分頁，將專案根目錄的 **`firestore.rules`** 內容完整貼上並點擊 **Publish（發布）**（**⚠ 第 7 階段已新增 `guilds/{guildId}` 與 `guilds/{guildId}/vault/{docId}` 公會與 24 格公會倉庫規則，若先前已建立過 Firestore，請務必重新貼上發佈最新版 `firestore.rules`！**）：
+3. 進入 **Rules（規則）** 分頁，將專案根目錄的 **`firestore.rules`** 內容完整貼上並點擊 **Publish（發布）**（**⚠ 第 8 階段已新增 `users/{userId}/mails/{mailId}` 與 `market_listings/{listingId}` 規則，請務必重新貼上發佈最新版 `firestore.rules`！**）：
    - `users/{userId}` 與 `users/{userId}/shared_stash/{docId}`：僅本人可讀寫（3 角色槽位雲端備份、所屬公會索引與 24 格帳號共用倉庫）。
+   - `users/{userId}/mails/{mailId}`：已登入玩家可寄信給其他玩家；僅收件人本人可讀取、透過 Transaction 標記已領取或刪除（支援贈送裝備與貨到付款）。
    - `leaderboards/{boardId}/entries/{uid}`：已登入可瀏覽三榜，僅本人可提交個人最佳紀錄。
-   - `guilds/{guildId}`：已登入可瀏覽公會列表；依角色職位（會長／副會長／成員／非成員）分層驗證設定修改、捐獻、加入與解散權限。
-   - `guilds/{guildId}/vault/{docId}`：僅該公會成員可讀寫（前端全程以 Firestore Transaction 防止裝備複製）。
+   - `guilds/{guildId}` 與 `guilds/{guildId}/vault/{docId}`：公會管理與 24 格 Transaction 防複製公會倉庫。
+   - `market_listings/{listingId}`：全服拍賣行（已登入可讀，僅賣家可上架或下架，買家以 Transaction 原子購買並由系統寄發 5% 扣稅後成交款郵件）。
 
 ---
 
@@ -61,7 +62,7 @@
    # 或正式環境打包
    npm run build
    ```
-4. 進入主選單頂部的 **「帳號登入／註冊」** 註冊帳號並登入，邀請朋友開啟同一網址登入各自帳號，即可在「晨光鎮」、「霜風雪原」與「熔岩深淵」中即時同圖組隊討伐魔王、創立公會並共用 24 格公會倉庫！
+4. 進入主選單頂部的 **「帳號登入／註冊」** 註冊帳號並登入，邀請朋友開啟同一網址登入各自帳號，即可在「晨光鎮」、「霜風雪原」與「熔岩深淵」中即時同圖組隊討伐魔王、創立公會、寄送裝備與在全服拍賣行交易！
 
 ---
 
@@ -71,5 +72,5 @@
 - **玩家座標 100ms 節流＋髒值比對**：角色靜止不動時不重複寫入資料庫。
 - **Host 怪物同步 150ms 節流**：僅回傳數值或位移有變動的怪物狀態。
 - **斷線自動清理（`onDisconnect().remove()`）**：關閉瀏覽器或切換地圖時自動移除節點，不留殘影。
-- **公會與排行榜快取**：排行榜與公會列表 60 秒快取、公會倉庫 45 秒快取（均附手動「重新整理」按鈕），避免重複讀取消耗額度。
+- **快取與零複合索引查詢**：排行榜／公會列表 60 秒快取、公會倉庫 45 秒快取、全服拍賣行 30 秒快取（均附手動「重新整理」按鈕且不需建立複合索引）。
 - **聊天室自動裁切**：世界／隊伍聊天室保留最新 30 則、公會聊天室保留最新 40 則，避免資料無限膨脹。

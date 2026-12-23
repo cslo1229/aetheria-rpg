@@ -9,6 +9,22 @@ service cloud.firestore {
       match /shared_stash/{docId} {
         allow read, write: if request.auth != null && request.auth.uid == userId;
       }
+
+      // 第 8 階段：好友郵箱（贈送裝備／貨到付款／拍賣成交款項）
+      // 已登入者可建立郵件給其他玩家；僅收件人本人可讀取、標記已領取與刪除
+      match /mails/{mailId} {
+        allow read, delete: if request.auth != null && request.auth.uid == userId;
+        allow create: if request.auth != null
+          && request.resource.data.claimed == false
+          && request.resource.data.gold is number
+          && request.resource.data.gold >= 0
+          && request.resource.data.codGold is number
+          && request.resource.data.codGold >= 0;
+        allow update: if request.auth != null
+          && request.auth.uid == userId
+          && resource.data.claimed == false
+          && request.resource.data.claimed == true;
+      }
     }
 
     // 第 5B 階段：全服三榜排行榜（魔塔層數／綜合戰力／深淵炎龍速刷）
@@ -81,6 +97,32 @@ service cloud.firestore {
         allow read, write: if request.auth != null
           && request.auth.uid in get(/databases/$(database)/documents/guilds/$(guildId)).data.memberUids;
       }
+    }
+
+    // 第 8 階段：全服拍賣行（已登入可讀；僅賣家可上架或下架；購買由已登入買家以 Transaction 標記 sold）
+    match /market_listings/{listingId} {
+      allow read: if request.auth != null;
+
+      allow create: if request.auth != null
+        && request.resource.data.sellerUid == request.auth.uid
+        && request.resource.data.status == 'active'
+        && request.resource.data.priceGold is number
+        && request.resource.data.priceGold >= 1;
+
+      allow update: if request.auth != null
+        && resource.data.status == 'active'
+        && request.resource.data.sellerUid == resource.data.sellerUid
+        && request.resource.data.priceGold == resource.data.priceGold
+        && (
+          // 賣家本人下架
+          (request.auth.uid == resource.data.sellerUid && request.resource.data.status == 'cancelled')
+          // 已登入買家一口價購買（不可自買自賣）
+          || (
+            request.auth.uid != resource.data.sellerUid
+            && request.resource.data.status == 'sold'
+            && request.resource.data.buyerUid == request.auth.uid
+          )
+        );
     }
   }
 }

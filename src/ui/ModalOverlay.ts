@@ -36,9 +36,15 @@ import {
   isRareEquipQuality,
 } from '../systems/GuildSystem';
 import { LeaderboardSystem } from '../systems/LeaderboardSystem';
+import {
+  MARKET_LISTING_FEE,
+  MARKET_MAX_ACTIVE_PER_USER,
+  MarketMailSystem,
+} from '../systems/MarketMailSystem';
 import { SaveSystem } from '../systems/SaveSystem';
 import { SHARED_STASH_MAX_SLOTS, SharedStashSystem } from '../systems/SharedStashSystem';
 import {
+  ClassId,
   EquipAffix,
   EquipQuality,
   GearId,
@@ -52,6 +58,9 @@ import {
   LeaderboardBoardId,
   LeaderboardEntry,
   MapId,
+  MarketAttachment,
+  MarketCategory,
+  MarketListing,
   MythicPerkId,
   OreItemId,
   SaveData,
@@ -72,11 +81,14 @@ type ActiveModal =
   | 'leaderboard'
   | 'saveManager'
   | 'party'
-  | 'guild';
+  | 'guild'
+  | 'marketMail';
 type BlacksmithTab = 'enhance' | 'craft' | 'reforge';
 type ShopTab = 'potions' | 'gear';
 type GuildTab = 'overview' | 'members' | 'vault';
 type GuildGuestTab = 'browse' | 'create';
+type MarketMailTab = 'inbox' | 'send' | 'market';
+type MarketSortMode = 'newest' | 'price_asc' | 'price_desc';
 
 const RARITY_BADGE: Record<string, { label: string; color: string }> = {
   common: { label: '普通', color: '#475569' },
@@ -98,7 +110,8 @@ const RARITY_BADGE: Record<string, { label: string; color: string }> = {
  * 8. Firestore 全服三榜排行榜（魔塔層數／綜合戰力／深淵炎龍速刷）
  * 9. 4 人即時小隊管理視窗（4 碼組隊碼、同圖邀請、轉移隊長、踢出與一鍵集合）
  * 10. 公會大廳（公會建立／加入、等級光環、捐獻、成員管理、24 格共用倉庫與 20 筆紀錄）
- * 11. 存檔與跨裝置同步管理
+ * 11. 好友郵箱（贈送／貨到付款）與全服拍賣行
+ * 12. 存檔與跨裝置同步管理
  */
 export class ModalOverlay {
   private snapshot: HudSnapshot | null = null;
@@ -121,6 +134,16 @@ export class ModalOverlay {
     fromCache?: boolean;
     vault: GuildVaultState;
   } = { loading: false, vault: { items: [], logs: [], updatedAt: '' } };
+  private marketMailTab: MarketMailTab = 'inbox';
+  private marketCategoryFilter: 'all' | MarketCategory = 'all';
+  private marketClassFilter: 'all' | ClassId = 'all';
+  private marketSort: MarketSortMode = 'newest';
+  private marketState: {
+    loading: boolean;
+    error?: string;
+    fromCache?: boolean;
+    listings: MarketListing[];
+  } = { loading: false, listings: [] };
   private leaderboardTab: LeaderboardBoardId = 'tower_floor';
   private leaderboardState: {
     loading: boolean;
@@ -192,6 +215,16 @@ export class ModalOverlay {
         }
       }
     });
+    EventBus.on(GAME_EVENTS.TOGGLE_MARKET_MAIL, () => {
+      if (this.activeModal === 'marketMail') {
+        this.close();
+        return;
+      }
+      this.open('marketMail');
+      if (MarketMailSystem.canUseOnlineMarketMail() && this.marketMailTab === 'market') {
+        void this.loadMarketListings(false);
+      }
+    });
     EventBus.on(GAME_EVENTS.OPEN_BLACKSMITH, () => this.open('blacksmith'));
     EventBus.on(GAME_EVENTS.OPEN_SHOP, () => this.open('shop'));
     EventBus.on(GAME_EVENTS.OPEN_PORTAL, () => this.open('portal'));
@@ -204,6 +237,19 @@ export class ModalOverlay {
     EventBus.on(GAME_EVENTS.OPEN_SAVE_MANAGER, () => this.open('saveManager'));
     EventBus.on(GAME_EVENTS.CLOSE_MODALS, () => this.close());
     EventBus.on(GAME_EVENTS.ACTION_RETURN_MENU, () => this.close());
+  }
+
+  private async loadMarketListings(forceRefresh: boolean): Promise<void> {
+    this.marketState = { ...this.marketState, loading: true, error: undefined };
+    if (this.activeModal === 'marketMail') this.render(true);
+    const res = await MarketMailSystem.fetchListings(forceRefresh);
+    this.marketState = {
+      loading: false,
+      error: res.ok ? undefined : res.message,
+      fromCache: res.fromCache,
+      listings: res.listings,
+    };
+    if (this.activeModal === 'marketMail') this.render(true);
   }
 
   private async loadGuildList(forceRefresh: boolean): Promise<void> {
@@ -272,8 +318,13 @@ export class ModalOverlay {
     if (!this.snapshot || this.activeModal === 'none') return;
     const s = this.snapshot;
 
-    // 避免玩家在公會／小隊視窗打字時被定時 HUD 更新重置輸入框
-    if (!force && (this.activeModal === 'guild' || this.activeModal === 'party')) {
+    // 避免玩家在公會／小隊／郵箱拍賣視窗打字時被定時 HUD 更新重置輸入框
+    if (
+      !force &&
+      (this.activeModal === 'guild' ||
+        this.activeModal === 'party' ||
+        this.activeModal === 'marketMail')
+    ) {
       const ae = document.activeElement;
       if (
         ae &&
@@ -331,7 +382,26 @@ export class ModalOverlay {
               eqGear: s.equippedGear,
               guild: s.guild,
             })
-          : JSON.stringify({
+          : this.activeModal === 'marketMail'
+            ? JSON.stringify({
+                modal: 'marketMail',
+                signedIn: AuthSystem.isSignedIn(),
+                tab: this.marketMailTab,
+                cat: this.marketCategoryFilter,
+                cls: this.marketClassFilter,
+                sort: this.marketSort,
+                inbox: MarketMailSystem.getInbox().map((m) => [m.id, m.claimed]),
+                mktLoading: this.marketState.loading,
+                mktLen: this.marketState.listings.length,
+                mktErr: this.marketState.error ?? '',
+                gold: s.gold,
+                items: s.inventory.items,
+                weaponsLen: s.inventory.weapons.length,
+                eqWeapon: s.equippedWeapon.uid,
+                ownedGearLen: s.ownedGear.length,
+                eqGear: s.equippedGear,
+              })
+            : JSON.stringify({
             modal: this.activeModal,
             bTab: this.blacksmithTab,
             sTab: this.shopTab,
@@ -390,6 +460,7 @@ export class ModalOverlay {
     else if (this.activeModal === 'saveManager') this.renderSaveManager(s);
     else if (this.activeModal === 'party') this.renderParty(s);
     else if (this.activeModal === 'guild') this.renderGuild(s);
+    else if (this.activeModal === 'marketMail') this.renderMarketMail(s);
 
     if (prevScrollTop > 0) {
       const nextBody = this.container.querySelector('.scroll-modal-body') as HTMLElement | null;
@@ -2838,6 +2909,583 @@ export class ModalOverlay {
           window.setTimeout(() => {
             if (this.activeModal === 'guild' && this.guildTab === 'vault') void this.loadGuildVault(false);
           }, 600);
+        }
+      });
+    });
+  }
+
+  // ==================== 第 8 階段：好友郵箱（贈送／貨到付款）與全服拍賣行 ====================
+
+  private renderAttachmentDetailHtml(att: MarketAttachment | null): string {
+    if (!att) return '';
+    if (att.kind === 'weapon') {
+      const cfg = WEAPON_CONFIGS[att.weapon.weaponId];
+      if (!cfg) return '';
+      const atk = computeWeaponTotalAttack(att.weapon);
+      const qMeta = EQUIP_QUALITY_META[att.weapon.quality] ?? EQUIP_QUALITY_META.common;
+      const reqCls = CLASS_CONFIGS[cfg.requiredClass ?? cfg.classId]?.name ?? '';
+      return `
+        <div style="margin-top:3px">
+          <div style="display:flex;align-items:center;gap:5px;flex-wrap:wrap">
+            ${this.renderQualityPill(att.weapon.quality)}
+            <strong style="color:${qMeta.color}">T${cfg.tier} ${cfg.name}${att.weapon.enhanceLevel > 0 ? ` +${att.weapon.enhanceLevel}` : ''}</strong>
+            <span style="font-size:11.5px;color:#381e10">（攻 ${atk}｜${reqCls}）</span>
+          </div>
+          ${cfg.mythicPerkId ? this.renderMythicPerkPill(cfg.mythicPerkId) : ''}
+          ${this.renderAffixChips(att.weapon.affixes)}
+        </div>
+      `;
+    }
+    if (att.kind === 'gear') {
+      const cfg = GEAR_CONFIGS[att.gearId];
+      if (!cfg) return '';
+      const qMeta = EQUIP_QUALITY_META[att.roll.quality] ?? EQUIP_QUALITY_META.common;
+      const reqTag = cfg.requiredClass ? `｜限:${CLASS_CONFIGS[cfg.requiredClass]?.name ?? ''}` : '';
+      return `
+        <div style="margin-top:3px">
+          <div style="display:flex;align-items:center;gap:5px;flex-wrap:wrap">
+            ${this.renderQualityPill(att.roll.quality)}
+            <strong style="color:${qMeta.color}">${cfg.name}</strong>
+            <span style="font-size:11.5px;color:#381e10">（${GEAR_SLOT_LABELS[cfg.slot]}${reqTag}）</span>
+          </div>
+          ${cfg.mythicPerkId ? this.renderMythicPerkPill(cfg.mythicPerkId) : ''}
+          ${this.renderAffixChips(att.roll.affixes)}
+        </div>
+      `;
+    }
+    const oreCfg = ITEM_CONFIGS[att.oreId];
+    return `<div style="margin-top:3px;font-weight:900;color:#1e3a8a">⛏ ${oreCfg?.name ?? att.oreId} × ${att.quantity}</div>`;
+  }
+
+  private collectRecipientCandidates(s: HudSnapshot): Array<{ uid: string; label: string }> {
+    const map = new Map<string, string>();
+    const myUid = s.myUid;
+
+    for (const p of s.sameMapPlayers) {
+      if (!p.uid || p.uid === myUid || map.has(p.uid)) continue;
+      const cls = CLASS_CONFIGS[p.classId]?.name ?? '';
+      map.set(p.uid, `[同圖] ${p.name} (Lv.${p.level} ${cls})`);
+    }
+    if (s.party) {
+      for (const m of s.party.members) {
+        if (!m.uid || m.uid === myUid || map.has(m.uid)) continue;
+        const cls = CLASS_CONFIGS[m.classId]?.name ?? '';
+        map.set(m.uid, `[隊友] ${m.name} (Lv.${m.level} ${cls})`);
+      }
+    }
+    if (s.guild) {
+      for (const m of s.guild.members) {
+        if (!m.uid || m.uid === myUid || map.has(m.uid)) continue;
+        const cls = CLASS_CONFIGS[m.classId]?.name ?? '';
+        map.set(m.uid, `[公會] ${m.name} (Lv.${m.level} ${cls})`);
+      }
+    }
+    for (const lb of LeaderboardSystem.getKnownPlayers()) {
+      if (!lb.uid || lb.uid === myUid || map.has(lb.uid)) continue;
+      const cls = CLASS_CONFIGS[lb.classId]?.name ?? '';
+      map.set(lb.uid, `[排行] ${lb.name} (Lv.${lb.level} ${cls})`);
+    }
+
+    return Array.from(map.entries()).map(([uid, label]) => ({ uid, label }));
+  }
+
+  private buildBagAttachmentOptionsHtml(s: HudSnapshot, includeNone: boolean): string {
+    const opts: string[] = [];
+    if (includeNone) {
+      opts.push(`<option value="none">不附帶物品（純文字或純寄銀兩）</option>`);
+    }
+
+    const depositableWeapons = s.inventory.weapons.filter((w) => w.uid !== s.equippedWeapon.uid);
+    for (const w of depositableWeapons) {
+      const cfg = WEAPON_CONFIGS[w.weaponId];
+      if (!cfg) continue;
+      const q = EQUIP_QUALITY_META[w.quality]?.label ?? '普通';
+      const enh = w.enhanceLevel > 0 ? ` +${w.enhanceLevel}` : '';
+      const atk = computeWeaponTotalAttack(w);
+      opts.push(
+        `<option value="weapon:${this.escapeHtml(w.uid)}">[武器/${q}] ${this.escapeHtml(cfg.name)}${enh}（攻${atk}）</option>`,
+      );
+    }
+
+    const equippedGearSet = new Set(Object.values(s.equippedGear).filter(Boolean));
+    for (const gid of s.ownedGear) {
+      if (equippedGearSet.has(gid)) continue;
+      const cfg = GEAR_CONFIGS[gid];
+      if (!cfg) continue;
+      const r = s.gearRolls[gid];
+      const q = EQUIP_QUALITY_META[r?.quality ?? 'common']?.label ?? '普通';
+      opts.push(
+        `<option value="gear:${this.escapeHtml(gid)}">[防具/${q}] ${this.escapeHtml(cfg.name)}（${GEAR_SLOT_LABELS[cfg.slot]}）</option>`,
+      );
+    }
+
+    const oreList: Array<{ id: OreItemId; name: string }> = [
+      { id: 'iron_ore', name: '鐵礦石' },
+      { id: 'mithril_ore', name: '秘銀礦石' },
+      { id: 'dragon_crystal', name: '龍晶原石' },
+    ];
+    for (const o of oreList) {
+      const qty = s.inventory.items[o.id] ?? 0;
+      if (qty > 0) {
+        opts.push(`<option value="ore:${o.id}">[礦石] ${o.name}（持有 ${qty}）</option>`);
+      }
+    }
+
+    if (opts.length === 0) {
+      opts.push(`<option value="none">（背包沒有未穿戴裝備或礦石可選擇）</option>`);
+    }
+    return opts.join('');
+  }
+
+  private renderMarketMail(s: HudSnapshot): void {
+    const signedIn = MarketMailSystem.canUseOnlineMarketMail();
+    const inbox = MarketMailSystem.getInbox();
+    const unread = inbox.filter((m) => !m.claimed).length;
+    let bodyHtml = '';
+
+    if (!signedIn) {
+      bodyHtml = `
+        <div class="parchment-box" style="text-align:center;padding:24px;line-height:1.85">
+          <div style="font-size:28px;margin-bottom:6px">✉⚖</div>
+          <strong style="font-size:16px;color:#9e2219">好友郵箱與全服拍賣行需要登入 Firebase 帳號</strong>
+          <div style="font-size:13px;color:#5c422c;margin-top:6px">
+            目前為<strong>訪客離線模式</strong>。<br/>
+            返回主選單登入帳號後，即可：<br/>
+            ✦ 寄送未穿戴裝備（完整保留強化、詞條與神話品質）、礦石或銀兩給好友<br/>
+            ✦ 支援「貨到付款（COD）」安全交易，對方領取自動回寄收款信<br/>
+            ✦ 於「全服拍賣行」上架寄賣裝備／礦石，成交款項自動寄送至收件箱
+          </div>
+        </div>
+      `;
+    } else {
+      const uidStripHtml = `
+        <div class="mail-uid-strip">
+          <div>
+            <strong>我的收件 UID：</strong>
+            <span class="mail-uid-code">${this.escapeHtml(s.myUid)}</span>
+          </div>
+          <div style="display:flex;align-items:center;gap:8px;flex-wrap:wrap">
+            <span style="font-weight:900;color:#92400e">銀兩：${s.gold}G</span>
+            <button class="btn-classic btn-wood" id="btn-copy-my-uid" style="padding:2px 9px;font-size:11px">📋 複製我的 UID</button>
+          </div>
+        </div>
+      `;
+
+      let tabHtml = '';
+      if (this.marketMailTab === 'inbox') {
+        const listHtml =
+          inbox.length === 0
+            ? `<div style="text-align:center;padding:20px;color:#6b4b32;font-weight:700">📭 收件箱目前空空如也！拍賣成交款項或好友寄來的裝備都會出現在這裡。</div>`
+            : inbox
+                .map((m) => {
+                  const kindIcon =
+                    m.kind === 'market_sale' ? '⚖ 拍賣收款' : m.kind === 'cod_payout' ? '💰 貨到收款' : '✉ 好友郵件';
+                  const canAffordCod = s.gold >= m.codGold;
+                  const claimLabel =
+                    m.codGold > 0
+                      ? `💰 付 ${m.codGold}G 領取`
+                      : m.gold > 0 || m.attachment
+                        ? '📬 領取附件'
+                        : '✔ 標記已讀';
+                  return `
+                    <div class="mail-card ${m.claimed ? 'claimed' : 'unread'}">
+                      <div style="display:flex;justify-content:space-between;align-items:center;gap:6px;flex-wrap:wrap">
+                        <div style="display:flex;align-items:center;gap:6px;flex-wrap:wrap">
+                          <span class="guild-lv-pill" style="background:${m.kind === 'player' ? '#0f766e' : '#b45309'}">${kindIcon}</span>
+                          <strong style="font-size:14px;color:#381e10">${this.escapeHtml(m.title)}</strong>
+                          ${m.gold > 0 ? `<span class="mail-gold-pill">🪙 +${m.gold}G</span>` : ''}
+                          ${m.codGold > 0 && !m.claimed ? `<span class="mail-cod-pill">貨到付款 ${m.codGold}G</span>` : ''}
+                          ${m.claimed ? `<span style="font-size:11px;font-weight:800;color:#15803d">✔ 已領取</span>` : ''}
+                        </div>
+                        <span style="font-size:11px;color:#6b4b32">
+                          寄件：${this.escapeHtml(m.senderName)} ｜ ${this.formatShortTime(m.createdAt)}
+                        </span>
+                      </div>
+                      ${m.body ? `<div style="font-size:12.5px;color:#381e10;line-height:1.45">${this.escapeHtml(m.body)}</div>` : ''}
+                      ${this.renderAttachmentDetailHtml(m.attachment)}
+                      <div style="display:flex;justify-content:flex-end;gap:6px;margin-top:4px">
+                        ${
+                          !m.claimed
+                            ? `<button class="btn-classic ${m.codGold > 0 ? 'btn-gold' : 'btn-jade'}" data-mail-claim="${this.escapeHtml(m.id)}" ${!canAffordCod ? 'disabled title="銀兩不足支付貨到付款"' : ''} style="padding:3px 11px;font-size:12px">${claimLabel}</button>`
+                            : ''
+                        }
+                        ${
+                          m.claimed || (m.gold === 0 && !m.attachment)
+                            ? `<button class="btn-classic btn-crimson" data-mail-delete="${this.escapeHtml(m.id)}" style="padding:3px 10px;font-size:11.5px">🗑 刪除</button>`
+                            : ''
+                        }
+                      </div>
+                    </div>
+                  `;
+                })
+                .join('');
+
+        tabHtml = `
+          <div class="parchment-box">
+            <strong style="color:#9e2219;font-size:14px">📥 我的收件箱（顯示最新 30 封｜未領取 ${unread} 封）</strong>
+            <div style="display:flex;flex-direction:column;gap:8px;margin-top:6px">
+              ${listHtml}
+            </div>
+          </div>
+        `;
+      } else if (this.marketMailTab === 'send') {
+        const recipients = this.collectRecipientCandidates(s);
+        const recOpts =
+          recipients.length > 0
+            ? `<option value="">-- 從同圖／隊友／公會／排行榜快速選擇 --</option>` +
+              recipients
+                .map((r) => `<option value="${this.escapeHtml(r.uid)}">${this.escapeHtml(r.label)}</option>`)
+                .join('')
+            : `<option value="">（目前無快取名單，請請好友複製 UID 貼於下方）</option>`;
+
+        tabHtml = `
+          <form class="parchment-box" id="mail-send-form" style="gap:9px">
+            <strong style="color:#9e2219;font-size:14.5px">✉ 寄送好友郵件（免費贈送或貨到付款）</strong>
+            <div class="guild-form-grid">
+              <label class="guild-field">
+                <span>快速選擇收件人（同圖／隊友／公會／排行）</span>
+                <select id="select-mail-recipient" class="guild-input">${recOpts}</select>
+              </label>
+              <label class="guild-field">
+                <span>收件人 UID（可手動貼上好友 UID）</span>
+                <input type="text" id="input-mail-uid" class="guild-input" required placeholder="貼上好友的 Firebase UID..." />
+              </label>
+            </div>
+            <div class="guild-form-grid">
+              <label class="guild-field">
+                <span>附帶未穿戴裝備或礦石（完整保留強化與詞條）</span>
+                <select id="select-mail-attachment" class="guild-input">
+                  ${this.buildBagAttachmentOptionsHtml(s, true)}
+                </select>
+              </label>
+              <label class="guild-field">
+                <span>若附帶礦石，請輸入寄出數量</span>
+                <input type="number" id="input-mail-ore-qty" class="guild-input" min="1" max="999" value="1" />
+              </label>
+            </div>
+            <div class="guild-form-grid">
+              <label class="guild-field">
+                <span>附帶贈送銀兩（現有 ${s.gold}G；貨到付款時請填 0）</span>
+                <input type="number" id="input-mail-gold" class="guild-input" min="0" max="${s.gold}" value="0" />
+              </label>
+              <label class="guild-field">
+                <span>貨到付款收款金額（0 = 免費贈送；&gt;0 對方領取自動扣款回寄）</span>
+                <input type="number" id="input-mail-cod" class="guild-input" min="0" max="9999999" value="0" />
+              </label>
+            </div>
+            <label class="guild-field">
+              <span>主旨（選填，留空將自動依附件命名）</span>
+              <input type="text" id="input-mail-title" class="guild-input" maxlength="48" placeholder="例如：打到的神話弓送你！" />
+            </label>
+            <label class="guild-field">
+              <span>附言（選填，最多 200 字）</span>
+              <textarea id="input-mail-body" class="guild-textarea" rows="2" maxlength="200" placeholder="寫句話給好友..."></textarea>
+            </label>
+            <button type="submit" class="btn-classic btn-jade" style="height:40px;font-size:14px">📨 確認寄出郵件</button>
+          </form>
+        `;
+      } else {
+        // 全服拍賣行
+        const mState = this.marketState;
+        const myActiveCount = mState.listings.filter((l) => l.sellerUid === s.myUid).length;
+        const cacheSec = MarketMailSystem.getMarketCacheRemainingSec();
+
+        const filtered = mState.listings
+          .filter((l) => {
+            if (this.marketCategoryFilter !== 'all' && l.itemCategory !== this.marketCategoryFilter) {
+              return false;
+            }
+            if (this.marketClassFilter !== 'all' && l.classFilter !== this.marketClassFilter) {
+              return false;
+            }
+            return true;
+          })
+          .sort((a, b) => {
+            if (this.marketSort === 'price_asc') return a.priceGold - b.priceGold;
+            if (this.marketSort === 'price_desc') return b.priceGold - a.priceGold;
+            return b.createdAt.localeCompare(a.createdAt);
+          });
+
+        const listingsHtml = mState.loading
+          ? `<div style="text-align:center;padding:20px;font-weight:800;color:#6b4b32">⏳ 正在讀取全服拍賣商品...</div>`
+          : mState.error
+            ? `<div style="text-align:center;padding:16px;color:#b91c1c;font-weight:800">⚠ ${this.escapeHtml(mState.error)}</div>`
+            : filtered.length === 0
+              ? `<div style="text-align:center;padding:18px;color:#6b4b32;font-weight:700">⚖ 目前沒有符合條件的上架商品，快成為首位賣家吧！</div>`
+              : filtered
+                  .map((item) => {
+                    const isMine = item.sellerUid === s.myUid;
+                    const canBuy = !isMine && s.gold >= item.priceGold;
+                    return `
+                      <div class="craft-row" style="align-items:flex-start">
+                        <div style="flex:1;min-width:200px">
+                          ${this.renderAttachmentDetailHtml(item.attachment)}
+                          <div style="font-size:11px;color:#6b4b32;margin-top:3px">
+                            賣家：<strong>${this.escapeHtml(item.sellerName)}</strong>${isMine ? '（你的上架）' : ''} ｜ ${this.formatShortTime(item.createdAt)}
+                          </div>
+                        </div>
+                        <div style="display:flex;flex-direction:column;align-items:flex-end;gap:5px;flex-shrink:0">
+                          <span class="market-price-tag">🪙 ${item.priceGold}G</span>
+                          ${
+                            isMine
+                              ? `<button class="btn-classic btn-crimson" data-market-cancel="${this.escapeHtml(item.id)}" style="padding:4px 10px;font-size:12px">↩ 下架取回</button>`
+                              : `<button class="btn-classic ${canBuy ? 'btn-jade' : 'btn-wood'}" data-market-buy="${this.escapeHtml(item.id)}" ${canBuy ? '' : 'disabled title="銀兩不足"'} style="padding:4px 11px;font-size:12px">💰 一口價購買</button>`
+                          }
+                        </div>
+                      </div>
+                    `;
+                  })
+                  .join('');
+
+        tabHtml = `
+          <form class="parchment-box" id="market-list-form" style="gap:7px">
+            <div style="display:flex;justify-content:space-between;align-items:center;flex-wrap:wrap;gap:6px">
+              <strong style="color:#9e2219;font-size:14px">⬆ 上架寄賣（上架費 ${MARKET_LISTING_FEE}G｜成交扣 5% 稅後寄信發款）</strong>
+              <span style="font-size:12px;font-weight:900;color:#1f4b87">目前在架：${myActiveCount} / ${MARKET_MAX_ACTIVE_PER_USER} 件</span>
+            </div>
+            <div class="guild-form-grid">
+              <label class="guild-field">
+                <span>選擇要上架的未穿戴裝備或礦石</span>
+                <select id="select-market-item" class="guild-input">
+                  ${this.buildBagAttachmentOptionsHtml(s, false)}
+                </select>
+              </label>
+              <div style="display:grid;grid-template-columns:1fr 1fr;gap:8px">
+                <label class="guild-field">
+                  <span>礦石數量</span>
+                  <input type="number" id="input-market-ore-qty" class="guild-input" min="1" max="999" value="5" />
+                </label>
+                <label class="guild-field">
+                  <span>一口價（銀兩 G）</span>
+                  <input type="number" id="input-market-price" class="guild-input" min="1" max="9999999" required value="150" />
+                </label>
+              </div>
+            </div>
+            <button type="submit" class="btn-classic btn-gold" ${s.gold >= MARKET_LISTING_FEE && myActiveCount < MARKET_MAX_ACTIVE_PER_USER ? '' : 'disabled'} style="height:36px;font-size:13px">
+              ⚖ 支付 ${MARKET_LISTING_FEE}G 上架費並寄賣
+            </button>
+          </form>
+
+          <div class="parchment-box">
+            <div class="market-filter-bar">
+              <strong style="color:#9e2219;font-size:13.5px;margin-right:auto">⚖ 全服拍賣商品（${filtered.length} 件）</strong>
+              <select id="filter-market-cat" class="market-select">
+                <option value="all" ${this.marketCategoryFilter === 'all' ? 'selected' : ''}>全部分類</option>
+                <option value="weapon" ${this.marketCategoryFilter === 'weapon' ? 'selected' : ''}>武器</option>
+                <option value="gear" ${this.marketCategoryFilter === 'gear' ? 'selected' : ''}>防具／飾品</option>
+                <option value="ore" ${this.marketCategoryFilter === 'ore' ? 'selected' : ''}>礦石</option>
+              </select>
+              <select id="filter-market-cls" class="market-select">
+                <option value="all" ${this.marketClassFilter === 'all' ? 'selected' : ''}>全部職業</option>
+                <option value="warrior" ${this.marketClassFilter === 'warrior' ? 'selected' : ''}>戰士</option>
+                <option value="thief" ${this.marketClassFilter === 'thief' ? 'selected' : ''}>盜賊</option>
+                <option value="archer" ${this.marketClassFilter === 'archer' ? 'selected' : ''}>弓箭手</option>
+                <option value="wizard" ${this.marketClassFilter === 'wizard' ? 'selected' : ''}>法師</option>
+                <option value="priest" ${this.marketClassFilter === 'priest' ? 'selected' : ''}>祭司</option>
+              </select>
+              <select id="filter-market-sort" class="market-select">
+                <option value="newest" ${this.marketSort === 'newest' ? 'selected' : ''}>最新上架</option>
+                <option value="price_asc" ${this.marketSort === 'price_asc' ? 'selected' : ''}>價格低 → 高</option>
+                <option value="price_desc" ${this.marketSort === 'price_desc' ? 'selected' : ''}>價格高 → 低</option>
+              </select>
+              <button type="button" class="btn-classic btn-wood" id="btn-market-refresh" ${mState.loading ? 'disabled' : ''} style="padding:3px 10px;font-size:11.5px">
+                🔄 重新整理${cacheSec > 0 ? `（快取 ${cacheSec}s）` : ''}
+              </button>
+            </div>
+            <div style="display:flex;flex-direction:column;gap:7px;margin-top:6px">
+              ${listingsHtml}
+            </div>
+          </div>
+        `;
+      }
+
+      bodyHtml = `
+        ${uidStripHtml}
+        <div class="tab-row">
+          <button class="btn-classic ${this.marketMailTab === 'inbox' ? 'btn-crimson' : 'btn-wood'}" data-mm-tab="inbox">
+            📥 收件箱${unread > 0 ? ` (${unread})` : ''}
+          </button>
+          <button class="btn-classic ${this.marketMailTab === 'send' ? 'btn-crimson' : 'btn-wood'}" data-mm-tab="send">
+            ✉ 寄送郵件
+          </button>
+          <button class="btn-classic ${this.marketMailTab === 'market' ? 'btn-crimson' : 'btn-wood'}" data-mm-tab="market">
+            ⚖ 全服拍賣行
+          </button>
+        </div>
+        ${tabHtml}
+      `;
+    }
+
+    this.container.innerHTML = `
+      <div class="modal-backdrop" id="modal-bg">
+        <div class="scroll-modal" id="modal-card" style="max-width:840px">
+          <div class="scroll-modal-header" style="background:linear-gradient(180deg,#b45309,#7c2d12)">
+            <h2>✉ 好友郵箱 ＆ 全服拍賣行（快捷鍵 M）</h2>
+            <button class="btn-classic btn-crimson" id="btn-modal-close">關閉</button>
+          </div>
+          <div class="scroll-modal-body">
+            ${bodyHtml}
+          </div>
+        </div>
+      </div>
+    `;
+
+    this.bindCommonClose();
+    this.bindMarketMailEvents(s);
+  }
+
+  private parseAttachmentSpec(
+    rawVal: string,
+    oreQty: number,
+  ):
+    | { kind: 'none' }
+    | { kind: 'weapon'; weaponUid: string }
+    | { kind: 'gear'; gearId: GearId }
+    | { kind: 'ore'; oreId: OreItemId; quantity: number } {
+    if (!rawVal || rawVal === 'none') return { kind: 'none' };
+    if (rawVal.startsWith('weapon:')) {
+      return { kind: 'weapon', weaponUid: rawVal.slice('weapon:'.length) };
+    }
+    if (rawVal.startsWith('gear:')) {
+      return { kind: 'gear', gearId: rawVal.slice('gear:'.length) as GearId };
+    }
+    if (rawVal.startsWith('ore:')) {
+      return {
+        kind: 'ore',
+        oreId: rawVal.slice('ore:'.length) as OreItemId,
+        quantity: Math.max(1, Math.min(999, Math.floor(oreQty) || 1)),
+      };
+    }
+    return { kind: 'none' };
+  }
+
+  private bindMarketMailEvents(s: HudSnapshot): void {
+    // 複製我的 UID
+    this.container.querySelector('#btn-copy-my-uid')?.addEventListener('click', () => {
+      if (!s.myUid) return;
+      void navigator.clipboard?.writeText(s.myUid).then(
+        () => EventBus.emit(GAME_EVENTS.TOAST, { text: '📋 已複製你的 UID！傳給好友即可互寄裝備！', color: '#86efac' }),
+        () => EventBus.emit(GAME_EVENTS.TOAST, { text: `你的 UID：${s.myUid}`, color: '#fde68a' }),
+      );
+    });
+
+    // 3 頁籤切換
+    this.container.querySelectorAll<HTMLButtonElement>('[data-mm-tab]').forEach((btn) => {
+      btn.addEventListener('click', () => {
+        this.marketMailTab = btn.dataset.mmTab as MarketMailTab;
+        this.render(true);
+        if (this.marketMailTab === 'market') {
+          void this.loadMarketListings(false);
+        }
+      });
+    });
+
+    // 收件箱：領取／刪除
+    this.container.querySelectorAll<HTMLButtonElement>('[data-mail-claim]').forEach((btn) => {
+      btn.addEventListener('click', () => {
+        const mailId = btn.dataset.mailClaim;
+        if (mailId) EventBus.emit(GAME_EVENTS.ACTION_MAIL_CLAIM, { mailId });
+      });
+    });
+    this.container.querySelectorAll<HTMLButtonElement>('[data-mail-delete]').forEach((btn) => {
+      btn.addEventListener('click', () => {
+        const mailId = btn.dataset.mailDelete;
+        if (mailId) EventBus.emit(GAME_EVENTS.ACTION_MAIL_DELETE, { mailId });
+      });
+    });
+
+    // 寄送郵件：下拉選收件人自動填入 UID
+    const recSelect = this.container.querySelector('#select-mail-recipient') as HTMLSelectElement | null;
+    const uidInput = this.container.querySelector('#input-mail-uid') as HTMLInputElement | null;
+    recSelect?.addEventListener('change', () => {
+      if (recSelect.value && uidInput) {
+        uidInput.value = recSelect.value;
+      }
+    });
+
+    this.container.querySelector('#mail-send-form')?.addEventListener('submit', (e) => {
+      e.preventDefault();
+      const targetUid = (this.container.querySelector('#input-mail-uid') as HTMLInputElement | null)?.value ?? '';
+      const rawAtt = (this.container.querySelector('#select-mail-attachment') as HTMLSelectElement | null)?.value ?? 'none';
+      const oreQty = Number((this.container.querySelector('#input-mail-ore-qty') as HTMLInputElement | null)?.value || 1);
+      const gold = Number((this.container.querySelector('#input-mail-gold') as HTMLInputElement | null)?.value || 0);
+      const codGold = Number((this.container.querySelector('#input-mail-cod') as HTMLInputElement | null)?.value || 0);
+      const title = (this.container.querySelector('#input-mail-title') as HTMLInputElement | null)?.value ?? '';
+      const body = (this.container.querySelector('#input-mail-body') as HTMLTextAreaElement | null)?.value ?? '';
+
+      EventBus.emit(GAME_EVENTS.ACTION_MAIL_SEND, {
+        targetUid,
+        title,
+        body,
+        gold,
+        codGold,
+        attachmentSpec: this.parseAttachmentSpec(rawAtt, oreQty),
+      });
+    });
+
+    // 拍賣行：上架
+    this.container.querySelector('#market-list-form')?.addEventListener('submit', (e) => {
+      e.preventDefault();
+      const rawAtt = (this.container.querySelector('#select-market-item') as HTMLSelectElement | null)?.value ?? 'none';
+      const oreQty = Number((this.container.querySelector('#input-market-ore-qty') as HTMLInputElement | null)?.value || 1);
+      const priceGold = Number((this.container.querySelector('#input-market-price') as HTMLInputElement | null)?.value || 0);
+      const spec = this.parseAttachmentSpec(rawAtt, oreQty);
+      if (spec.kind === 'none') {
+        EventBus.emit(GAME_EVENTS.TOAST, { text: '請先選擇 1 件未穿戴裝備或礦石再上架！', color: '#fca5a5' });
+        return;
+      }
+      EventBus.emit(GAME_EVENTS.ACTION_MARKET_LIST, {
+        priceGold,
+        attachmentSpec: spec,
+      });
+      window.setTimeout(() => {
+        if (this.activeModal === 'marketMail' && this.marketMailTab === 'market') {
+          void this.loadMarketListings(true);
+        }
+      }, 650);
+    });
+
+    // 拍賣行：篩選／排序／刷新
+    this.container.querySelector('#filter-market-cat')?.addEventListener('change', (e) => {
+      this.marketCategoryFilter = (e.target as HTMLSelectElement).value as 'all' | MarketCategory;
+      this.render(true);
+    });
+    this.container.querySelector('#filter-market-cls')?.addEventListener('change', (e) => {
+      this.marketClassFilter = (e.target as HTMLSelectElement).value as 'all' | ClassId;
+      this.render(true);
+    });
+    this.container.querySelector('#filter-market-sort')?.addEventListener('change', (e) => {
+      this.marketSort = (e.target as HTMLSelectElement).value as MarketSortMode;
+      this.render(true);
+    });
+    this.container.querySelector('#btn-market-refresh')?.addEventListener('click', () => {
+      void this.loadMarketListings(true);
+    });
+
+    // 拍賣行：一口價購買／下架取回
+    this.container.querySelectorAll<HTMLButtonElement>('[data-market-buy]').forEach((btn) => {
+      btn.addEventListener('click', () => {
+        const listingId = btn.dataset.marketBuy;
+        if (listingId) {
+          EventBus.emit(GAME_EVENTS.ACTION_MARKET_BUY, { listingId });
+          window.setTimeout(() => {
+            if (this.activeModal === 'marketMail' && this.marketMailTab === 'market') {
+              void this.loadMarketListings(true);
+            }
+          }, 650);
+        }
+      });
+    });
+    this.container.querySelectorAll<HTMLButtonElement>('[data-market-cancel]').forEach((btn) => {
+      btn.addEventListener('click', () => {
+        const listingId = btn.dataset.marketCancel;
+        if (listingId) {
+          EventBus.emit(GAME_EVENTS.ACTION_MARKET_CANCEL, { listingId });
+          window.setTimeout(() => {
+            if (this.activeModal === 'marketMail' && this.marketMailTab === 'market') {
+              void this.loadMarketListings(true);
+            }
+          }, 650);
         }
       });
     });
