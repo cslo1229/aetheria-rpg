@@ -28,6 +28,7 @@ body {
   height: 100vh;
   height: 100dvh;
   overflow: hidden;
+  overscroll-behavior: none;
   background: #1d2d3a;
   font-family: 'Noto Sans TC', 'Microsoft JhengHei', system-ui, -apple-system, sans-serif;
   touch-action: none;
@@ -1159,6 +1160,7 @@ body {
   display: flex;
   align-items: center;
   justify-content: center;
+  overscroll-behavior: contain;
   padding: max(10px, env(safe-area-inset-top)) max(10px, env(safe-area-inset-right))
     max(10px, env(safe-area-inset-bottom)) max(10px, env(safe-area-inset-left));
 }
@@ -1199,6 +1201,7 @@ body {
 .scroll-modal-body {
   padding: 12px 14px;
   overflow-y: auto;
+  overscroll-behavior: contain;
   -webkit-overflow-scrolling: touch;
   touch-action: pan-y;
   display: flex;

@@ -207,8 +207,8 @@ export class ModalOverlay {
                     m.name,
                     m.level,
                     m.mapId,
-                    Math.round(m.hp / 10),
-                    Math.round(m.mp / 10),
+                    Math.round(m.hp / 25),
+                    Math.round(m.mp / 25),
                   ]),
                 }
               : null,
@@ -227,8 +227,10 @@ export class ModalOverlay {
             mapId: s.mapId,
             gender: s.gender,
             level: s.level,
-            hp: s.hp,
-            mp: s.mp,
+            maxHp: s.maxHp,
+            maxMp: s.maxMp,
+            hpNotFull: s.hp < s.maxHp,
+            mpNotFull: s.mp < s.maxMp,
             gold: s.gold,
             combatPower: s.combatPower,
             highestTowerFloor: s.highestTowerFloor,
@@ -254,6 +256,10 @@ export class ModalOverlay {
     if (!force && hash === this.lastHash) return;
     this.lastHash = hash;
 
+    // 保留目前捲動位置，避免裝備／操作刷新列表時彈回頂部或中斷手指滑動
+    const prevBody = this.container.querySelector('.scroll-modal-body') as HTMLElement | null;
+    const prevScrollTop = prevBody ? prevBody.scrollTop : 0;
+
     if (this.activeModal === 'character') this.renderCharacter(s);
     else if (this.activeModal === 'skillTree') this.renderSkillTree(s);
     else if (this.activeModal === 'blacksmith') this.renderBlacksmith(s);
@@ -265,6 +271,13 @@ export class ModalOverlay {
     else if (this.activeModal === 'leaderboard') this.renderLeaderboard(s);
     else if (this.activeModal === 'saveManager') this.renderSaveManager(s);
     else if (this.activeModal === 'party') this.renderParty(s);
+
+    if (prevScrollTop > 0) {
+      const nextBody = this.container.querySelector('.scroll-modal-body') as HTMLElement | null;
+      if (nextBody) {
+        nextBody.scrollTop = prevScrollTop;
+      }
+    }
   }
 
   private renderPortal(s: HudSnapshot): void {
@@ -501,7 +514,7 @@ export class ModalOverlay {
         const eqId = s.equippedGear[slot];
         const eqG = eqId ? GEAR_CONFIGS[eqId] : null;
         const eqRoll = eqId ? s.gearRolls[eqId] : null;
-        const eqCol = eqRoll ? EQUIP_QUALITY_META[eqRoll.quality].color : '#9e2219';
+        const eqCol = eqRoll ? (EQUIP_QUALITY_META[eqRoll.quality]?.color ?? '#9e2219') : '#9e2219';
         const ownedInSlot = s.ownedGear.filter((id) => GEAR_CONFIGS[id]?.slot === slot);
         const unequippedInSlot = ownedInSlot.filter((id) => id !== eqId);
         return `
@@ -516,15 +529,16 @@ export class ModalOverlay {
               </div>
             </div>
             ${eqG?.mythicPerkId ? this.renderMythicPerkPill(eqG.mythicPerkId) : ''}
-            ${eqRoll && eqRoll.affixes.length > 0 ? this.renderAffixChips(eqRoll.affixes) : ''}
+            ${eqRoll && eqRoll.affixes?.length > 0 ? this.renderAffixChips(eqRoll.affixes) : ''}
             ${
               unequippedInSlot.length > 0
                 ? `<div style="display:flex;flex-direction:column;gap:4px;margin-top:2px">
                     ${unequippedInSlot
                       .map((id) => {
                         const g = GEAR_CONFIGS[id];
+                        if (!g) return '';
                         const r = s.gearRolls[id];
-                        const qMeta = EQUIP_QUALITY_META[r?.quality ?? 'common'];
+                        const qMeta = EQUIP_QUALITY_META[r?.quality ?? 'common'] ?? EQUIP_QUALITY_META.common;
                         const wrongClass = Boolean(g.requiredClass && g.requiredClass !== s.classId);
                         const clsTag = g.requiredClass
                           ? `<span class="class-req-tag ${wrongClass ? 'mismatch' : ''}">限:${CLASS_CONFIGS[g.requiredClass].name}</span>`
@@ -556,6 +570,7 @@ export class ModalOverlay {
       .reverse()
       .map((wp) => {
         const cfg = WEAPON_CONFIGS[wp.weaponId];
+        if (!cfg) return '';
         const atk = computeWeaponTotalAttack(wp);
         const isEq = wp.uid === s.equippedWeapon.uid;
         const qMeta = EQUIP_QUALITY_META[wp.quality] ?? EQUIP_QUALITY_META.common;
@@ -587,7 +602,7 @@ export class ModalOverlay {
               </div>
             </div>
             ${cfg.mythicPerkId ? this.renderMythicPerkPill(cfg.mythicPerkId) : ''}
-            ${wp.affixes.length > 0 ? this.renderAffixChips(wp.affixes) : ''}
+            ${wp.affixes && wp.affixes.length > 0 ? this.renderAffixChips(wp.affixes) : ''}
           </div>`;
       })
       .join('');
@@ -1914,8 +1929,24 @@ export class ModalOverlay {
 
   private bindCommonClose(): void {
     this.container.querySelector('#btn-modal-close')?.addEventListener('click', () => this.close());
-    this.container.querySelector('#modal-bg')?.addEventListener('click', (e) => {
-      if (e.target === e.currentTarget) this.close();
+    const bg = this.container.querySelector('#modal-bg') as HTMLElement | null;
+    if (!bg) return;
+
+    let bgDownPos: { x: number; y: number } | null = null;
+    bg.addEventListener('pointerdown', (e) => {
+      if (e.target === bg) {
+        bgDownPos = { x: e.clientX, y: e.clientY };
+      } else {
+        bgDownPos = null;
+      }
+    });
+    bg.addEventListener('click', (e) => {
+      if (e.target !== bg || !bgDownPos) return;
+      const moved = Math.hypot(e.clientX - bgDownPos.x, e.clientY - bgDownPos.y);
+      bgDownPos = null;
+      if (moved < 12) {
+        this.close();
+      }
     });
   }
 }
