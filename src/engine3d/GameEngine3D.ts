@@ -39,6 +39,7 @@ import { AudioSystem } from '../systems/AudioSystem';
 import { AuthSystem } from '../systems/AuthSystem';
 import { CraftingSystem } from '../systems/CraftingSystem';
 import { EventBus, GAME_EVENTS } from '../systems/EventBus';
+import { GUILD_CREATE_COST, GUILD_DONATE_CONFIGS, GuildSystem } from '../systems/GuildSystem';
 import { LeaderboardSystem } from '../systems/LeaderboardSystem';
 import { MiningSystem } from '../systems/MiningSystem';
 import { MultiplayerSystem } from '../systems/MultiplayerSystem';
@@ -54,6 +55,8 @@ import {
   ClassId,
   EquipQuality,
   GearId,
+  GuildDonateKind,
+  GuildJoinMode,
   HudSnapshot,
   ItemId,
   MapId,
@@ -63,6 +66,7 @@ import {
   NetworkPlayerState,
   NetworkSupportEvent,
   NetworkVfxEvent,
+  OreItemId,
   PartyTowerSession,
   ReforgeProposal,
   SaveData,
@@ -287,6 +291,42 @@ export class GameEngine3D {
       },
     });
 
+    GuildSystem.bindCallbacks({
+      onGuildChange: (guild) => {
+        if (this.player) {
+          const aura = GuildSystem.getCurrentAura();
+          this.player.setGuildAuraAndTag(
+            aura.hpBonusPct,
+            guild?.id ?? null,
+            guild?.tag ?? null,
+            guild?.color ?? null,
+          );
+          if (guild && this.isPlaying) {
+            void GuildSystem.syncMemberProfile({
+              name: this.player.state.characterName,
+              classId: this.player.state.classId,
+              level: this.player.state.level,
+            });
+          }
+        }
+        if (this.isPlaying) this.emitHudSnapshot();
+      },
+      onGuildChatMessages: (messages, latestNew) => {
+        EventBus.emit(GAME_EVENTS.GUILD_CHAT_MESSAGES, { messages, latestNew });
+        if (latestNew && this.isPlaying && latestNew.mapId === this.currentMapId) {
+          const targetKey =
+            latestNew.uid === this.multiplayer.getMyUid() ? 'local' : latestNew.uid;
+          EventBus.emit(GAME_EVENTS.SPEECH_BUBBLE, {
+            targetKey,
+            text: `[公] ${latestNew.text}`,
+          });
+        }
+      },
+      onNotice: (msg, color) => {
+        if (this.isPlaying) this.emitToast(msg, color ?? '#fbbf24');
+      },
+    });
+
     this.spawnMapStaticEntities('dawn_town');
     this.setupInputListeners();
     this.setupEventBusListeners();
@@ -358,6 +398,22 @@ export class GameEngine3D {
     this.spawnMapMonsters(targetMap);
 
     this.player = new Player3D(this.scene, this.vfx, saveData);
+    const curGuild = GuildSystem.getGuild();
+    if (curGuild) {
+      this.player.setGuildAuraAndTag(
+        GuildSystem.getCurrentAura().hpBonusPct,
+        curGuild.id,
+        curGuild.tag,
+        curGuild.color,
+      );
+      void GuildSystem.syncMemberProfile({
+        name: this.player.state.characterName,
+        classId: this.player.state.classId,
+        level: this.player.state.level,
+      });
+    } else if (GuildSystem.canUseOnlineGuild()) {
+      void GuildSystem.loadMyGuild(saveData.guildId);
+    }
 
     this.isPlaying = true;
     this.isModalOpen = false;
@@ -727,6 +783,10 @@ export class GameEngine3D {
       }
       if (code === 'KeyP') {
         EventBus.emit(GAME_EVENTS.TOGGLE_PARTY_PANEL);
+        return;
+      }
+      if (code === 'KeyG') {
+        EventBus.emit(GAME_EVENTS.TOGGLE_GUILD_PANEL);
         return;
       }
       if (code === 'KeyH') {
@@ -1384,6 +1444,260 @@ export class GameEngine3D {
       this.handleRallyToLeader();
     });
 
+    // ==================== Phase 7: 公會系統事件處理 ====================
+    EventBus.on(GAME_EVENTS.ACTION_GUILD_CREATE, (payload: unknown) => {
+      if (!this.player) return;
+      const { name, tag, color, notice, joinMode } = (payload as {
+        name: string;
+        tag: string;
+        color: string;
+        notice: string;
+        joinMode?: GuildJoinMode;
+      }) ?? {};
+      if (this.player.state.gold < GUILD_CREATE_COST) {
+        this.emitToast(`建立公會需要 ${GUILD_CREATE_COST}G，目前銀兩不足！`, '#fca5a5');
+        return;
+      }
+      const actor = {
+        name: this.player.state.characterName,
+        classId: this.player.state.classId,
+        level: this.player.state.level,
+      };
+      void GuildSystem.createGuild({ name, tag, color, notice, joinMode }, actor).then((res) => {
+        if (res.ok && this.player) {
+          this.player.state.gold = Math.max(0, this.player.state.gold - GUILD_CREATE_COST);
+          this.audio.playSfx('levelUp');
+          this.saveProgressSilent(true);
+        }
+        this.emitToast(res.message, res.ok ? '#fde047' : '#fca5a5');
+        this.emitHudSnapshot();
+      });
+    });
+
+    EventBus.on(GAME_EVENTS.ACTION_GUILD_JOIN, (payload: unknown) => {
+      if (!this.player) return;
+      const { guildId } = (payload as { guildId: string }) ?? {};
+      const actor = {
+        name: this.player.state.characterName,
+        classId: this.player.state.classId,
+        level: this.player.state.level,
+      };
+      void GuildSystem.joinOrApplyGuild(guildId, actor).then((res) => {
+        if (res.ok) {
+          this.audio.playSfx(res.joined ? 'levelUp' : 'coin');
+          if (res.joined) this.saveProgressSilent(true);
+        }
+        this.emitToast(res.message, res.ok ? '#86efac' : '#fca5a5');
+        this.emitHudSnapshot();
+      });
+    });
+
+    EventBus.on(GAME_EVENTS.ACTION_GUILD_REVIEW_REQUEST, (payload: unknown) => {
+      const { targetUid, approve } = (payload as { targetUid: string; approve: boolean }) ?? {};
+      void GuildSystem.reviewJoinRequest(targetUid, Boolean(approve)).then((res) => {
+        if (res.ok) this.audio.playSfx('coin');
+        this.emitToast(res.message, res.ok ? '#86efac' : '#fca5a5');
+        this.emitHudSnapshot();
+      });
+    });
+
+    EventBus.on(GAME_EVENTS.ACTION_GUILD_UPDATE_SETTINGS, (payload: unknown) => {
+      const patch = (payload as {
+        notice?: string;
+        joinMode?: GuildJoinMode;
+        allowMemberTakeRare?: boolean;
+      }) ?? {};
+      void GuildSystem.updateSettings(patch).then((res) => {
+        if (res.ok) this.audio.playSfx('coin');
+        this.emitToast(res.message, res.ok ? '#fde68a' : '#fca5a5');
+        this.emitHudSnapshot();
+      });
+    });
+
+    EventBus.on(GAME_EVENTS.ACTION_GUILD_SET_ROLE, (payload: unknown) => {
+      const { targetUid, role } = (payload as { targetUid: string; role: 'officer' | 'member' }) ?? {};
+      void GuildSystem.setMemberRole(targetUid, role).then((res) => {
+        if (res.ok) this.audio.playSfx('coin');
+        this.emitToast(res.message, res.ok ? '#fde047' : '#fca5a5');
+        this.emitHudSnapshot();
+      });
+    });
+
+    EventBus.on(GAME_EVENTS.ACTION_GUILD_TRANSFER_LEADER, (payload: unknown) => {
+      const { targetUid } = (payload as { targetUid: string }) ?? {};
+      void GuildSystem.transferLeadership(targetUid).then((res) => {
+        if (res.ok) this.audio.playSfx('coin');
+        this.emitToast(res.message, res.ok ? '#fde047' : '#fca5a5');
+        this.emitHudSnapshot();
+      });
+    });
+
+    EventBus.on(GAME_EVENTS.ACTION_GUILD_KICK, (payload: unknown) => {
+      const { targetUid } = (payload as { targetUid: string }) ?? {};
+      void GuildSystem.kickMember(targetUid).then((res) => {
+        this.emitToast(res.message, res.ok ? '#fbbf24' : '#fca5a5');
+        this.emitHudSnapshot();
+      });
+    });
+
+    EventBus.on(GAME_EVENTS.ACTION_GUILD_LEAVE, () => {
+      void GuildSystem.leaveGuild().then((res) => {
+        if (res.ok) this.saveProgressSilent(true);
+        this.emitToast(res.message, res.ok ? '#cbd5e1' : '#fca5a5');
+        this.emitHudSnapshot();
+      });
+    });
+
+    EventBus.on(GAME_EVENTS.ACTION_GUILD_DISBAND, () => {
+      void GuildSystem.disbandGuild().then((res) => {
+        if (res.ok) this.saveProgressSilent(true);
+        this.emitToast(res.message, res.ok ? '#fca5a5' : '#f87171');
+        this.emitHudSnapshot();
+      });
+    });
+
+    EventBus.on(GAME_EVENTS.ACTION_GUILD_DONATE, (payload: unknown) => {
+      if (!this.player) return;
+      const { kind } = (payload as { kind: GuildDonateKind }) ?? {};
+      const cfg = GUILD_DONATE_CONFIGS[kind];
+      if (!cfg) return;
+      if (cfg.goldCost > 0 && this.player.state.gold < cfg.goldCost) {
+        this.emitToast(`銀兩不足（需要 ${cfg.goldCost}G）！`, '#fca5a5');
+        return;
+      }
+      if (cfg.oreId && cfg.oreQty) {
+        const owned = this.player.state.inventory.items[cfg.oreId] ?? 0;
+        if (owned < cfg.oreQty) {
+          this.emitToast(`${ITEM_CONFIGS[cfg.oreId].name} 不足（需要 ×${cfg.oreQty}）！`, '#fca5a5');
+          return;
+        }
+      }
+      const actorName = this.player.state.characterName;
+      void GuildSystem.donate(kind, actorName).then((res) => {
+        if (res.ok && this.player) {
+          if (cfg.goldCost > 0) {
+            this.player.state.gold = Math.max(0, this.player.state.gold - cfg.goldCost);
+          }
+          if (cfg.oreId && cfg.oreQty) {
+            this.player.state.inventory.items[cfg.oreId] = Math.max(
+              0,
+              (this.player.state.inventory.items[cfg.oreId] ?? 0) - cfg.oreQty,
+            );
+          }
+          this.audio.playSfx(res.leveledUp ? 'levelUp' : 'coin');
+          this.saveProgressSilent(true);
+        }
+        this.emitToast(res.message, res.ok ? '#fde047' : '#fca5a5');
+        this.emitHudSnapshot();
+      });
+    });
+
+    EventBus.on(GAME_EVENTS.ACTION_GUILD_VAULT_DEPOSIT_WEAPON, (payload: unknown) => {
+      if (!this.player) return;
+      const { weaponUid } = (payload as { weaponUid: string }) ?? {};
+      if (weaponUid === this.player.state.equippedWeaponUid) {
+        this.emitToast('穿戴中的武器無法存入公會倉庫，請先切換其他武器！', '#fca5a5');
+        return;
+      }
+      const weapon = this.player.state.inventory.weapons.find((w) => w.uid === weaponUid);
+      if (!weapon) {
+        this.emitToast('找不到該把武器。', '#fca5a5');
+        return;
+      }
+      const actorName = this.player.state.characterName;
+      void GuildSystem.depositWeaponToVault(weapon, actorName).then((res) => {
+        if (res.ok && this.player) {
+          const idx = this.player.state.inventory.weapons.findIndex((w) => w.uid === weaponUid);
+          if (idx >= 0) this.player.state.inventory.weapons.splice(idx, 1);
+          this.audio.playSfx('coin');
+          this.saveProgressSilent(true);
+        }
+        this.emitToast(res.message, res.ok ? '#86efac' : '#fca5a5');
+        this.emitHudSnapshot();
+      });
+    });
+
+    EventBus.on(GAME_EVENTS.ACTION_GUILD_VAULT_DEPOSIT_GEAR, (payload: unknown) => {
+      if (!this.player) return;
+      const { gearId } = (payload as { gearId: GearId }) ?? {};
+      const equipped = Object.values(this.player.state.equippedGear).includes(gearId);
+      if (equipped) {
+        this.emitToast('穿戴中的防具／飾品無法存入公會倉庫，請先卸下或替換！', '#fca5a5');
+        return;
+      }
+      if (!this.player.state.ownedGear.includes(gearId)) {
+        this.emitToast('背包中沒有該件防具。', '#fca5a5');
+        return;
+      }
+      const roll = this.player.state.gearRolls[gearId] ?? { quality: 'common', affixes: [] };
+      const actorName = this.player.state.characterName;
+      void GuildSystem.depositGearToVault(gearId, roll, actorName).then((res) => {
+        if (res.ok && this.player) {
+          this.player.state.ownedGear = this.player.state.ownedGear.filter((g) => g !== gearId);
+          delete this.player.state.gearRolls[gearId];
+          this.audio.playSfx('coin');
+          this.saveProgressSilent(true);
+        }
+        this.emitToast(res.message, res.ok ? '#86efac' : '#fca5a5');
+        this.emitHudSnapshot();
+      });
+    });
+
+    EventBus.on(GAME_EVENTS.ACTION_GUILD_VAULT_DEPOSIT_ORE, (payload: unknown) => {
+      if (!this.player) return;
+      const { oreId, quantity } = (payload as { oreId: OreItemId; quantity: number }) ?? {};
+      const qty = Math.max(1, Math.floor(Number(quantity) || 1));
+      const owned = this.player.state.inventory.items[oreId] ?? 0;
+      if (owned < qty) {
+        this.emitToast(`${ITEM_CONFIGS[oreId]?.name ?? '礦石'}數量不足！`, '#fca5a5');
+        return;
+      }
+      const actorName = this.player.state.characterName;
+      void GuildSystem.depositOreToVault(oreId, qty, actorName).then((res) => {
+        if (res.ok && this.player) {
+          this.player.state.inventory.items[oreId] = Math.max(
+            0,
+            (this.player.state.inventory.items[oreId] ?? 0) - qty,
+          );
+          this.audio.playSfx('coin');
+          this.saveProgressSilent(true);
+        }
+        this.emitToast(res.message, res.ok ? '#86efac' : '#fca5a5');
+        this.emitHudSnapshot();
+      });
+    });
+
+    EventBus.on(GAME_EVENTS.ACTION_GUILD_VAULT_WITHDRAW, (payload: unknown) => {
+      if (!this.player) return;
+      const { vaultId } = (payload as { vaultId: string }) ?? {};
+      const actorName = this.player.state.characterName;
+      void GuildSystem.withdrawFromVault(vaultId, actorName).then((res) => {
+        if (res.ok && res.item && this.player) {
+          const item = res.item;
+          if (item.kind === 'weapon') {
+            const existsUid = this.player.state.inventory.weapons.some((w) => w.uid === item.weapon.uid);
+            const weaponToAdd = existsUid
+              ? { ...item.weapon, uid: createWeaponUid(item.weapon.weaponId) }
+              : item.weapon;
+            this.player.state.inventory.weapons.push(weaponToAdd);
+          } else if (item.kind === 'gear') {
+            if (!this.player.state.ownedGear.includes(item.gearId)) {
+              this.player.state.ownedGear.push(item.gearId);
+            }
+            this.player.state.gearRolls[item.gearId] = item.roll;
+            this.player.recalculateDerivedStats();
+          } else if (item.kind === 'ore') {
+            this.player.addItem(item.oreId, item.quantity);
+          }
+          this.audio.playSfx('coin');
+          this.saveProgressSilent(true);
+          this.syncCombatPowerLeaderboard();
+        }
+        this.emitToast(res.message, res.ok ? '#4ade80' : '#fca5a5');
+        this.emitHudSnapshot();
+      });
+    });
+
     EventBus.on(GAME_EVENTS.ACTION_TELEPORT_MAP, (payload: unknown) => {
       if (!this.player) return;
       const { mapId } = payload as { mapId: MapId };
@@ -1456,6 +1770,20 @@ export class GameEngine3D {
         });
         return;
       }
+      if (channel === 'guild') {
+        if (!GuildSystem.getGuild()) {
+          this.emitToast('請先建立或加入公會（按 G），才能在公會頻道發言！', '#fca5a5');
+          return;
+        }
+        void GuildSystem.sendGuildChatMessage({
+          name: this.player.state.characterName,
+          className: this.player.classConfig.name,
+          mapId: this.currentMapId,
+          mapName: mapCfg.shortName,
+          text,
+        });
+        return;
+      }
       this.multiplayer.sendChatMessage({
         name: this.player.state.characterName,
         className: this.player.classConfig.name,
@@ -1470,6 +1798,7 @@ export class GameEngine3D {
 
   private buildLocalPartyProfile(): LocalMemberProfile | null {
     if (!this.player) return null;
+    const gMeta = GuildSystem.getMyGuildMeta();
     return {
       name: this.player.state.characterName,
       classId: this.player.state.classId,
@@ -1482,12 +1811,15 @@ export class GameEngine3D {
       mapId: this.currentMapId,
       x: Math.round(this.player.x),
       y: Math.round(this.player.y),
+      guildTag: gMeta.guildTag,
+      guildColor: gMeta.guildColor,
     };
   }
 
   private buildLocalNetworkState(): Omit<NetworkPlayerState, 'uid' | 'updatedAt'> | null {
     if (!this.player) return null;
     const isMoving = Math.hypot(this.player.vx, this.player.vy) > 6;
+    const gMeta = GuildSystem.getMyGuildMeta();
     return {
       name: this.player.state.characterName,
       classId: this.player.state.classId,
@@ -1501,6 +1833,8 @@ export class GameEngine3D {
       maxHp: this.player.derived.maxHp,
       mp: Math.round(this.player.state.mp),
       maxMp: this.player.derived.maxMp,
+      guildTag: gMeta.guildTag,
+      guildColor: gMeta.guildColor,
       equippedGear: { ...this.player.state.equippedGear },
     };
   }
@@ -2092,16 +2426,22 @@ export class GameEngine3D {
     }
   }
 
-  /** 給予魔塔單隻怪物擊殺的經驗與銀兩（含組隊經驗加成） */
+  /** 給予魔塔單隻怪物擊殺的經驗與銀兩（含組隊與公會光環加成） */
   private grantTowerMonsterKillExpGold(floor: number, isBoss: boolean, x: number, y: number): void {
     if (!this.player) return;
     const baseExp = Math.round((32 + floor * 18) * (isBoss ? 3.2 : 1));
     const nearby = this.partySystem.getNearbyPartyInfo(this.currentMapId, this.player.x, this.player.y, 1000);
-    const expGain = Math.round(baseExp * (1 + nearby.expBonusPct / 100));
-    const goldGain = Math.round((14 + floor * 9) * (isBoss ? 3.0 : 1));
+    const guildAura = GuildSystem.getCurrentAura();
+    const totalExpPct = nearby.expBonusPct + guildAura.expBonusPct;
+    const expGain = Math.round(baseExp * (1 + totalExpPct / 100));
+    const baseGold = Math.round((14 + floor * 9) * (isBoss ? 3.0 : 1));
+    const goldGain = Math.round(baseGold * (1 + guildAura.goldBonusPct / 100));
     this.player.addGold(goldGain);
     const leveledUp = this.player.addExp(expGain);
-    const bonusTxt = nearby.expBonusPct > 0 ? ` (組隊+${nearby.expBonusPct}%)` : '';
+    const bonusParts: string[] = [];
+    if (nearby.expBonusPct > 0) bonusParts.push(`組隊+${nearby.expBonusPct}%`);
+    if (guildAura.expBonusPct > 0) bonusParts.push(`公會+${guildAura.expBonusPct}%`);
+    const bonusTxt = bonusParts.length > 0 ? ` (${bonusParts.join('/')})` : '';
     this.vfx.spawnFloatingText(
       x,
       y,
@@ -2218,12 +2558,18 @@ export class GameEngine3D {
     if (!cfg) return;
 
     const nearby = this.partySystem.getNearbyPartyInfo(this.currentMapId, this.player.x, this.player.y, 1000);
-    const expGain = Math.round(cfg.expReward * (1 + nearby.expBonusPct / 100));
-    const goldGain = randomBetween(cfg.goldMin, cfg.goldMax);
+    const guildAura = GuildSystem.getCurrentAura();
+    const totalExpPct = nearby.expBonusPct + guildAura.expBonusPct;
+    const expGain = Math.round(cfg.expReward * (1 + totalExpPct / 100));
+    const baseGold = randomBetween(cfg.goldMin, cfg.goldMax);
+    const goldGain = Math.round(baseGold * (1 + guildAura.goldBonusPct / 100));
     this.player.addGold(goldGain);
     const leveledUp = this.player.addExp(expGain);
 
-    const bonusTxt = nearby.expBonusPct > 0 ? ` (組隊+${nearby.expBonusPct}%)` : '';
+    const bonusParts: string[] = [];
+    if (nearby.expBonusPct > 0) bonusParts.push(`組隊+${nearby.expBonusPct}%`);
+    if (guildAura.expBonusPct > 0) bonusParts.push(`公會+${guildAura.expBonusPct}%`);
+    const bonusTxt = bonusParts.length > 0 ? ` (${bonusParts.join('/')})` : '';
     this.vfx.spawnFloatingText(
       dropX,
       dropY,
@@ -2300,7 +2646,7 @@ export class GameEngine3D {
       this.playDropSfxForQuality(quality);
     }
 
-    // 任務進度與深淵炎龍速刷計時回報
+    // 任務進度、公會討伐經驗與深淵炎龍速刷計時回報
     if (cfg.id === 'slime') {
       this.notifyQuestReady(QuestSystem.recordEvent(this.player.state, 'kill_slime', 1));
     } else if (cfg.id === 'wolf' || cfg.id === 'goblin') {
@@ -2308,11 +2654,14 @@ export class GameEngine3D {
     } else if (cfg.id === 'boss_lich') {
       this.notifyQuestReady(QuestSystem.recordEvent(this.player.state, 'kill_boss', 1));
       this.emitToast('🏆 恭喜討伐野外魔王「古墓骸骨魔王」！豐厚戰利品已灑落！', '#fde047');
+      void GuildSystem.contributeBossKillExp(60, this.player.state.characterName, '討伐古墓骸骨魔王');
     } else if (cfg.id === 'boss_frost_dragon') {
       this.notifyQuestReady(QuestSystem.recordEvent(this.player.state, 'kill_frost_dragon', 1));
       this.emitToast('❄🏆 恭喜討伐極北魔王「寒冰魔龍」！冰霜史詩戰利品已灑落！', '#38bdf8');
+      void GuildSystem.contributeBossKillExp(100, this.player.state.characterName, '討伐寒冰魔龍');
     } else if (cfg.id === 'boss_flame_dragon') {
       this.notifyQuestReady(QuestSystem.recordEvent(this.player.state, 'kill_flame_dragon', 1));
+      void GuildSystem.contributeBossKillExp(150, this.player.state.characterName, '討伐深淵炎龍');
       if (this.flameDragonFightStartMs !== null) {
         const elapsedMs = Math.max(500, Math.round(performance.now() - this.flameDragonFightStartMs));
         this.flameDragonFightStartMs = null;
@@ -2320,6 +2669,7 @@ export class GameEngine3D {
         if (!prevBest || elapsedMs < prevBest) {
           this.player.state.bestBossClearMs = elapsedMs;
           this.saveProgressSilent(true);
+          const gMeta = GuildSystem.getMyGuildMeta();
           void LeaderboardSystem.submitBestScore({
             boardId: 'flame_dragon_speed',
             characterName: this.player.state.characterName,
@@ -2327,6 +2677,8 @@ export class GameEngine3D {
             level: this.player.state.level,
             score: elapsedMs,
             clearTimeMs: elapsedMs,
+            guildTag: gMeta.guildTag,
+            guildColor: gMeta.guildColor,
           });
           this.emitToast(
             `🔥🏆 深淵炎龍速刷刷新個人紀錄：${(elapsedMs / 1000).toFixed(2)} 秒！已提交排行榜！`,
@@ -2415,12 +2767,15 @@ export class GameEngine3D {
       this.player.state.equippedGear,
       this.player.state.gearRolls,
     );
+    const gMeta = GuildSystem.getMyGuildMeta();
     void LeaderboardSystem.submitBestScore({
       boardId: 'combat_power',
       characterName: this.player.state.characterName,
       classId: this.player.state.classId,
       level: this.player.state.level,
       score: cp,
+      guildTag: gMeta.guildTag,
+      guildColor: gMeta.guildColor,
     });
   }
 
@@ -2737,6 +3092,7 @@ export class GameEngine3D {
     // 紀錄最高通關層數並提交魔塔排行榜
     if (floor > this.player.state.highestTowerFloor) {
       this.player.state.highestTowerFloor = floor;
+      const gMeta = GuildSystem.getMyGuildMeta();
       void LeaderboardSystem.submitBestScore({
         boardId: 'tower_floor',
         characterName: this.player.state.characterName,
@@ -2744,7 +3100,19 @@ export class GameEngine3D {
         level: this.player.state.level,
         score: floor,
         clearTimeMs: clearMs,
+        guildTag: gMeta.guildTag,
+        guildColor: gMeta.guildColor,
       });
+    }
+
+    // 魔塔每 5 層頭目通關自動為公會貢獻經驗
+    if (isBoss) {
+      const guildBossExp = 50 + floor * 2;
+      void GuildSystem.contributeBossKillExp(
+        guildBossExp,
+        this.player.state.characterName,
+        `通關魔塔第 ${floor} 層頭目`,
+      );
     }
 
     // 魔塔掉寶階梯（普通層 35%–60% 隨機職業裝備；每 5 層頭目 100% 必掉全職業專屬神裝！）
@@ -3607,6 +3975,7 @@ export class GameEngine3D {
       rallyCooldownMs: this.rallyCooldownMs,
       rallyTotalMs: RALLY_COOLDOWN_MS,
       party: this.partySystem.buildHudSnapshot(this.currentMapId, this.player.x, this.player.y),
+      guild: GuildSystem.buildHudSnapshot(),
       sameMapPlayers,
       incomingInvite: this.partySystem.getIncomingInvite(),
       multiplayer: this.multiplayer.getStatusSnapshot(),
@@ -3646,6 +4015,7 @@ export class GameEngine3D {
     window.visualViewport?.removeEventListener('resize', this.handleResize);
     window.removeEventListener('beforeunload', this.handleBeforeUnload);
     document.removeEventListener('visibilitychange', this.handleVisibilityChange);
+    GuildSystem.unbindCallbacks();
     this.partySystem.dispose();
     this.multiplayer.dispose();
     this.unloadAllMapEntities(true);

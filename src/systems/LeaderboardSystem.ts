@@ -75,6 +75,8 @@ class LeaderboardService {
             typeof d.clearTimeMs === 'number' && Number.isFinite(d.clearTimeMs)
               ? d.clearTimeMs
               : undefined,
+          guildTag: typeof d.guildTag === 'string' && d.guildTag.trim() ? d.guildTag.trim().slice(0, 4) : null,
+          guildColor: typeof d.guildColor === 'string' ? d.guildColor : null,
           updatedAt: typeof d.updatedAt === 'string' ? d.updatedAt : '',
         });
       });
@@ -106,6 +108,8 @@ class LeaderboardService {
     level: number;
     score: number;
     clearTimeMs?: number;
+    guildTag?: string | null;
+    guildColor?: string | null;
   }): Promise<boolean> {
     const user = AuthSystem.getUser();
     if (!firestoreDb || !user) return false;
@@ -128,6 +132,8 @@ class LeaderboardService {
         classId: params.classId,
         level: Math.max(1, Math.floor(params.level)),
         score: Math.round(params.score),
+        guildTag: params.guildTag ?? null,
+        guildColor: params.guildColor ?? null,
         updatedAt: new Date().toISOString(),
       };
       if (typeof params.clearTimeMs === 'number' && Number.isFinite(params.clearTimeMs)) {

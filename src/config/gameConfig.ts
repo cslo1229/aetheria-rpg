@@ -46,6 +46,7 @@ export function computeDerivedStats(
   equippedWeapon: OwnedWeapon,
   equippedGear?: Record<GearSlot, GearId | null>,
   gearRolls?: Partial<Record<GearId, OwnedGearRoll>>,
+  guildHpBonusPct = 0,
 ): DerivedStats {
   const classCfg = CLASS_CONFIGS[classId];
   const weaponCfg = WEAPON_CONFIGS[equippedWeapon.weaponId];
@@ -93,9 +94,11 @@ export function computeDerivedStats(
   const classMpBonus =
     classId === 'wizard' ? 45 : classId === 'priest' ? 38 : classId === 'archer' ? 10 : 0;
 
-  const maxHp = Math.floor(
+  const baseMaxHp = Math.floor(
     95 + level * 18 + totalCon * 14 + classHpBonus + gearHp + affixTotals.flatHp,
   );
+  const clampedGuildHpPct = Math.max(0, Math.min(30, guildHpBonusPct));
+  const maxHp = Math.floor(baseMaxHp * (1 + clampedGuildHpPct / 100));
   const maxMp = Math.floor(
     55 + level * 9 + totalInt * 10 + classMpBonus + gearMp + affixTotals.flatMp,
   );

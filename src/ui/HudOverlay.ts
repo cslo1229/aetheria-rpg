@@ -48,6 +48,7 @@ export class HudOverlay {
   private partyInviteBanner!: HTMLDivElement;
   private partyInviteText!: HTMLDivElement;
   private partyBadge!: HTMLSpanElement;
+  private guildBadge!: HTMLSpanElement;
 
   private pcGuideBtn!: HTMLButtonElement;
   private pcGuideCard!: HTMLDivElement;
@@ -258,6 +259,10 @@ export class HudOverlay {
             <button class="btn-classic btn-jade" id="btn-hud-party" data-tooltip="即時 4 人組隊・共享經驗與共闖魔塔｜快捷鍵 P">👥 組隊 (P)</button>
             <span class="hud-badge party" id="badge-party" style="display:none">1/4</span>
           </div>
+          <div class="hud-btn-wrap">
+            <button class="btn-classic btn-indigo" id="btn-hud-guild" data-tooltip="公會系統・專屬稱號、等級光環、24 格公會倉庫與公會頻道｜快捷鍵 G">🏰 公會 (G)</button>
+            <span class="hud-badge sp" id="badge-guild" style="display:none">!</span>
+          </div>
           <button class="btn-classic btn-gold" id="btn-hud-rank" data-tooltip="全服榮耀排行榜（魔塔層數／戰力／炎龍速刷）">🏆 排行</button>
           <div class="hud-btn-wrap">
             <button class="btn-classic btn-jade" id="btn-hud-quests" data-tooltip="委託佈告欄・查看進度與領獎｜快捷鍵 L">委託 (L)</button>
@@ -310,7 +315,7 @@ export class HudOverlay {
             <div class="pc-guide-row"><span class="pc-kbd">右鍵拖曳 / QE</span><span>360° 旋轉視角・滾輪縮放</span></div>
             <div class="pc-guide-row"><span class="pc-kbd">WASD / 方向鍵</span><span>鍵盤自由移動（取消尋路）</span></div>
             <div class="pc-guide-row"><span class="pc-kbd">1–5 / 6–7</span><span>施放技能 ／ 喝紅藍藥水</span></div>
-            <div class="pc-guide-row"><span class="pc-kbd">C / K / L / P</span><span>角色・技能樹・委託・組隊</span></div>
+            <div class="pc-guide-row"><span class="pc-kbd">C/K/L/P/G</span><span>角色・技能・委託・組隊・公會</span></div>
             <div class="pc-guide-row"><span class="pc-kbd">T / Enter / F</span><span>回城・聊天室・就近互動</span></div>
           </div>
           <button class="btn-classic btn-gold pc-guide-dismiss" id="btn-pc-guide-dismiss">
@@ -407,6 +412,7 @@ export class HudOverlay {
     this.partyInviteBanner = this.container.querySelector('#party-invite-banner') as HTMLDivElement;
     this.partyInviteText = this.container.querySelector('#party-invite-text') as HTMLDivElement;
     this.partyBadge = this.container.querySelector('#badge-party') as HTMLSpanElement;
+    this.guildBadge = this.container.querySelector('#badge-guild') as HTMLSpanElement;
 
     this.pcGuideBtn = this.container.querySelector('#btn-hud-guide') as HTMLButtonElement;
     this.pcGuideCard = this.container.querySelector('#pc-guide-card') as HTMLDivElement;
@@ -468,6 +474,9 @@ export class HudOverlay {
     });
     this.container.querySelector('#btn-hud-party')?.addEventListener('click', () => {
       EventBus.emit(GAME_EVENTS.TOGGLE_PARTY_PANEL);
+    });
+    this.container.querySelector('#btn-hud-guild')?.addEventListener('click', () => {
+      EventBus.emit(GAME_EVENTS.TOGGLE_GUILD_PANEL);
     });
     this.pcGuideBtn.addEventListener('click', () => {
       this.setPcGuideOpen(!this.pcGuideOpen, false);
@@ -909,7 +918,10 @@ export class HudOverlay {
     }
 
     this.lvBadge.textContent = `${s.level}`;
-    this.classTitle.textContent = `${s.characterName} · ${s.className}(${getGenderLabel(s.gender)})`;
+    const myGuildPrefix = s.guild
+      ? `<span style="color:${s.guild.color};font-weight:900">[${this.escapeText(s.guild.tag)}]</span> `
+      : '';
+    this.classTitle.innerHTML = `${myGuildPrefix}${this.escapeText(s.characterName)} · ${this.escapeText(s.className)}(${getGenderLabel(s.gender)})`;
     this.zoneBadge.textContent = s.zoneName;
     this.zoneBadge.classList.toggle('wild', s.zone === 'wilderness');
 
@@ -921,6 +933,14 @@ export class HudOverlay {
     this.expText.textContent = `${s.exp} / ${s.expToNext}`;
     this.resRow.textContent = `銀兩 ${s.gold}G ｜ 鐵${s.inventory.items.iron_ore} 銀${s.inventory.items.mithril_ore} 晶${s.inventory.items.dragon_crystal} ｜ SP ${s.skillPoints}`;
 
+    // 右上角公會徽章（會長／副會長顯示待審核人數；其餘成員不干擾）
+    if (s.guild && (s.guild.myRole === 'leader' || s.guild.myRole === 'officer') && s.guild.pendingCount > 0) {
+      this.guildBadge.style.display = 'inline-block';
+      this.guildBadge.textContent = `${s.guild.pendingCount}`;
+    } else {
+      this.guildBadge.style.display = 'none';
+    }
+
     // 右上角組隊人數徽章與左側隊友狀態欄
     if (s.party) {
       this.partyBadge.style.display = 'inline-block';
@@ -931,7 +951,18 @@ export class HudOverlay {
 
       const teammates = s.party.members.filter((m) => m.uid !== s.party!.myUid);
       const partyHash = JSON.stringify(
-        teammates.map((m) => [m.uid, m.name, m.level, m.hp, m.maxHp, m.mp, m.maxMp, m.mapId, m.uid === s.party!.leaderUid]),
+        teammates.map((m) => [
+          m.uid,
+          m.name,
+          m.level,
+          m.hp,
+          m.maxHp,
+          m.mp,
+          m.maxMp,
+          m.mapId,
+          m.guildTag ?? '',
+          m.uid === s.party!.leaderUid,
+        ]),
       );
       if (partyHash !== this.lastPartyHudHash) {
         this.lastPartyHudHash = partyHash;
@@ -945,10 +976,13 @@ export class HudOverlay {
               const isLeader = m.uid === s.party!.leaderUid;
               const hpPct = Math.max(0, Math.min(100, Math.round((m.hp / Math.max(1, m.maxHp)) * 100)));
               const mpPct = Math.max(0, Math.min(100, Math.round((m.mp / Math.max(1, m.maxMp)) * 100)));
+              const gTagHtml = m.guildTag
+                ? `<span style="color:${m.guildColor || '#fbbf24'};font-weight:900;margin-right:2px">[${this.escapeText(m.guildTag)}]</span>`
+                : '';
               return `
                 <div class="party-member-card">
                   <div class="pm-top">
-                    <span class="pm-name">${isLeader ? '👑 ' : ''}${this.escapeText(m.name)}</span>
+                    <span class="pm-name">${isLeader ? '👑 ' : ''}${gTagHtml}${this.escapeText(m.name)}</span>
                     <span class="pm-meta" style="color:${cls?.accentHex ?? '#86efac'}">${cls?.name ?? ''} Lv.${m.level}</span>
                   </div>
                   <div class="pm-bars">
@@ -1083,6 +1117,7 @@ export class HudOverlay {
     this.mpBadge.classList.toggle('online', s.multiplayer.online);
     this.chatOverlay.setOnlineMode(s.multiplayer.online);
     this.chatOverlay.setInParty(Boolean(s.party));
+    this.chatOverlay.setInGuild(Boolean(s.guild));
 
     this.minimapTitle.textContent = `🗺 ${s.minimap.mapName}`;
     this.drawMinimap(s.minimap);

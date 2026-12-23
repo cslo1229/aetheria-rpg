@@ -381,7 +381,9 @@ export class MultiplayerSystem {
         fullState.mp !== prev.mp ||
         fullState.maxMp !== prev.maxMp ||
         fullState.level !== prev.level ||
-        fullState.name !== prev.name;
+        fullState.name !== prev.name ||
+        fullState.guildTag !== prev.guildTag ||
+        fullState.guildColor !== prev.guildColor;
       if (!changed) return;
     }
 

@@ -51,6 +51,8 @@ export interface LocalMemberProfile {
   mapId: MapId;
   x: number;
   y: number;
+  guildTag?: string | null;
+  guildColor?: string | null;
 }
 
 /**
@@ -225,6 +227,8 @@ export class PartySystem {
       mapId: profile.mapId,
       x: Math.round(profile.x),
       y: Math.round(profile.y),
+      guildTag: profile.guildTag ?? null,
+      guildColor: profile.guildColor ?? null,
       joinedAt: joinedAt ?? now,
       updatedAt: now,
     };
@@ -506,7 +510,7 @@ export class PartySystem {
     const ry = Math.round(profile.y / 10) * 10;
     const rhp = Math.round(profile.hp);
     const rmp = Math.round(profile.mp);
-    const hash = `${profile.mapId}|${rx}|${ry}|${rhp}|${Math.round(profile.maxHp)}|${rmp}|${Math.round(profile.maxMp)}|${profile.level}|${profile.name}`;
+    const hash = `${profile.mapId}|${rx}|${ry}|${rhp}|${Math.round(profile.maxHp)}|${rmp}|${Math.round(profile.maxMp)}|${profile.level}|${profile.name}|${profile.guildTag ?? ''}|${profile.guildColor ?? ''}`;
     if (hash === this.lastMemberHash) return;
 
     this.lastMemberSyncMs = nowMs;

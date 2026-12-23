@@ -30,8 +30,9 @@ export class WorldOverlay {
   >();
   private remotePlayerEls = new Map<
     string,
-    { root: HTMLDivElement; label: HTMLDivElement; fill: HTMLDivElement }
+    { root: HTMLDivElement; guildTag: HTMLDivElement; label: HTMLDivElement; fill: HTMLDivElement }
   >();
+  private localPlayerGuildEl: HTMLDivElement | null = null;
   private speechBubbles = new Map<string, ActiveSpeechBubble>();
   private oreEls = new Map<string, HTMLDivElement>();
   private floatingTexts: ActiveFloatDom[] = [];
@@ -88,6 +89,7 @@ export class WorldOverlay {
     this.portalEls.clear();
     this.monsterEls.clear();
     this.remotePlayerEls.clear();
+    this.localPlayerGuildEl = null;
     this.speechBubbles.clear();
     this.oreEls.clear();
     this.floatingTexts = [];
@@ -173,7 +175,29 @@ export class WorldOverlay {
       }
     }
 
-    // 1.8 同圖遠端玩家青綠色名牌、等級與血條
+    // 1.7 本機玩家頭頂公會稱號（已入會時顯示代表色 [TAG]）
+    if (player && player.guildTag) {
+      if (!this.localPlayerGuildEl) {
+        const el = document.createElement('div');
+        el.className = 'world-tag local-player-guild-tag';
+        this.container.appendChild(el);
+        this.localPlayerGuildEl = el;
+      }
+      const p = projectToScreen(player.model.getHeadWorldPosition(0.38));
+      if (p.visible) {
+        const c = player.guildColor || '#f59e0b';
+        this.localPlayerGuildEl.style.display = 'flex';
+        this.localPlayerGuildEl.style.left = `${p.x}px`;
+        this.localPlayerGuildEl.style.top = `${p.y}px`;
+        this.localPlayerGuildEl.innerHTML = `<span class="guild-tag-pill" style="border-color:${c};color:${c};">[${player.guildTag}]</span>`;
+      } else {
+        this.localPlayerGuildEl.style.display = 'none';
+      }
+    } else if (this.localPlayerGuildEl) {
+      this.localPlayerGuildEl.style.display = 'none';
+    }
+
+    // 1.8 同圖遠端玩家青綠色名牌、公會標籤、等級與血條
     const activeRemoteUids = new Set<string>();
     for (const rp of remotePlayers) {
       activeRemoteUids.add(rp.uid);
@@ -182,12 +206,14 @@ export class WorldOverlay {
         const root = document.createElement('div');
         root.className = 'world-tag remote-player-hud';
         root.innerHTML = `
+          <div class="remote-guild-tag"></div>
           <div class="remote-player-label"></div>
           <div class="remote-hp-track"><div class="remote-hp-fill"></div></div>
         `;
         this.container.appendChild(root);
         entry = {
           root,
+          guildTag: root.querySelector('.remote-guild-tag') as HTMLDivElement,
           label: root.querySelector('.remote-player-label') as HTMLDivElement,
           fill: root.querySelector('.remote-hp-fill') as HTMLDivElement,
         };
@@ -202,6 +228,15 @@ export class WorldOverlay {
       entry.root.style.display = 'flex';
       entry.root.style.left = `${p.x}px`;
       entry.root.style.top = `${p.y}px`;
+      if (rp.guildTag) {
+        const c = rp.guildColor || '#f59e0b';
+        entry.guildTag.style.display = 'inline-block';
+        entry.guildTag.textContent = `[${rp.guildTag}]`;
+        entry.guildTag.style.color = c;
+        entry.guildTag.style.borderColor = c;
+      } else {
+        entry.guildTag.style.display = 'none';
+      }
       entry.label.classList.toggle('party-member', rp.isPartyMember);
       entry.root.classList.toggle('party-member', rp.isPartyMember);
       entry.label.textContent = rp.isPartyMember

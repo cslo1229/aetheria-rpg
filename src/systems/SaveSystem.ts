@@ -404,6 +404,15 @@ export class SaveSystem {
       },
       highestTowerFloor,
       ...(bestBossClearMs !== undefined ? { bestBossClearMs } : {}),
+      ...(typeof parsed.guildId === 'string' && parsed.guildId.length > 0
+        ? { guildId: parsed.guildId }
+        : {}),
+      ...(typeof parsed.guildTag === 'string' && parsed.guildTag.length > 0
+        ? { guildTag: parsed.guildTag.slice(0, 4) }
+        : {}),
+      ...(typeof parsed.guildColor === 'string' && /^#[0-9a-fA-F]{6}$/.test(parsed.guildColor)
+        ? { guildColor: parsed.guildColor }
+        : {}),
       savedAt: typeof parsed.savedAt === 'string' ? parsed.savedAt : new Date().toISOString(),
     };
 

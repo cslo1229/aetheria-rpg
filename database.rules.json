@@ -57,6 +57,13 @@
           ".write": "auth != null && (auth.uid == $targetUid || !data.exists())"
         }
       }
+    },
+    "guild_chats": {
+      "$guildId": {
+        ".read": "auth != null",
+        ".write": "auth != null",
+        ".indexOn": ["timestamp"]
+      }
     }
   }
 }

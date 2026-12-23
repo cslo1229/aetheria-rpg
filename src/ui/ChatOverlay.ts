@@ -37,11 +37,14 @@ export class ChatOverlay {
   private isModalOpen = false;
   private isOnline = false;
   private inParty = false;
+  private inGuild = false;
   private activeChannel: ChatChannel = 'world';
   private unreadCount = 0;
   private partyUnreadCount = 0;
+  private guildUnreadCount = 0;
   private worldMessages: ChatMessage[] = [];
   private partyMessages: ChatMessage[] = [];
+  private guildMessages: ChatMessage[] = [];
 
   private rootEl!: HTMLDivElement;
   private toggleBtn!: HTMLButtonElement;
@@ -51,6 +54,8 @@ export class ChatOverlay {
   private worldTabBtn!: HTMLButtonElement;
   private partyTabBtn!: HTMLButtonElement;
   private partyTabDot!: HTMLSpanElement;
+  private guildTabBtn!: HTMLButtonElement;
+  private guildTabDot!: HTMLSpanElement;
   private listEl!: HTMLDivElement;
   private inputEl!: HTMLInputElement;
 
@@ -111,6 +116,20 @@ export class ChatOverlay {
     this.renderMessages();
   }
 
+  setInGuild(inGuild: boolean): void {
+    if (this.inGuild === inGuild) return;
+    this.inGuild = inGuild;
+    if (!inGuild) {
+      this.guildMessages = [];
+      this.guildUnreadCount = 0;
+      if (this.activeChannel === 'guild') {
+        this.activeChannel = 'world';
+      }
+    }
+    this.updateChannelTabs();
+    this.renderMessages();
+  }
+
   private buildDom(): void {
     this.container.innerHTML = `
       <div class="chat-widget" id="chat-widget" style="display:none">
@@ -126,6 +145,10 @@ export class ChatOverlay {
               <button type="button" class="chat-chan-tab" id="btn-chat-tab-party">
                 🛡 隊伍
                 <span class="chat-tab-dot" id="chat-party-dot" style="display:none"></span>
+              </button>
+              <button type="button" class="chat-chan-tab" id="btn-chat-tab-guild">
+                🏰 公會
+                <span class="chat-tab-dot" id="chat-guild-dot" style="display:none"></span>
               </button>
               <span class="chat-mode-tag" id="chat-mode-tag">單機本機</span>
             </div>
@@ -166,6 +189,8 @@ export class ChatOverlay {
     this.worldTabBtn = this.container.querySelector('#btn-chat-tab-world') as HTMLButtonElement;
     this.partyTabBtn = this.container.querySelector('#btn-chat-tab-party') as HTMLButtonElement;
     this.partyTabDot = this.container.querySelector('#chat-party-dot') as HTMLSpanElement;
+    this.guildTabBtn = this.container.querySelector('#btn-chat-tab-guild') as HTMLButtonElement;
+    this.guildTabDot = this.container.querySelector('#chat-guild-dot') as HTMLSpanElement;
     this.listEl = this.container.querySelector('#chat-messages') as HTMLDivElement;
     this.inputEl = this.container.querySelector('#chat-input') as HTMLInputElement;
 
@@ -174,6 +199,8 @@ export class ChatOverlay {
       this.unreadCount = 0;
       if (this.activeChannel === 'party') {
         this.partyUnreadCount = 0;
+      } else if (this.activeChannel === 'guild') {
+        this.guildUnreadCount = 0;
       }
       this.applyLayoutState();
       this.updateChannelTabs();
@@ -195,6 +222,13 @@ export class ChatOverlay {
     this.partyTabBtn.addEventListener('click', () => {
       this.activeChannel = 'party';
       this.partyUnreadCount = 0;
+      this.updateChannelTabs();
+      this.renderMessages();
+    });
+
+    this.guildTabBtn.addEventListener('click', () => {
+      this.activeChannel = 'guild';
+      this.guildUnreadCount = 0;
       this.updateChannelTabs();
       this.renderMessages();
     });
@@ -279,6 +313,27 @@ export class ChatOverlay {
       this.updateUnreadBadge();
     });
 
+    EventBus.on(GAME_EVENTS.GUILD_CHAT_MESSAGES, (payload: unknown) => {
+      const { messages, latestNew } = payload as {
+        messages: ChatMessage[];
+        latestNew?: ChatMessage;
+      };
+      this.guildMessages = messages;
+      if (latestNew && this.isVisible) {
+        if (this.collapsed) {
+          this.unreadCount = Math.min(99, this.unreadCount + 1);
+        }
+        if (this.collapsed || this.activeChannel !== 'guild') {
+          this.guildUnreadCount = Math.min(99, this.guildUnreadCount + 1);
+        }
+      }
+      if (this.activeChannel === 'guild') {
+        this.renderMessages();
+      }
+      this.updateChannelTabs();
+      this.updateUnreadBadge();
+    });
+
     // 桌面快捷鍵 Enter：未聚焦輸入框時自動展開並聚焦聊天輸入
     window.addEventListener('keydown', (e: KeyboardEvent) => {
       if (!this.isVisible || this.isModalOpen) return;
@@ -292,6 +347,7 @@ export class ChatOverlay {
         this.collapsed = false;
         this.unreadCount = 0;
         if (this.activeChannel === 'party') this.partyUnreadCount = 0;
+        if (this.activeChannel === 'guild') this.guildUnreadCount = 0;
         this.applyLayoutState();
         this.updateChannelTabs();
       }
@@ -309,12 +365,22 @@ export class ChatOverlay {
     this.partyTabBtn.classList.toggle('party-tab-active', this.activeChannel === 'party');
     this.partyTabDot.style.display =
       this.partyUnreadCount > 0 && this.activeChannel !== 'party' ? 'inline-block' : 'none';
+
+    this.guildTabBtn.classList.toggle('active', this.activeChannel === 'guild');
+    this.guildTabBtn.classList.toggle('guild-tab-active', this.activeChannel === 'guild');
+    this.guildTabDot.style.display =
+      this.guildUnreadCount > 0 && this.activeChannel !== 'guild' ? 'inline-block' : 'none';
+
     this.inputEl.placeholder =
       this.activeChannel === 'party'
         ? this.inParty
           ? '[隊伍] 僅小隊隊友可見（Enter 發送）...'
           : '尚未加入小隊（按 P 開啟組隊視窗）'
-        : '[世界] 輸入訊息（Enter 發送）...';
+        : this.activeChannel === 'guild'
+          ? this.inGuild
+            ? '[公會] 跨地圖持久留存（Enter 發送）...'
+            : '尚未加入公會（按 G 開啟公會視窗）'
+          : '[世界] 輸入訊息（Enter 發送）...';
   }
 
   private applyLayoutState(): void {
@@ -339,13 +405,24 @@ export class ChatOverlay {
       this.listEl.innerHTML = `<div class="chat-empty-hint">尚未加入小隊！按 <strong>P</strong> 或點右上角「👥 組隊」建立或加入好友小隊後，即可使用私密隊伍頻道。</div>`;
       return;
     }
+    if (this.activeChannel === 'guild' && !this.inGuild) {
+      this.listEl.innerHTML = `<div class="chat-empty-hint">尚未加入公會！按 <strong>G</strong> 或點右上角「🏰 公會」建立或加入公會後，即可使用跨地圖持久公會頻道。</div>`;
+      return;
+    }
 
-    const list = this.activeChannel === 'party' ? this.partyMessages : this.worldMessages;
+    const list =
+      this.activeChannel === 'party'
+        ? this.partyMessages
+        : this.activeChannel === 'guild'
+          ? this.guildMessages
+          : this.worldMessages;
     if (list.length === 0) {
       this.listEl.innerHTML =
         this.activeChannel === 'party'
           ? `<div class="chat-empty-hint">🛡 隊伍頻道已就緒（保留最新 30 則，僅隊友可見）！</div>`
-          : `<div class="chat-empty-hint">按 Enter 或點快捷短語發言，角色頭頂會彈出 4 秒對話氣泡！</div>`;
+          : this.activeChannel === 'guild'
+            ? `<div class="chat-empty-hint">🏰 公會頻道已就緒（保留最新 40 則，跨地圖與重登皆可查看）！</div>`
+            : `<div class="chat-empty-hint">按 Enter 或點快捷短語發言，角色頭頂會彈出 4 秒對話氣泡！</div>`;
       return;
     }
 
@@ -354,10 +431,18 @@ export class ChatOverlay {
         const offlineTag = m.isLocalOffline ? `<span class="chat-local-tag">本機</span>` : '';
         const partyTag =
           this.activeChannel === 'party' ? `<span class="chat-party-tag">隊伍</span>` : '';
+        const guildTag =
+          this.activeChannel === 'guild' ? `<span class="chat-guild-tag">公會</span>` : '';
+        const lineCls =
+          this.activeChannel === 'party'
+            ? 'party-line'
+            : this.activeChannel === 'guild'
+              ? 'guild-line'
+              : '';
         return `
-          <div class="chat-line ${this.activeChannel === 'party' ? 'party-line' : ''}">
+          <div class="chat-line ${lineCls}">
             <span class="chat-time">${formatMsgTime(m.timestamp)}</span>
-            ${partyTag}
+            ${partyTag}${guildTag}
             <span class="chat-map-tag">${escapeHtml(m.mapName || '')}</span>
             ${offlineTag}
             <strong class="chat-name">${escapeHtml(m.name)}</strong><span class="chat-cls">(${escapeHtml(m.className)})</span>：

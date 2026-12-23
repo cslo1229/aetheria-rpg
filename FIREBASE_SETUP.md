@@ -21,45 +21,19 @@
 
 ---
 
-## 步驟三：啟用 Cloud Firestore（3 槽位雲端備份、24 格共用倉庫與全服排行榜）
+## 步驟三：啟用 Cloud Firestore（3 槽位雲端備份、共用倉庫、全服排行榜與公會系統）
 
 1. 在左側選單點選 **Build → Firestore Database**，按 **Create database**。
 2. 地區建議選擇 **`asia-east1`（台灣）** 或 **`asia-southeast1`（新加坡）**，以 **Production mode** 建立。
-3. 進入 **Rules（規則）** 分頁，將專案根目錄的 **`firestore.rules`** 內容完整貼上並點擊 **Publish（發布）**（已於第 5B 階段更新，若先前已建立過 Firestore，**請務必重新貼上發布新版規則**以啟用共用倉庫與三榜排行榜）：
-
-```javascript
-rules_version = '2';
-service cloud.firestore {
-  match /databases/{database}/documents {
-    match /users/{userId} {
-      allow read, write: if request.auth != null && request.auth.uid == userId;
-
-      match /shared_stash/{docId} {
-        allow read, write: if request.auth != null && request.auth.uid == userId;
-      }
-    }
-
-    match /leaderboards/{boardId}/entries/{uid} {
-      allow read: if request.auth != null;
-      allow write: if request.auth != null
-        && request.auth.uid == uid
-        && boardId in ['tower_floor', 'combat_power', 'flame_dragon_speed']
-        && request.resource.data.uid == request.auth.uid
-        && request.resource.data.characterName is string
-        && request.resource.data.characterName.size() >= 1
-        && request.resource.data.characterName.size() <= 20
-        && request.resource.data.score is number
-        && request.resource.data.score > 0
-        && request.resource.data.level is number
-        && request.resource.data.level >= 1;
-    }
-  }
-}
-```
+3. 進入 **Rules（規則）** 分頁，將專案根目錄的 **`firestore.rules`** 內容完整貼上並點擊 **Publish（發布）**（**⚠ 第 7 階段已新增 `guilds/{guildId}` 與 `guilds/{guildId}/vault/{docId}` 公會與 24 格公會倉庫規則，若先前已建立過 Firestore，請務必重新貼上發佈最新版 `firestore.rules`！**）：
+   - `users/{userId}` 與 `users/{userId}/shared_stash/{docId}`：僅本人可讀寫（3 角色槽位雲端備份、所屬公會索引與 24 格帳號共用倉庫）。
+   - `leaderboards/{boardId}/entries/{uid}`：已登入可瀏覽三榜，僅本人可提交個人最佳紀錄。
+   - `guilds/{guildId}`：已登入可瀏覽公會列表；依角色職位（會長／副會長／成員／非成員）分層驗證設定修改、捐獻、加入與解散權限。
+   - `guilds/{guildId}/vault/{docId}`：僅該公會成員可讀寫（前端全程以 Firestore Transaction 防止裝備複製）。
 
 ---
 
-## 步驟四：啟用 Realtime Database（多人同圖、4 人即時組隊、組隊魔塔與即時聊天室）
+## 步驟四：啟用 Realtime Database（多人同圖、4 人即時組隊、組隊魔塔、公會頻道與即時聊天室）
 
 1. 在左側選單點選 **Build → Realtime Database**，按 **Create Database**。
 2. **重要 — 選擇地區**：建議選擇 **`Singapore (asia-southeast1)`**（亞洲延遲最低，遊玩手感最流暢）。
@@ -67,8 +41,8 @@ service cloud.firestore {
    ```text
    https://<your-project-id>-default-rtdb.asia-southeast1.firebasedatabase.app
    ```
-4. 切換至 Realtime Database 的 **Rules（規則）** 分頁，將專案根目錄的 **`database.rules.json`** 內容完整貼上並點擊 **Publish（發布）**（**⚠ 第 6 階段已新增 `parties`、`party_codes` 與 `party_invites` 規則，若先前已發佈過舊規則，請務必重新貼上發佈新版 `database.rules.json` 才能正常建立／加入小隊與接收組隊邀請！**）：
-   - 僅允許已登入玩家（`auth != null`）存取 `rooms/`（含野外地圖與 `rooms/tower_{partyId}` 組隊魔塔）、`parties/`（隊伍與隊伍聊天室）與 `party_codes/`（4 碼組隊碼查詢）。
+4. 切換至 Realtime Database 的 **Rules（規則）** 分頁，將專案根目錄的 **`database.rules.json`** 內容完整貼上並點擊 **Publish（發布）**（**⚠ 第 7 階段已新增 `guild_chats/$guildId` 公會持久聊天頻道規則，若先前已發佈過舊規則，請務必重新貼上發佈最新版 `database.rules.json`！**）：
+   - 僅允許已登入玩家（`auth != null`）存取 `rooms/`（含野外地圖與 `rooms/tower_{partyId}` 組隊魔塔）、`parties/`（隊伍與隊伍聊天室）、`party_codes/`（4 碼組隊碼查詢）與 `guild_chats/`（公會跨地圖持久聊天頻道，保留最新 40 則）。
    - `rooms/$mapId/players/$uid` 嚴格限定僅玩家本人（`auth.uid == $uid`）可寫入自己的角色座標與外觀。
    - `party_invites/$targetUid` 僅受邀本人可讀取與清除，且僅已登入玩家可發送邀請。
 
@@ -87,7 +61,7 @@ service cloud.firestore {
    # 或正式環境打包
    npm run build
    ```
-4. 進入主選單頂部的 **「帳號登入／註冊」** 註冊帳號並登入，邀請朋友開啟同一網址登入各自帳號，即可在「晨光鎮」、「霜風雪原」與「熔岩深淵」中即時同圖組隊討伐魔王！
+4. 進入主選單頂部的 **「帳號登入／註冊」** 註冊帳號並登入，邀請朋友開啟同一網址登入各自帳號，即可在「晨光鎮」、「霜風雪原」與「熔岩深淵」中即時同圖組隊討伐魔王、創立公會並共用 24 格公會倉庫！
 
 ---
 
@@ -97,4 +71,5 @@ service cloud.firestore {
 - **玩家座標 100ms 節流＋髒值比對**：角色靜止不動時不重複寫入資料庫。
 - **Host 怪物同步 150ms 節流**：僅回傳數值或位移有變動的怪物狀態。
 - **斷線自動清理（`onDisconnect().remove()`）**：關閉瀏覽器或切換地圖時自動移除節點，不留殘影。
-- **全域聊天室自動裁切**：`rooms/global_chat` 僅保留最新 30 則訊息，避免資料無限膨脹。
+- **公會與排行榜快取**：排行榜與公會列表 60 秒快取、公會倉庫 45 秒快取（均附手動「重新整理」按鈕），避免重複讀取消耗額度。
+- **聊天室自動裁切**：世界／隊伍聊天室保留最新 30 則、公會聊天室保留最新 40 則，避免資料無限膨脹。

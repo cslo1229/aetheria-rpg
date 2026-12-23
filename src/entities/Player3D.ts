@@ -44,6 +44,9 @@ export class Player3D {
   public vy = 0;
   public facingAngle = Math.PI / 2;
   public basicAttackCooldownMs = 0;
+  public guildHpBonusPct = 0;
+  public guildTag: string | null = null;
+  public guildColor: string | null = null;
 
   private readonly bodyRadius = 24;
   private enhanceAuraRing: THREE.Mesh;
@@ -171,6 +174,28 @@ export class Player3D {
     return found ?? this.state.inventory.weapons[0];
   }
 
+  setGuildAuraAndTag(
+    hpBonusPct: number,
+    guildId: string | null,
+    guildTag: string | null,
+    guildColor: string | null,
+  ): void {
+    const prevHpPct = this.guildHpBonusPct;
+    this.guildHpBonusPct = Math.max(0, Math.min(30, hpBonusPct));
+    this.guildTag = guildTag;
+    this.guildColor = guildColor;
+    this.state.guildId = guildId;
+    this.state.guildTag = guildTag;
+    this.state.guildColor = guildColor;
+    if (prevHpPct !== this.guildHpBonusPct) {
+      const prevMax = this.derived.maxHp;
+      this.recalculateDerivedStats();
+      if (this.derived.maxHp > prevMax) {
+        this.state.hp = Math.min(this.derived.maxHp, this.state.hp + (this.derived.maxHp - prevMax));
+      }
+    }
+  }
+
   recalculateDerivedStats(): DerivedStats {
     this.derived = computeDerivedStats(
       this.state.classId,
@@ -179,6 +204,7 @@ export class Player3D {
       this.getEquippedWeapon(),
       this.state.equippedGear,
       this.state.gearRolls,
+      this.guildHpBonusPct,
     );
     this.state.hp = Math.min(this.state.hp, this.derived.maxHp);
     this.state.mp = Math.min(this.state.mp, this.derived.maxMp);

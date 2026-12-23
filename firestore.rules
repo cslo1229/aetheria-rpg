@@ -1,7 +1,7 @@
 rules_version = '2';
 service cloud.firestore {
   match /databases/{database}/documents {
-    // 玩家個人 3 槽位雲端存檔（僅本人可讀寫）
+    // 玩家個人 3 槽位雲端存檔與所屬公會索引（僅本人可讀寫）
     match /users/{userId} {
       allow read, write: if request.auth != null && request.auth.uid == userId;
 
@@ -26,6 +26,61 @@ service cloud.firestore {
         && request.resource.data.score > 0
         && request.resource.data.level is number
         && request.resource.data.level >= 1;
+    }
+
+    // 第 7 階段：公會系統（已登入可瀏覽列表，依公會成員／幹部權限控制操作）
+    match /guilds/{guildId} {
+      allow read: if request.auth != null;
+
+      allow create: if request.auth != null
+        && request.resource.data.leaderUid == request.auth.uid
+        && request.resource.data.name is string
+        && request.resource.data.name.size() >= 2
+        && request.resource.data.name.size() <= 14
+        && request.resource.data.tag is string
+        && request.resource.data.tag.size() >= 2
+        && request.resource.data.tag.size() <= 4
+        && request.auth.uid in request.resource.data.memberUids
+        && request.resource.data.memberUids.size() == 1;
+
+      allow update: if request.auth != null
+        && (
+          // 1. 會長與副會長：管理成員、審核、修改公告與設定
+          request.auth.uid == resource.data.leaderUid
+          || (
+            request.auth.uid in resource.data.memberUids
+            && resource.data.members[request.auth.uid].role == 'officer'
+            && request.resource.data.leaderUid == resource.data.leaderUid
+          )
+          // 2. 一般成員：捐獻增加經驗與貢獻度、更新自身等級或主動退出公會（不可改會長／公告／設定）
+          || (
+            request.auth.uid in resource.data.memberUids
+            && request.resource.data.leaderUid == resource.data.leaderUid
+            && request.resource.data.notice == resource.data.notice
+            && request.resource.data.joinMode == resource.data.joinMode
+            && request.resource.data.allowMemberTakeRare == resource.data.allowMemberTakeRare
+          )
+          // 3. 非成員：自由加入（未滿 20 人）或送出審核申請（不可更動現有設定與等級）
+          || (
+            !(request.auth.uid in resource.data.memberUids)
+            && request.resource.data.leaderUid == resource.data.leaderUid
+            && request.resource.data.notice == resource.data.notice
+            && request.resource.data.joinMode == resource.data.joinMode
+            && request.resource.data.allowMemberTakeRare == resource.data.allowMemberTakeRare
+            && request.resource.data.level == resource.data.level
+            && request.resource.data.exp == resource.data.exp
+            && request.resource.data.memberUids.size() <= 20
+          )
+        );
+
+      // 僅會長可解散公會
+      allow delete: if request.auth != null && request.auth.uid == resource.data.leaderUid;
+
+      // 公會 24 格共用倉庫（僅該公會成員可讀寫；前端以 runTransaction 防裝備複製）
+      match /vault/{docId} {
+        allow read, write: if request.auth != null
+          && request.auth.uid in get(/databases/$(database)/documents/guilds/$(guildId)).data.memberUids;
+      }
     }
   }
 }

@@ -23,7 +23,18 @@ import {
   MAX_ENHANCE_LEVEL,
   WEAPON_CONFIGS,
 } from '../config/weapons';
+import { AuthSystem } from '../systems/AuthSystem';
 import { EventBus, GAME_EVENTS } from '../systems/EventBus';
+import {
+  getGuildRoleLabel,
+  GUILD_COLOR_PALETTE,
+  GUILD_CREATE_COST,
+  GUILD_DONATE_CONFIGS,
+  GUILD_MAX_LEVEL,
+  GUILD_VAULT_MAX_SLOTS,
+  GuildSystem,
+  isRareEquipQuality,
+} from '../systems/GuildSystem';
 import { LeaderboardSystem } from '../systems/LeaderboardSystem';
 import { SaveSystem } from '../systems/SaveSystem';
 import { SHARED_STASH_MAX_SLOTS, SharedStashSystem } from '../systems/SharedStashSystem';
@@ -32,12 +43,17 @@ import {
   EquipQuality,
   GearId,
   GearSlot,
+  GuildDonateKind,
+  GuildJoinMode,
+  GuildSummary,
+  GuildVaultState,
   HudSnapshot,
   ItemId,
   LeaderboardBoardId,
   LeaderboardEntry,
   MapId,
   MythicPerkId,
+  OreItemId,
   SaveData,
   StatKey,
   WeaponId,
@@ -55,9 +71,12 @@ type ActiveModal =
   | 'sharedStash'
   | 'leaderboard'
   | 'saveManager'
-  | 'party';
+  | 'party'
+  | 'guild';
 type BlacksmithTab = 'enhance' | 'craft' | 'reforge';
 type ShopTab = 'potions' | 'gear';
+type GuildTab = 'overview' | 'members' | 'vault';
+type GuildGuestTab = 'browse' | 'create';
 
 const RARITY_BADGE: Record<string, { label: string; color: string }> = {
   common: { label: '普通', color: '#475569' },
@@ -69,7 +88,7 @@ const RARITY_BADGE: Record<string, { label: string; color: string }> = {
 
 /**
  * 清晰銳利的 HTML/CSS 彈窗系統：
- * 1. 角色冊（四維配點、戰力與總詞條加成、神話特效、一鍵分解、頭飾／披甲／飾品、行囊武器、[DEV] +5 級）
+ * 1. 角色冊（四維配點、戰力與總詞條加成、公會光環加成、神話特效、一鍵分解、頭飾／披甲／飾品、行囊武器、[DEV] +5 級）
  * 2. 5 階連線技能樹（T1–T5 升級與裝備）
  * 3. 鐵匠巴隆的鑄劍坊（T1–T5 武器強化、秘銀／龍晶鍛造、裝備詞條洗鍊／重鑄）
  * 4. 雜貨防具商瑪莎（普／高級藥水與 15 件防具飾品）
@@ -78,13 +97,30 @@ const RARITY_BADGE: Record<string, { label: string; color: string }> = {
  * 7. 24 格帳號共用倉庫（跨角色槽位互通裝備）
  * 8. Firestore 全服三榜排行榜（魔塔層數／綜合戰力／深淵炎龍速刷）
  * 9. 4 人即時小隊管理視窗（4 碼組隊碼、同圖邀請、轉移隊長、踢出與一鍵集合）
- * 10. 存檔與跨裝置同步管理
+ * 10. 公會大廳（公會建立／加入、等級光環、捐獻、成員管理、24 格共用倉庫與 20 筆紀錄）
+ * 11. 存檔與跨裝置同步管理
  */
 export class ModalOverlay {
   private snapshot: HudSnapshot | null = null;
   private activeModal: ActiveModal = 'none';
   private blacksmithTab: BlacksmithTab = 'enhance';
   private shopTab: ShopTab = 'potions';
+  private guildTab: GuildTab = 'overview';
+  private guildGuestTab: GuildGuestTab = 'browse';
+  private guildCreateColor = GUILD_COLOR_PALETTE[0].hex;
+  private guildDisbandArmed = false;
+  private guildListState: {
+    loading: boolean;
+    error?: string;
+    fromCache?: boolean;
+    guilds: GuildSummary[];
+  } = { loading: false, guilds: [] };
+  private guildVaultState: {
+    loading: boolean;
+    error?: string;
+    fromCache?: boolean;
+    vault: GuildVaultState;
+  } = { loading: false, vault: { items: [], logs: [], updatedAt: '' } };
   private leaderboardTab: LeaderboardBoardId = 'tower_floor';
   private leaderboardState: {
     loading: boolean;
@@ -137,6 +173,25 @@ export class ModalOverlay {
     EventBus.on(GAME_EVENTS.TOGGLE_SKILL_TREE, () => this.toggle('skillTree'));
     EventBus.on(GAME_EVENTS.TOGGLE_QUEST_PANEL, () => this.toggle('quests'));
     EventBus.on(GAME_EVENTS.TOGGLE_PARTY_PANEL, () => this.toggle('party'));
+    EventBus.on(GAME_EVENTS.TOGGLE_GUILD_PANEL, () => {
+      if (this.activeModal === 'guild') {
+        this.close();
+        return;
+      }
+      this.guildDisbandArmed = false;
+      this.open('guild');
+      if (GuildSystem.canUseOnlineGuild()) {
+        if (this.snapshot?.guild) {
+          if (this.guildTab === 'vault') {
+            void this.loadGuildVault(false);
+          }
+        } else {
+          void GuildSystem.checkApprovedApplication().then((approved) => {
+            if (!approved) void this.loadGuildList(false);
+          });
+        }
+      }
+    });
     EventBus.on(GAME_EVENTS.OPEN_BLACKSMITH, () => this.open('blacksmith'));
     EventBus.on(GAME_EVENTS.OPEN_SHOP, () => this.open('shop'));
     EventBus.on(GAME_EVENTS.OPEN_PORTAL, () => this.open('portal'));
@@ -149,6 +204,32 @@ export class ModalOverlay {
     EventBus.on(GAME_EVENTS.OPEN_SAVE_MANAGER, () => this.open('saveManager'));
     EventBus.on(GAME_EVENTS.CLOSE_MODALS, () => this.close());
     EventBus.on(GAME_EVENTS.ACTION_RETURN_MENU, () => this.close());
+  }
+
+  private async loadGuildList(forceRefresh: boolean): Promise<void> {
+    this.guildListState = { ...this.guildListState, loading: true, error: undefined };
+    if (this.activeModal === 'guild') this.render(true);
+    const res = await GuildSystem.fetchGuildList(forceRefresh);
+    this.guildListState = {
+      loading: false,
+      error: res.ok ? undefined : res.message,
+      fromCache: res.fromCache,
+      guilds: res.guilds,
+    };
+    if (this.activeModal === 'guild') this.render(true);
+  }
+
+  private async loadGuildVault(forceRefresh: boolean): Promise<void> {
+    this.guildVaultState = { ...this.guildVaultState, loading: true, error: undefined };
+    if (this.activeModal === 'guild') this.render(true);
+    const res = await GuildSystem.fetchVault(forceRefresh);
+    this.guildVaultState = {
+      loading: false,
+      error: res.ok ? undefined : res.message,
+      fromCache: res.fromCache,
+      vault: res.vault,
+    };
+    if (this.activeModal === 'guild') this.render(true);
   }
 
   private async loadLeaderboardTab(boardId: LeaderboardBoardId, forceRefresh: boolean): Promise<void> {
@@ -182,6 +263,7 @@ export class ModalOverlay {
   close(): void {
     if (this.activeModal === 'none') return;
     this.activeModal = 'none';
+    this.guildDisbandArmed = false;
     this.container.innerHTML = '';
     EventBus.emit(GAME_EVENTS.UI_MODAL_STATE, { open: false });
   }
@@ -189,6 +271,18 @@ export class ModalOverlay {
   private render(force: boolean): void {
     if (!this.snapshot || this.activeModal === 'none') return;
     const s = this.snapshot;
+
+    // 避免玩家在公會／小隊視窗打字時被定時 HUD 更新重置輸入框
+    if (!force && (this.activeModal === 'guild' || this.activeModal === 'party')) {
+      const ae = document.activeElement;
+      if (
+        ae &&
+        this.container.contains(ae) &&
+        (ae.tagName === 'INPUT' || ae.tagName === 'TEXTAREA' || ae.tagName === 'SELECT')
+      ) {
+        return;
+      }
+    }
 
     const hash =
       this.activeModal === 'party'
@@ -214,7 +308,30 @@ export class ModalOverlay {
               : null,
             sameMapPlayers: s.sameMapPlayers,
           })
-        : JSON.stringify({
+        : this.activeModal === 'guild'
+          ? JSON.stringify({
+              modal: 'guild',
+              signedIn: AuthSystem.isSignedIn(),
+              gTab: this.guildTab,
+              ggTab: this.guildGuestTab,
+              gCol: this.guildCreateColor,
+              disbandArmed: this.guildDisbandArmed,
+              gListLoading: this.guildListState.loading,
+              gListLen: this.guildListState.guilds.length,
+              gListErr: this.guildListState.error ?? '',
+              gVaultLoading: this.guildVaultState.loading,
+              gVaultLen: this.guildVaultState.vault.items.length,
+              gVaultLogLen: this.guildVaultState.vault.logs.length,
+              gVaultUpdated: this.guildVaultState.vault.updatedAt,
+              gold: s.gold,
+              items: s.inventory.items,
+              weaponsLen: s.inventory.weapons.length,
+              eqWeapon: s.equippedWeapon.uid,
+              ownedGearLen: s.ownedGear.length,
+              eqGear: s.equippedGear,
+              guild: s.guild,
+            })
+          : JSON.stringify({
             modal: this.activeModal,
             bTab: this.blacksmithTab,
             sTab: this.shopTab,
@@ -252,6 +369,7 @@ export class ModalOverlay {
             inParty: Boolean(s.party),
             isPartyLeader: Boolean(s.party?.isLeader),
             partySize: s.party?.members.length ?? 0,
+            guildSummary: s.guild ? `${s.guild.id}:${s.guild.level}:${s.guild.tag}` : '',
           });
     if (!force && hash === this.lastHash) return;
     this.lastHash = hash;
@@ -271,6 +389,7 @@ export class ModalOverlay {
     else if (this.activeModal === 'leaderboard') this.renderLeaderboard(s);
     else if (this.activeModal === 'saveManager') this.renderSaveManager(s);
     else if (this.activeModal === 'party') this.renderParty(s);
+    else if (this.activeModal === 'guild') this.renderGuild(s);
 
     if (prevScrollTop > 0) {
       const nextBody = this.container.querySelector('.scroll-modal-body') as HTMLElement | null;
@@ -655,6 +774,20 @@ export class ModalOverlay {
                   最大生命：${d.maxHp}　｜　最大法力：${d.maxMp}
                 </div>
                 ${affixSummaryHtml}
+                <div class="guild-aura-char-box">
+                  ${
+                    s.guild
+                      ? `<div style="font-weight:900;color:#92400e;margin-bottom:3px">
+                          🏰 公會光環加成：<span style="color:${s.guild.color}">[${this.escapeHtml(s.guild.tag)}]</span> ${this.escapeHtml(s.guild.name)}（Lv.${s.guild.level}）
+                        </div>
+                        <div style="font-size:12px;color:#381e10;font-weight:800">
+                          經驗獲取 <strong>+${s.guild.aura.expBonusPct}%</strong> ｜ 銀兩獲取 <strong>+${s.guild.aura.goldBonusPct}%</strong> ｜ 最大生命 <strong>+${s.guild.aura.hpBonusPct}%</strong>
+                        </div>`
+                      : `<div style="font-size:12px;color:#6b4b32;font-weight:700">
+                          🏰 公會光環：尚未加入公會（按 <strong>G</strong> 加入可享最高 +30% 經驗／銀兩與 +20% 生命！）
+                        </div>`
+                  }
+                </div>
                 <div style="font-size:13px;font-weight:800;color:#1f4b87;line-height:1.6">
                   ⛏ 挖礦熟練度：Lv.${s.professions.mining.level}（${s.professions.mining.exp}/${miningNext}）<br/>
                   ⚒ 打鐵熟練度：Lv.${s.professions.smithing.level}（${s.professions.smithing.exp}/${smithNext}）
@@ -1570,11 +1703,14 @@ export class ModalOverlay {
             const mapName = MAP_CONFIGS[m.mapId]?.shortName ?? m.mapId;
             const isLeader = m.uid === party.leaderUid;
             const isMe = m.uid === party.myUid;
+            const gTagHtml = m.guildTag
+              ? `<span class="inline-guild-tag" style="color:${m.guildColor || '#d97706'};border-color:${m.guildColor || '#d97706'}">[${this.escapeHtml(m.guildTag)}]</span>`
+              : '';
             return `
               <div class="craft-row" style="border-left:4px solid ${isLeader ? '#eab308' : '#10b981'};padding:8px 10px">
                 <div style="flex:1;min-width:190px">
                   <div style="display:flex;align-items:center;gap:6px;flex-wrap:wrap">
-                    <strong style="font-size:14.5px;color:#065f46">${isLeader ? '👑 ' : ''}${this.escapeHtml(m.name)}${isMe ? '（你）' : ''}</strong>
+                    <strong style="font-size:14.5px;color:#065f46">${isLeader ? '👑 ' : ''}${gTagHtml}${this.escapeHtml(m.name)}${isMe ? '（你）' : ''}</strong>
                     <span style="font-size:12px;font-weight:800;color:#1f4b87">${cls?.name ?? m.classId} Lv.${m.level}</span>
                     <span style="font-size:11.5px;color:#5c422c">📍 ${this.escapeHtml(mapName)}</span>
                   </div>
@@ -1877,10 +2013,13 @@ export class ModalOverlay {
             .map((e, i) => {
               const medal = i === 0 ? '🥇' : i === 1 ? '🥈' : i === 2 ? '🥉' : `#${i + 1}`;
               const clsName = CLASS_CONFIGS[e.classId]?.name ?? e.classId;
+              const gTagHtml = e.guildTag
+                ? `<span class="inline-guild-tag" style="color:${e.guildColor || '#d97706'};border-color:${e.guildColor || '#d97706'}">[${this.escapeHtml(e.guildTag)}]</span>`
+                : '';
               return `
                 <div class="lb-row ${i < 3 ? 'top3' : ''}">
                   <span class="lb-rank">${medal}</span>
-                  <span class="lb-name"><strong>${e.characterName}</strong> <small>Lv.${e.level} ${clsName}</small></span>
+                  <span class="lb-name">${gTagHtml}<strong>${this.escapeHtml(e.characterName)}</strong> <small>Lv.${e.level} ${clsName}</small></span>
                   <span class="lb-score">${formatScore(e)}</span>
                 </div>`;
             })
@@ -1924,6 +2063,783 @@ export class ModalOverlay {
     });
     this.container.querySelector('#btn-lb-refresh')?.addEventListener('click', () => {
       void this.loadLeaderboardTab(this.leaderboardTab, true);
+    });
+  }
+
+  // ==================== 第 7 階段：公會大廳彈窗（建立／加入／光環捐獻／成員權限／24 格倉庫） ====================
+
+  private formatShortTime(iso: string): string {
+    try {
+      const d = new Date(iso);
+      const mm = String(d.getMonth() + 1).padStart(2, '0');
+      const dd = String(d.getDate()).padStart(2, '0');
+      const hh = String(d.getHours()).padStart(2, '0');
+      const mi = String(d.getMinutes()).padStart(2, '0');
+      return `${mm}/${dd} ${hh}:${mi}`;
+    } catch {
+      return '';
+    }
+  }
+
+  private renderGuild(s: HudSnapshot): void {
+    const signedIn = GuildSystem.canUseOnlineGuild();
+    const g = s.guild;
+    let bodyHtml = '';
+
+    if (!signedIn) {
+      bodyHtml = `
+        <div class="parchment-box" style="text-align:center;padding:24px;line-height:1.85">
+          <div style="font-size:28px;margin-bottom:6px">🏰</div>
+          <strong style="font-size:16px;color:#9e2219">公會系統需要登入 Firebase 帳號</strong>
+          <div style="font-size:13px;color:#5c422c;margin-top:6px">
+            目前為<strong>訪客離線模式</strong>。<br/>
+            返回主選單註冊或登入帳號後，即可：<br/>
+            ✦ 建立專屬公會與 3D 頭頂代表色稱號 <code>[TAG]</code><br/>
+            ✦ 享全體公會光環（最高 +30% 經驗／銀兩、+20% 最大 HP）<br/>
+            ✦ 與好友共用 <strong>24 格防複製公會倉庫</strong>（互贈詞條裝備、神話裝與礦石）<br/>
+            ✦ 使用跨地圖持久留存的<strong>公會聊天頻道</strong>
+          </div>
+        </div>
+      `;
+    } else if (!g) {
+      const listState = this.guildListState;
+      const browseHtml = `
+        <div class="parchment-box">
+          <div style="display:flex;justify-content:space-between;align-items:center;gap:8px;flex-wrap:wrap">
+            <strong style="color:#9e2219;font-size:14px">📜 艾瑟利亞公會名錄（最多 20 人／會）</strong>
+            <div style="display:flex;gap:6px;flex-wrap:wrap">
+              <button class="btn-classic btn-jade" id="btn-guild-check-approved" style="padding:3px 10px;font-size:11.5px">🔍 檢查審核結果</button>
+              <button class="btn-classic btn-wood" id="btn-guild-refresh-list" ${listState.loading ? 'disabled' : ''} style="padding:3px 10px;font-size:11.5px">
+                🔄 重新整理${listState.fromCache ? '（快取）' : ''}
+              </button>
+            </div>
+          </div>
+          ${
+            listState.loading
+              ? `<div style="text-align:center;padding:20px;font-weight:800;color:#6b4b32">⏳ 正在讀取公會列表...</div>`
+              : listState.error
+                ? `<div style="text-align:center;padding:16px;color:#b91c1c;font-weight:800">⚠ ${this.escapeHtml(listState.error)}</div>`
+                : listState.guilds.length === 0
+                  ? `<div style="text-align:center;padding:20px;color:#6b4b32;font-weight:700">目前尚無任何公會！切換至「✨ 建立公會」成為全服首位會長吧！</div>`
+                  : `<div style="display:flex;flex-direction:column;gap:8px;margin-top:8px">
+                      ${listState.guilds
+                        .map((item) => {
+                          const full = item.memberCount >= item.maxMembers;
+                          const modeBadge =
+                            item.joinMode === 'open'
+                              ? `<span class="guild-mode-pill open">自由加入</span>`
+                              : `<span class="guild-mode-pill approval">需會長審核</span>`;
+                          const btnLabel = full
+                            ? '已滿員'
+                            : item.hasApplied
+                              ? '已送出申請'
+                              : item.joinMode === 'open'
+                                ? '加入公會'
+                                : '申請加入';
+                          return `
+                            <div class="craft-row" style="border-left:5px solid ${item.color}">
+                              <div style="flex:1;min-width:200px">
+                                <div style="display:flex;align-items:center;gap:6px;flex-wrap:wrap">
+                                  <span class="inline-guild-tag" style="color:${item.color};border-color:${item.color}">[${this.escapeHtml(item.tag)}]</span>
+                                  <strong style="font-size:15px;color:#381e10">${this.escapeHtml(item.name)}</strong>
+                                  <span class="guild-lv-pill">Lv.${item.level}</span>
+                                  ${modeBadge}
+                                </div>
+                                <div style="font-size:12px;color:#5c422c;margin-top:3px">
+                                  👑 會長：${this.escapeHtml(item.leaderName)} ｜ 👥 成員：${item.memberCount}/${item.maxMembers}
+                                </div>
+                                ${
+                                  item.notice
+                                    ? `<div style="font-size:11.5px;color:#6b4b32;margin-top:3px">📢 ${this.escapeHtml(item.notice)}</div>`
+                                    : ''
+                                }
+                              </div>
+                              <button
+                                class="btn-classic ${full || item.hasApplied ? 'btn-wood' : 'btn-jade'}"
+                                data-guild-join="${this.escapeHtml(item.id)}"
+                                ${full || item.hasApplied ? 'disabled' : ''}
+                              >${btnLabel}</button>
+                            </div>
+                          `;
+                        })
+                        .join('')}
+                    </div>`
+          }
+        </div>
+      `;
+
+      const canAfford = s.gold >= GUILD_CREATE_COST;
+      const createHtml = `
+        <form class="parchment-box" id="guild-create-form" style="gap:10px">
+          <div style="display:flex;justify-content:space-between;align-items:center;flex-wrap:wrap;gap:6px">
+            <strong style="color:#9e2219;font-size:14.5px">✨ 創立新公會（上限 20 人）</strong>
+            <span style="font-size:12.5px;font-weight:900;color:${canAfford ? '#15803d' : '#b91c1c'}">
+              費用：${GUILD_CREATE_COST}G（目前銀兩：${s.gold}G）
+            </span>
+          </div>
+          <div class="guild-form-grid">
+            <label class="guild-field">
+              <span>公會名稱（2–14 字）</span>
+              <input type="text" id="input-guild-name" class="guild-input" minlength="2" maxlength="14" required placeholder="例如：晨光龍騎士團" />
+            </label>
+            <label class="guild-field">
+              <span>公會簡稱 TAG（2–4 字，顯示於 3D 頭頂）</span>
+              <input type="text" id="input-guild-tag" class="guild-input" minlength="2" maxlength="4" required placeholder="例如：龍騎士" />
+            </label>
+          </div>
+          <div class="guild-field">
+            <span>公會代表色（影響 3D 頭頂標籤與榜單稱號顏色）</span>
+            <div class="guild-color-row">
+              ${GUILD_COLOR_PALETTE.map(
+                (c) => `
+                  <button
+                    type="button"
+                    class="guild-color-swatch ${this.guildCreateColor === c.hex ? 'selected' : ''}"
+                    data-guild-color="${c.hex}"
+                    style="background:${c.hex}"
+                    title="${c.name}"
+                  ></button>`,
+              ).join('')}
+              <span class="inline-guild-tag" style="color:${this.guildCreateColor};border-color:${this.guildCreateColor};margin-left:6px">[預覽稱號]</span>
+            </div>
+          </div>
+          <div class="guild-field">
+            <span>入會方式</span>
+            <select id="input-guild-join-mode" class="guild-input">
+              <option value="open">自由加入（好友點一下立即入會）</option>
+              <option value="approval">需會長／副會長審核</option>
+            </select>
+          </div>
+          <label class="guild-field">
+            <span>公會公告（選填，最多 120 字）</span>
+            <textarea id="input-guild-notice" class="guild-textarea" rows="2" maxlength="120" placeholder="歡迎加入！每日一起打深淵炎龍、刷魔塔互送裝備！"></textarea>
+          </label>
+          <button type="submit" class="btn-classic btn-gold" ${canAfford ? '' : 'disabled'} style="height:40px;font-size:14px">
+            🏰 花費 ${GUILD_CREATE_COST}G 創立公會
+          </button>
+        </form>
+      `;
+
+      bodyHtml = `
+        <div class="tab-row">
+          <button class="btn-classic ${this.guildGuestTab === 'browse' ? 'btn-crimson' : 'btn-wood'}" data-guild-guest-tab="browse">🏰 瀏覽並加入公會</button>
+          <button class="btn-classic ${this.guildGuestTab === 'create' ? 'btn-crimson' : 'btn-wood'}" data-guild-guest-tab="create">✨ 建立公會 (${GUILD_CREATE_COST}G)</button>
+        </div>
+        ${this.guildGuestTab === 'browse' ? browseHtml : createHtml}
+      `;
+    } else {
+      const isLeader = g.myRole === 'leader';
+      const isOfficerOrLeader = isLeader || g.myRole === 'officer';
+      const expPct =
+        g.level >= GUILD_MAX_LEVEL
+          ? 100
+          : Math.max(0, Math.min(100, Math.round((g.exp / Math.max(1, g.expToNext)) * 100)));
+
+      let tabContentHtml = '';
+      if (this.guildTab === 'overview') {
+        const donateCardsHtml = (Object.keys(GUILD_DONATE_CONFIGS) as GuildDonateKind[])
+          .map((kind) => {
+            const cfg = GUILD_DONATE_CONFIGS[kind];
+            const enough =
+              cfg.goldCost > 0
+                ? s.gold >= cfg.goldCost
+                : cfg.oreId && cfg.oreQty
+                  ? (s.inventory.items[cfg.oreId] ?? 0) >= cfg.oreQty
+                  : false;
+            return `
+              <button
+                class="btn-classic ${enough ? 'btn-gold' : 'btn-wood'} guild-donate-btn"
+                data-guild-donate="${kind}"
+                ${enough ? '' : 'disabled'}
+              >
+                <div style="font-weight:900">${cfg.label}</div>
+                <div style="font-size:10.5px;opacity:0.9">公會EXP +${cfg.guildExp} ｜ 貢獻 +${cfg.contribution}</div>
+              </button>
+            `;
+          })
+          .join('');
+
+        const nextLvNote =
+          g.level >= GUILD_MAX_LEVEL
+            ? '已達公會滿級 Lv.10（光環全滿！）'
+            : `下一級 Lv.${g.level + 1}：經驗 +${(g.level + 1) * 3}%、銀兩 +${(g.level + 1) * 3}%、HP +${(g.level + 1) * 2}%`;
+
+        tabContentHtml = `
+          <div class="parchment-box" style="border-color:${g.color}">
+            <div style="display:flex;justify-content:space-between;align-items:center;flex-wrap:wrap;gap:8px">
+              <strong style="color:#9e2219;font-size:14.5px">✨ 全體公會被動光環（Lv.${g.level} / ${GUILD_MAX_LEVEL}）</strong>
+              <span style="font-size:12px;font-weight:800;color:#1e7d5d">個人貢獻度：${g.myContribution}</span>
+            </div>
+            <div class="guild-aura-pills">
+              <span class="guild-aura-pill">📈 經驗獲取 <strong>+${g.aura.expBonusPct}%</strong></span>
+              <span class="guild-aura-pill">🪙 銀兩獲取 <strong>+${g.aura.goldBonusPct}%</strong></span>
+              <span class="guild-aura-pill">❤ 最大生命 <strong>+${g.aura.hpBonusPct}%</strong></span>
+            </div>
+            <div class="guild-exp-track">
+              <div class="guild-exp-fill" style="width:${expPct}%"></div>
+              <div class="guild-exp-txt">${
+                g.level >= GUILD_MAX_LEVEL
+                  ? 'MAX LEVEL (Lv.10)'
+                  : `公會 EXP：${g.exp} / ${g.expToNext} (${expPct}%)`
+              }</div>
+            </div>
+            <div style="font-size:11.5px;color:#5c422c">
+              ${nextLvNote} ｜ 💡 擊殺野外魔王或通關無盡魔塔每 5 層頭目，皆自動為公會貢獻額外經驗！
+            </div>
+          </div>
+
+          <div class="parchment-box">
+            <strong style="color:#9e2219;font-size:14px">🪙 公會捐獻（提升公會等級與個人貢獻）</strong>
+            <div style="font-size:12px;color:#5c422c">
+              目前持有：銀兩 <strong>${s.gold}G</strong> ｜ 鐵礦 <strong>${s.inventory.items.iron_ore}</strong> ｜ 秘銀 <strong>${s.inventory.items.mithril_ore}</strong> ｜ 龍晶 <strong>${s.inventory.items.dragon_crystal}</strong>
+            </div>
+            <div class="guild-donate-grid">${donateCardsHtml}</div>
+          </div>
+
+          <div class="parchment-box">
+            <strong style="color:#9e2219;font-size:14px">📢 公會公告與設定</strong>
+            ${
+              isOfficerOrLeader
+                ? `
+                  <textarea id="input-guild-edit-notice" class="guild-textarea" rows="2" maxlength="120">${this.escapeHtml(g.notice)}</textarea>
+                  <div style="display:flex;gap:10px;align-items:center;flex-wrap:wrap;margin-top:4px">
+                    <label style="font-size:12px;font-weight:800;color:#381e10">
+                      入會模式：
+                      <select id="select-guild-join-mode" class="guild-input" style="width:auto;padding:3px 8px;margin-left:4px">
+                        <option value="open" ${g.joinMode === 'open' ? 'selected' : ''}>自由加入</option>
+                        <option value="approval" ${g.joinMode === 'approval' ? 'selected' : ''}>需會長／副會長審核</option>
+                      </select>
+                    </label>
+                    ${
+                      isLeader
+                        ? `<label style="font-size:12px;font-weight:800;color:#381e10;display:flex;align-items:center;gap:4px;cursor:pointer">
+                            <input type="checkbox" id="chk-guild-rare-take" ${g.allowMemberTakeRare ? 'checked' : ''} />
+                            允許一般成員領取倉庫紫／金／神話裝
+                          </label>`
+                        : ''
+                    }
+                    <button class="btn-classic btn-jade" id="btn-guild-save-settings" style="margin-left:auto;padding:4px 12px;font-size:12px">💾 儲存設定</button>
+                  </div>
+                `
+                : `<div style="font-size:13px;color:#381e10;line-height:1.6">${this.escapeHtml(g.notice || '會長暫未填寫公告。')}</div>
+                   <div style="font-size:11.5px;color:#6b4b32">入會方式：${g.joinMode === 'open' ? '自由加入' : '需審核'} ｜ 公會倉庫紫／金／神話裝：${g.allowMemberTakeRare ? '全員可領取' : '僅會長／副會長可領取'}</div>`
+            }
+          </div>
+
+          <div style="display:flex;justify-content:flex-end;gap:8px;flex-wrap:wrap">
+            ${
+              !isLeader || g.memberCount <= 1
+                ? `<button class="btn-classic btn-crimson" id="btn-guild-leave" style="font-size:12px">🚪 ${isLeader ? '離開並解散公會' : '退出公會'}</button>`
+                : ''
+            }
+            ${
+              isLeader
+                ? `<button class="btn-classic btn-crimson" id="btn-guild-disband" style="font-size:12px">
+                    ${this.guildDisbandArmed ? '⚠ 再點一次確認永久解散公會！' : '💥 解散公會'}
+                  </button>`
+                : ''
+            }
+          </div>
+        `;
+      } else if (this.guildTab === 'members') {
+        const pendingHtml =
+          isOfficerOrLeader && g.pendingRequests.length > 0
+            ? `
+              <div class="parchment-box" style="border-color:#d97706;background:rgba(254,243,199,0.55)">
+                <strong style="color:#b45309;font-size:14px">📨 待審核入會申請（${g.pendingRequests.length}）</strong>
+                <div style="display:flex;flex-direction:column;gap:6px;margin-top:6px">
+                  ${g.pendingRequests
+                    .map((req) => {
+                      const clsName = CLASS_CONFIGS[req.classId]?.name ?? req.classId;
+                      return `
+                        <div class="craft-row" style="padding:7px 10px">
+                          <div>
+                            <strong>${this.escapeHtml(req.name)}</strong>
+                            <span style="font-size:12px;color:#1f4b87;margin-left:6px">Lv.${req.level} ${clsName}</span>
+                          </div>
+                          <div style="display:flex;gap:6px">
+                            <button class="btn-classic btn-jade" data-guild-approve="${this.escapeHtml(req.uid)}" style="padding:3px 10px;font-size:11.5px">✅ 核准</button>
+                            <button class="btn-classic btn-crimson" data-guild-reject="${this.escapeHtml(req.uid)}" style="padding:3px 10px;font-size:11.5px">✖ 婉拒</button>
+                          </div>
+                        </div>
+                      `;
+                    })
+                    .join('')}
+                </div>
+              </div>
+            `
+            : '';
+
+        const membersHtml = g.members
+          .map((m) => {
+            const clsName = CLASS_CONFIGS[m.classId]?.name ?? m.classId;
+            const isMe = m.uid === g.myUid;
+            const roleIcon = m.role === 'leader' ? '👑' : m.role === 'officer' ? '⭐' : '🛡';
+            const roleCls = m.role === 'leader' ? 'leader' : m.role === 'officer' ? 'officer' : 'member';
+            const canKick =
+              !isMe &&
+              ((isLeader && m.role !== 'leader') ||
+                (g.myRole === 'officer' && m.role === 'member'));
+            return `
+              <div class="craft-row" style="padding:8px 10px">
+                <div style="flex:1;min-width:190px">
+                  <div style="display:flex;align-items:center;gap:6px;flex-wrap:wrap">
+                    <span class="guild-role-badge ${roleCls}">${roleIcon} ${getGuildRoleLabel(m.role)}</span>
+                    <strong style="font-size:14px;color:#381e10">${this.escapeHtml(m.name)}${isMe ? '（你）' : ''}</strong>
+                    <span style="font-size:12px;color:#1f4b87;font-weight:800">${clsName} Lv.${m.level}</span>
+                  </div>
+                  <div style="font-size:11.5px;color:#5c422c;margin-top:3px">
+                    🏆 累計貢獻：<strong>${m.contribution}</strong>
+                  </div>
+                </div>
+                <div style="display:flex;gap:5px;flex-wrap:wrap">
+                  ${
+                    isLeader && !isMe
+                      ? `
+                        <button class="btn-classic btn-indigo" data-guild-role="${this.escapeHtml(m.uid)}" data-next-role="${m.role === 'officer' ? 'member' : 'officer'}" style="padding:3px 8px;font-size:11px">
+                          ${m.role === 'officer' ? '降為成員' : '升副會長'}
+                        </button>
+                        <button class="btn-classic btn-gold" data-guild-transfer="${this.escapeHtml(m.uid)}" style="padding:3px 8px;font-size:11px">👑 轉移會長</button>
+                      `
+                      : ''
+                  }
+                  ${
+                    canKick
+                      ? `<button class="btn-classic btn-crimson" data-guild-kick="${this.escapeHtml(m.uid)}" style="padding:3px 8px;font-size:11px">踢出</button>`
+                      : ''
+                  }
+                </div>
+              </div>
+            `;
+          })
+          .join('');
+
+        tabContentHtml = `
+          ${pendingHtml}
+          <div class="parchment-box">
+            <strong style="color:#9e2219;font-size:14px">👥 公會成員名冊（${g.memberCount} / ${g.maxMembers}）</strong>
+            <div style="display:flex;flex-direction:column;gap:6px;margin-top:6px">
+              ${membersHtml}
+            </div>
+          </div>
+        `;
+      } else {
+        // 24 格公會共用倉庫（Firestore Transaction 防複製）
+        const vState = this.guildVaultState;
+        const vault = vState.vault;
+        const canTakeRare = isOfficerOrLeader || g.allowMemberTakeRare;
+
+        const vaultItemsHtml = vState.loading
+          ? `<div style="text-align:center;padding:18px;font-weight:800;color:#6b4b32">⏳ 正在讀取公會倉庫...</div>`
+          : vState.error
+            ? `<div style="text-align:center;padding:14px;color:#b91c1c;font-weight:800">⚠ ${this.escapeHtml(vState.error)}</div>`
+            : vault.items.length === 0
+              ? `<div style="text-align:center;padding:16px;color:#6b4b32;font-weight:700">📦 公會倉庫目前空空如也！可從下方存入未穿戴裝備或礦石與好友分享。</div>`
+              : vault.items
+                  .map((it) => {
+                    if (it.kind === 'weapon') {
+                      const cfg = WEAPON_CONFIGS[it.weapon.weaponId];
+                      if (!cfg) return '';
+                      const atk = computeWeaponTotalAttack(it.weapon);
+                      const qMeta = EQUIP_QUALITY_META[it.weapon.quality] ?? EQUIP_QUALITY_META.common;
+                      const reqCls = CLASS_CONFIGS[cfg.requiredClass ?? cfg.classId]?.name ?? '';
+                      const locked = !canTakeRare && isRareEquipQuality(it.weapon.quality);
+                      return `
+                        <div class="craft-row" style="align-items:flex-start">
+                          <div style="flex:1;min-width:190px">
+                            <div style="display:flex;align-items:center;gap:5px;flex-wrap:wrap">
+                              ${this.renderQualityPill(it.weapon.quality)}
+                              <strong style="color:${qMeta.color}">T${cfg.tier} ${cfg.name}${it.weapon.enhanceLevel > 0 ? ` +${it.weapon.enhanceLevel}` : ''}</strong>
+                              <span style="font-size:11.5px;color:#381e10">（攻 ${atk}｜${reqCls}）</span>
+                            </div>
+                            ${cfg.mythicPerkId ? this.renderMythicPerkPill(cfg.mythicPerkId) : ''}
+                            ${this.renderAffixChips(it.weapon.affixes)}
+                            <div style="font-size:10.5px;color:#6b4b32;margin-top:2px">存入者：${this.escapeHtml(it.depositedBy)}</div>
+                          </div>
+                          <button class="btn-classic ${locked ? 'btn-wood' : 'btn-jade'}" data-guild-vault-take="${this.escapeHtml(it.vaultId)}" ${locked ? 'disabled title="會長限制一般成員領取紫／金／神話裝"' : ''} style="padding:4px 10px;font-size:12px">
+                            ${locked ? '🔒 幹部限定' : '🎒 領取'}
+                          </button>
+                        </div>
+                      `;
+                    }
+                    if (it.kind === 'gear') {
+                      const cfg = GEAR_CONFIGS[it.gearId];
+                      if (!cfg) return '';
+                      const qMeta = EQUIP_QUALITY_META[it.roll.quality] ?? EQUIP_QUALITY_META.common;
+                      const reqTag = cfg.requiredClass
+                        ? `｜限:${CLASS_CONFIGS[cfg.requiredClass]?.name ?? ''}`
+                        : '';
+                      const locked = !canTakeRare && isRareEquipQuality(it.roll.quality);
+                      return `
+                        <div class="craft-row" style="align-items:flex-start">
+                          <div style="flex:1;min-width:190px">
+                            <div style="display:flex;align-items:center;gap:5px;flex-wrap:wrap">
+                              ${this.renderQualityPill(it.roll.quality)}
+                              <strong style="color:${qMeta.color}">${cfg.name}</strong>
+                              <span style="font-size:11.5px;color:#381e10">（${GEAR_SLOT_LABELS[cfg.slot]}${reqTag}）</span>
+                            </div>
+                            ${cfg.mythicPerkId ? this.renderMythicPerkPill(cfg.mythicPerkId) : ''}
+                            ${this.renderAffixChips(it.roll.affixes)}
+                            <div style="font-size:10.5px;color:#6b4b32;margin-top:2px">存入者：${this.escapeHtml(it.depositedBy)}</div>
+                          </div>
+                          <button class="btn-classic ${locked ? 'btn-wood' : 'btn-jade'}" data-guild-vault-take="${this.escapeHtml(it.vaultId)}" ${locked ? 'disabled title="會長限制一般成員領取紫／金／神話裝"' : ''} style="padding:4px 10px;font-size:12px">
+                            ${locked ? '🔒 幹部限定' : '🎒 領取'}
+                          </button>
+                        </div>
+                      `;
+                    }
+                    const oreCfg = ITEM_CONFIGS[it.oreId];
+                    return `
+                      <div class="craft-row">
+                        <div style="flex:1">
+                          <strong style="color:#1e3a8a">⛏ ${oreCfg?.name ?? it.oreId} × ${it.quantity}</strong>
+                          <span style="font-size:11px;color:#6b4b32;margin-left:8px">存入者：${this.escapeHtml(it.depositedBy)}</span>
+                        </div>
+                        <button class="btn-classic btn-jade" data-guild-vault-take="${this.escapeHtml(it.vaultId)}" style="padding:4px 10px;font-size:12px">🎒 領取</button>
+                      </div>
+                    `;
+                  })
+                  .join('');
+
+        // 可存入的未穿戴武器、防具與礦石
+        const depositableWeapons = s.inventory.weapons.filter((w) => w.uid !== s.equippedWeapon.uid);
+        const equippedGearSet = new Set(Object.values(s.equippedGear).filter(Boolean));
+        const depositableGear = s.ownedGear.filter((gid) => !equippedGearSet.has(gid));
+
+        const depositWeaponsHtml =
+          depositableWeapons.length === 0
+            ? `<span style="font-size:11.5px;color:#6b4b32">沒有可存入的未穿戴武器</span>`
+            : depositableWeapons
+                .slice(-8)
+                .reverse()
+                .map((w) => {
+                  const cfg = WEAPON_CONFIGS[w.weaponId];
+                  if (!cfg) return '';
+                  const qMeta = EQUIP_QUALITY_META[w.quality] ?? EQUIP_QUALITY_META.common;
+                  return `<button class="btn-classic btn-wood guild-dep-chip" data-guild-dep-weapon="${this.escapeHtml(w.uid)}" style="border-color:${qMeta.color}">
+                    <span style="color:${qMeta.color}">[${qMeta.label}]</span> ${cfg.name}${w.enhanceLevel > 0 ? `+${w.enhanceLevel}` : ''} ＋存入
+                  </button>`;
+                })
+                .join('');
+
+        const depositGearHtml =
+          depositableGear.length === 0
+            ? `<span style="font-size:11.5px;color:#6b4b32">沒有可存入的未穿戴防具</span>`
+            : depositableGear
+                .slice(0, 8)
+                .map((gid) => {
+                  const cfg = GEAR_CONFIGS[gid];
+                  if (!cfg) return '';
+                  const r = s.gearRolls[gid];
+                  const qMeta = EQUIP_QUALITY_META[r?.quality ?? 'common'] ?? EQUIP_QUALITY_META.common;
+                  return `<button class="btn-classic btn-wood guild-dep-chip" data-guild-dep-gear="${this.escapeHtml(gid)}" style="border-color:${qMeta.color}">
+                    <span style="color:${qMeta.color}">[${qMeta.label}]</span> ${cfg.name} ＋存入
+                  </button>`;
+                })
+                .join('');
+
+        const oreButtons: Array<{ oreId: OreItemId; qty: number; label: string }> = [
+          { oreId: 'iron_ore', qty: 5, label: '鐵礦×5' },
+          { oreId: 'mithril_ore', qty: 3, label: '秘銀×3' },
+          { oreId: 'dragon_crystal', qty: 1, label: '龍晶×1' },
+        ];
+        const depositOresHtml = oreButtons
+          .map((o) => {
+            const owned = s.inventory.items[o.oreId] ?? 0;
+            return `<button class="btn-classic ${owned >= o.qty ? 'btn-indigo' : 'btn-wood'} guild-dep-chip" data-guild-dep-ore="${o.oreId}" data-guild-dep-qty="${o.qty}" ${owned >= o.qty ? '' : 'disabled'}>
+              ⛏ 存入 ${o.label}（剩 ${owned}）
+            </button>`;
+          })
+          .join('');
+
+        const logsHtml =
+          vault.logs.length === 0
+            ? `<div style="font-size:11.5px;color:#6b4b32">尚無存取紀錄。</div>`
+            : vault.logs
+                .map(
+                  (lg) => `
+                  <div class="guild-log-row">
+                    <span class="guild-log-time">${this.formatShortTime(lg.timestamp)}</span>
+                    <strong style="color:#381e10">${this.escapeHtml(lg.actorName)}</strong>
+                    <span style="color:${lg.action === 'deposit' ? '#15803d' : '#b45309'};font-weight:800">${lg.action === 'deposit' ? '存入了' : '領取了'}</span>
+                    <span>${this.escapeHtml(lg.itemSummary)}</span>
+                  </div>`,
+                )
+                .join('');
+
+        tabContentHtml = `
+          <div class="parchment-box">
+            <div style="display:flex;justify-content:space-between;align-items:center;gap:8px;flex-wrap:wrap">
+              <div>
+                <strong style="color:#9e2219;font-size:14px">📦 公會共用倉庫（${vault.items.length} / ${GUILD_VAULT_MAX_SLOTS} 格）</strong>
+                <div style="font-size:11px;color:#5c422c">
+                  全程 Transaction 防複製保護 ｜ 紫／金／神話裝權限：${g.allowMemberTakeRare ? '全員可領取' : '僅會長／副會長可領取'}
+                </div>
+              </div>
+              <button class="btn-classic btn-wood" id="btn-guild-vault-refresh" ${vState.loading ? 'disabled' : ''} style="padding:3px 10px;font-size:11.5px">
+                🔄 重新整理${vState.fromCache ? '（快取）' : ''}
+              </button>
+            </div>
+            <div style="display:flex;flex-direction:column;gap:6px;margin-top:6px">
+              ${vaultItemsHtml}
+            </div>
+          </div>
+
+          <div class="parchment-box">
+            <strong style="color:#1f4b87;font-size:13.5px">⬆ 快速存入背包物品至公會倉庫：</strong>
+            <div class="guild-dep-group">
+              <div class="guild-dep-label">礦石：</div>
+              <div class="guild-dep-chips">${depositOresHtml}</div>
+            </div>
+            <div class="guild-dep-group">
+              <div class="guild-dep-label">未穿戴武器：</div>
+              <div class="guild-dep-chips">${depositWeaponsHtml}</div>
+            </div>
+            <div class="guild-dep-group">
+              <div class="guild-dep-label">未穿戴防具：</div>
+              <div class="guild-dep-chips">${depositGearHtml}</div>
+            </div>
+          </div>
+
+          <div class="parchment-box">
+            <strong style="color:#9e2219;font-size:13.5px">📜 最近 20 筆倉庫存取紀錄：</strong>
+            <div class="guild-log-list">${logsHtml}</div>
+          </div>
+        `;
+      }
+
+      bodyHtml = `
+        <div class="guild-banner-bar" style="border-left:6px solid ${g.color}">
+          <div style="display:flex;align-items:center;gap:8px;flex-wrap:wrap">
+            <span class="inline-guild-tag" style="color:${g.color};border-color:${g.color};font-size:13px">[${this.escapeHtml(g.tag)}]</span>
+            <strong style="font-size:17px;color:#381e10">${this.escapeHtml(g.name)}</strong>
+            <span class="guild-lv-pill">Lv.${g.level}</span>
+            <span class="guild-role-badge ${g.myRole}">${getGuildRoleLabel(g.myRole)}</span>
+          </div>
+          <div style="font-size:12px;color:#5c422c;font-weight:800">
+            👥 ${g.memberCount}/${g.maxMembers} 人 ｜ 聊天室已解鎖「🏰 公會」分頁
+          </div>
+        </div>
+        <div class="tab-row">
+          <button class="btn-classic ${this.guildTab === 'overview' ? 'btn-crimson' : 'btn-wood'}" data-guild-tab="overview">🏰 總覽與捐獻</button>
+          <button class="btn-classic ${this.guildTab === 'members' ? 'btn-crimson' : 'btn-wood'}" data-guild-tab="members">
+            👥 成員管理${isOfficerOrLeader && g.pendingCount > 0 ? ` (${g.pendingCount}待審)` : ''}
+          </button>
+          <button class="btn-classic ${this.guildTab === 'vault' ? 'btn-crimson' : 'btn-wood'}" data-guild-tab="vault">📦 公會倉庫 (${GUILD_VAULT_MAX_SLOTS}格)</button>
+        </div>
+        ${tabContentHtml}
+      `;
+    }
+
+    this.container.innerHTML = `
+      <div class="modal-backdrop" id="modal-bg">
+        <div class="scroll-modal" id="modal-card" style="max-width:820px">
+          <div class="scroll-modal-header" style="background:linear-gradient(180deg,#4338ca,#312e81)">
+            <h2>🏰 艾瑟利亞公會大廳（快捷鍵 G）</h2>
+            <button class="btn-classic btn-crimson" id="btn-modal-close">關閉</button>
+          </div>
+          <div class="scroll-modal-body">
+            ${bodyHtml}
+          </div>
+        </div>
+      </div>
+    `;
+
+    this.bindCommonClose();
+    this.bindGuildEvents();
+  }
+
+  private bindGuildEvents(): void {
+    // 非成員子分頁切換
+    this.container.querySelectorAll<HTMLButtonElement>('[data-guild-guest-tab]').forEach((btn) => {
+      btn.addEventListener('click', () => {
+        this.guildGuestTab = btn.dataset.guildGuestTab as GuildGuestTab;
+        this.render(true);
+      });
+    });
+
+    // 刷新公會列表／檢查審核
+    this.container.querySelector('#btn-guild-refresh-list')?.addEventListener('click', () => {
+      void this.loadGuildList(true);
+    });
+    this.container.querySelector('#btn-guild-check-approved')?.addEventListener('click', () => {
+      void GuildSystem.checkApprovedApplication().then((approved) => {
+        if (!approved) void this.loadGuildList(true);
+      });
+    });
+
+    // 加入或申請公會
+    this.container.querySelectorAll<HTMLButtonElement>('[data-guild-join]').forEach((btn) => {
+      btn.addEventListener('click', () => {
+        const guildId = btn.dataset.guildJoin;
+        if (guildId) {
+          EventBus.emit(GAME_EVENTS.ACTION_GUILD_JOIN, { guildId });
+          window.setTimeout(() => {
+            if (this.activeModal === 'guild' && !this.snapshot?.guild) {
+              void this.loadGuildList(true);
+            }
+          }, 700);
+        }
+      });
+    });
+
+    // 選擇公會代表色
+    this.container.querySelectorAll<HTMLButtonElement>('[data-guild-color]').forEach((btn) => {
+      btn.addEventListener('click', () => {
+        const hex = btn.dataset.guildColor;
+        if (hex) {
+          this.guildCreateColor = hex;
+          this.render(true);
+        }
+      });
+    });
+
+    // 建立公會表單
+    this.container.querySelector('#guild-create-form')?.addEventListener('submit', (e) => {
+      e.preventDefault();
+      const name = (this.container.querySelector('#input-guild-name') as HTMLInputElement | null)?.value ?? '';
+      const tag = (this.container.querySelector('#input-guild-tag') as HTMLInputElement | null)?.value ?? '';
+      const notice = (this.container.querySelector('#input-guild-notice') as HTMLTextAreaElement | null)?.value ?? '';
+      const joinMode = ((this.container.querySelector('#input-guild-join-mode') as HTMLSelectElement | null)?.value ??
+        'open') as GuildJoinMode;
+      EventBus.emit(GAME_EVENTS.ACTION_GUILD_CREATE, {
+        name,
+        tag,
+        color: this.guildCreateColor,
+        notice,
+        joinMode,
+      });
+    });
+
+    // 成員主分頁切換
+    this.container.querySelectorAll<HTMLButtonElement>('[data-guild-tab]').forEach((btn) => {
+      btn.addEventListener('click', () => {
+        this.guildTab = btn.dataset.guildTab as GuildTab;
+        this.guildDisbandArmed = false;
+        this.render(true);
+        if (this.guildTab === 'vault') {
+          void this.loadGuildVault(false);
+        }
+      });
+    });
+
+    // 捐獻
+    this.container.querySelectorAll<HTMLButtonElement>('[data-guild-donate]').forEach((btn) => {
+      btn.addEventListener('click', () => {
+        const kind = btn.dataset.guildDonate as GuildDonateKind;
+        if (kind) EventBus.emit(GAME_EVENTS.ACTION_GUILD_DONATE, { kind });
+      });
+    });
+
+    // 儲存公會設定
+    this.container.querySelector('#btn-guild-save-settings')?.addEventListener('click', () => {
+      const noticeEl = this.container.querySelector('#input-guild-edit-notice') as HTMLTextAreaElement | null;
+      const modeEl = this.container.querySelector('#select-guild-join-mode') as HTMLSelectElement | null;
+      const rareEl = this.container.querySelector('#chk-guild-rare-take') as HTMLInputElement | null;
+      EventBus.emit(GAME_EVENTS.ACTION_GUILD_UPDATE_SETTINGS, {
+        notice: noticeEl?.value,
+        joinMode: (modeEl?.value as GuildJoinMode) ?? undefined,
+        allowMemberTakeRare: rareEl ? rareEl.checked : undefined,
+      });
+    });
+
+    // 退出／解散公會
+    this.container.querySelector('#btn-guild-leave')?.addEventListener('click', () => {
+      EventBus.emit(GAME_EVENTS.ACTION_GUILD_LEAVE);
+    });
+    this.container.querySelector('#btn-guild-disband')?.addEventListener('click', () => {
+      if (!this.guildDisbandArmed) {
+        this.guildDisbandArmed = true;
+        this.render(true);
+        return;
+      }
+      this.guildDisbandArmed = false;
+      EventBus.emit(GAME_EVENTS.ACTION_GUILD_DISBAND);
+    });
+
+    // 審核申請
+    this.container.querySelectorAll<HTMLButtonElement>('[data-guild-approve]').forEach((btn) => {
+      btn.addEventListener('click', () => {
+        const targetUid = btn.dataset.guildApprove;
+        if (targetUid) EventBus.emit(GAME_EVENTS.ACTION_GUILD_REVIEW_REQUEST, { targetUid, approve: true });
+      });
+    });
+    this.container.querySelectorAll<HTMLButtonElement>('[data-guild-reject]').forEach((btn) => {
+      btn.addEventListener('click', () => {
+        const targetUid = btn.dataset.guildReject;
+        if (targetUid) EventBus.emit(GAME_EVENTS.ACTION_GUILD_REVIEW_REQUEST, { targetUid, approve: false });
+      });
+    });
+
+    // 成員職位／轉移／踢出
+    this.container.querySelectorAll<HTMLButtonElement>('[data-guild-role]').forEach((btn) => {
+      btn.addEventListener('click', () => {
+        const targetUid = btn.dataset.guildRole;
+        const role = btn.dataset.nextRole as 'officer' | 'member';
+        if (targetUid && role) EventBus.emit(GAME_EVENTS.ACTION_GUILD_SET_ROLE, { targetUid, role });
+      });
+    });
+    this.container.querySelectorAll<HTMLButtonElement>('[data-guild-transfer]').forEach((btn) => {
+      btn.addEventListener('click', () => {
+        const targetUid = btn.dataset.guildTransfer;
+        if (targetUid) EventBus.emit(GAME_EVENTS.ACTION_GUILD_TRANSFER_LEADER, { targetUid });
+      });
+    });
+    this.container.querySelectorAll<HTMLButtonElement>('[data-guild-kick]').forEach((btn) => {
+      btn.addEventListener('click', () => {
+        const targetUid = btn.dataset.guildKick;
+        if (targetUid) EventBus.emit(GAME_EVENTS.ACTION_GUILD_KICK, { targetUid });
+      });
+    });
+
+    // 公會倉庫刷新／存入／領取
+    this.container.querySelector('#btn-guild-vault-refresh')?.addEventListener('click', () => {
+      void this.loadGuildVault(true);
+    });
+    this.container.querySelectorAll<HTMLButtonElement>('[data-guild-dep-weapon]').forEach((btn) => {
+      btn.addEventListener('click', () => {
+        const weaponUid = btn.dataset.guildDepWeapon;
+        if (weaponUid) {
+          EventBus.emit(GAME_EVENTS.ACTION_GUILD_VAULT_DEPOSIT_WEAPON, { weaponUid });
+          window.setTimeout(() => {
+            if (this.activeModal === 'guild' && this.guildTab === 'vault') void this.loadGuildVault(false);
+          }, 550);
+        }
+      });
+    });
+    this.container.querySelectorAll<HTMLButtonElement>('[data-guild-dep-gear]').forEach((btn) => {
+      btn.addEventListener('click', () => {
+        const gearId = btn.dataset.guildDepGear as GearId;
+        if (gearId) {
+          EventBus.emit(GAME_EVENTS.ACTION_GUILD_VAULT_DEPOSIT_GEAR, { gearId });
+          window.setTimeout(() => {
+            if (this.activeModal === 'guild' && this.guildTab === 'vault') void this.loadGuildVault(false);
+          }, 550);
+        }
+      });
+    });
+    this.container.querySelectorAll<HTMLButtonElement>('[data-guild-dep-ore]').forEach((btn) => {
+      btn.addEventListener('click', () => {
+        const oreId = btn.dataset.guildDepOre as OreItemId;
+        const quantity = Number(btn.dataset.guildDepQty || 1);
+        if (oreId) {
+          EventBus.emit(GAME_EVENTS.ACTION_GUILD_VAULT_DEPOSIT_ORE, { oreId, quantity });
+          window.setTimeout(() => {
+            if (this.activeModal === 'guild' && this.guildTab === 'vault') void this.loadGuildVault(false);
+          }, 550);
+        }
+      });
+    });
+    this.container.querySelectorAll<HTMLButtonElement>('[data-guild-vault-take]').forEach((btn) => {
+      btn.addEventListener('click', () => {
+        const vaultId = btn.dataset.guildVaultTake;
+        if (vaultId) {
+          EventBus.emit(GAME_EVENTS.ACTION_GUILD_VAULT_WITHDRAW, { vaultId });
+          window.setTimeout(() => {
+            if (this.activeModal === 'guild' && this.guildTab === 'vault') void this.loadGuildVault(false);
+          }, 600);
+        }
+      });
     });
   }
 

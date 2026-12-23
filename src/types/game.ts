@@ -378,6 +378,9 @@ export interface SaveData {
   };
   highestTowerFloor: number;
   bestBossClearMs?: number;
+  guildId?: string | null;
+  guildTag?: string | null;
+  guildColor?: string | null;
   savedAt: string;
 }
 
@@ -477,6 +480,8 @@ export interface LeaderboardEntry {
   level: number;
   score: number;
   clearTimeMs?: number;
+  guildTag?: string | null;
+  guildColor?: string | null;
   updatedAt: string;
 }
 
@@ -527,6 +532,7 @@ export interface HudSnapshot {
   rallyCooldownMs: number;
   rallyTotalMs: number;
   party: PartyHudSnapshot | null;
+  guild: GuildHudSnapshot | null;
   sameMapPlayers: SameMapPlayerInfo[];
   incomingInvite: PartyInvite | null;
   multiplayer: MultiplayerStatusSnapshot;
@@ -558,6 +564,8 @@ export interface NetworkPlayerState {
   maxHp: number;
   mp?: number;
   maxMp?: number;
+  guildTag?: string | null;
+  guildColor?: string | null;
   equippedGear: Record<GearSlot, GearId | null>;
   updatedAt: number;
 }
@@ -638,7 +646,7 @@ export interface NetworkSupportEvent {
   timestamp: number;
 }
 
-export type ChatChannel = 'world' | 'party';
+export type ChatChannel = 'world' | 'party' | 'guild';
 
 export interface ChatMessage {
   id: string;
@@ -650,6 +658,7 @@ export interface ChatMessage {
   text: string;
   timestamp: number;
   channel?: ChatChannel;
+  guildTag?: string | null;
   isLocalOffline?: boolean;
 }
 
@@ -668,6 +677,8 @@ export interface PartyMemberState {
   mapId: MapId;
   x: number;
   y: number;
+  guildTag?: string | null;
+  guildColor?: string | null;
   joinedAt: number;
   updatedAt: number;
 }
@@ -725,5 +736,135 @@ export interface PartyHudSnapshot {
   nearbyTeammateCount: number;
   towerSessionActive: boolean;
 }
+
+// ==================== Phase 7: Guild System, Aura, Vault & Guild Chat Types ====================
+
+export type GuildRole = 'leader' | 'officer' | 'member';
+export type GuildJoinMode = 'open' | 'approval';
+export type GuildDonateKind = 'gold_100' | 'gold_500' | 'iron_5' | 'mithril_3' | 'crystal_1';
+
+export interface GuildMember {
+  uid: string;
+  name: string;
+  classId: ClassId;
+  level: number;
+  role: GuildRole;
+  contribution: number;
+  joinedAt: string;
+  lastActiveAt: string;
+}
+
+export interface GuildJoinRequest {
+  uid: string;
+  name: string;
+  classId: ClassId;
+  level: number;
+  requestedAt: string;
+}
+
+export interface GuildData {
+  id: string;
+  name: string;
+  tag: string;
+  color: string;
+  notice: string;
+  joinMode: GuildJoinMode;
+  allowMemberTakeRare: boolean;
+  level: number;
+  exp: number;
+  leaderUid: string;
+  memberUids: string[];
+  members: Record<string, GuildMember>;
+  pendingRequests: Record<string, GuildJoinRequest>;
+  createdAt: string;
+  updatedAt: string;
+}
+
+export interface GuildSummary {
+  id: string;
+  name: string;
+  tag: string;
+  color: string;
+  notice: string;
+  joinMode: GuildJoinMode;
+  level: number;
+  memberCount: number;
+  maxMembers: number;
+  leaderName: string;
+  hasApplied?: boolean;
+}
+
+export type GuildVaultItem =
+  | {
+      vaultId: string;
+      kind: 'weapon';
+      weapon: OwnedWeapon;
+      depositedBy: string;
+      depositedByUid: string;
+      storedAt: string;
+    }
+  | {
+      vaultId: string;
+      kind: 'gear';
+      gearId: GearId;
+      roll: OwnedGearRoll;
+      depositedBy: string;
+      depositedByUid: string;
+      storedAt: string;
+    }
+  | {
+      vaultId: string;
+      kind: 'ore';
+      oreId: OreItemId;
+      quantity: number;
+      depositedBy: string;
+      depositedByUid: string;
+      storedAt: string;
+    };
+
+export interface GuildVaultLog {
+  id: string;
+  actorName: string;
+  action: 'deposit' | 'withdraw';
+  itemSummary: string;
+  timestamp: string;
+}
+
+export interface GuildVaultState {
+  items: GuildVaultItem[];
+  logs: GuildVaultLog[];
+  updatedAt: string;
+}
+
+export interface GuildAuraBonus {
+  level: number;
+  expBonusPct: number; // +3% per level (max +30%)
+  goldBonusPct: number; // +3% per level (max +30%)
+  hpBonusPct: number; // +2% per level (max +20%)
+}
+
+export interface GuildHudSnapshot {
+  id: string;
+  name: string;
+  tag: string;
+  color: string;
+  notice: string;
+  joinMode: GuildJoinMode;
+  allowMemberTakeRare: boolean;
+  level: number;
+  exp: number;
+  expToNext: number;
+  leaderUid: string;
+  myUid: string;
+  myRole: GuildRole;
+  myContribution: number;
+  memberCount: number;
+  maxMembers: number;
+  pendingCount: number;
+  aura: GuildAuraBonus;
+  members: GuildMember[];
+  pendingRequests: GuildJoinRequest[];
+}
+
 
 

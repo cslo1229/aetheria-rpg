@@ -23,6 +23,8 @@ export class RemotePlayer3D {
   public facingAngle: number;
   public model: CharacterModel3D;
   public isPartyMember = false;
+  public guildTag: string | null = null;
+  public guildColor: string | null = null;
 
   private targetX: number;
   private targetY: number;
@@ -44,6 +46,8 @@ export class RemotePlayer3D {
     this.level = initial.level;
     this.hp = initial.hp;
     this.maxHp = Math.max(1, initial.maxHp);
+    this.guildTag = initial.guildTag ?? null;
+    this.guildColor = initial.guildColor ?? null;
     this.equippedGear = {
       helm: initial.equippedGear?.helm ?? null,
       armor: initial.equippedGear?.armor ?? null,
@@ -108,6 +112,8 @@ export class RemotePlayer3D {
     this.level = Math.max(1, Math.floor(state.level || 1));
     this.hp = Math.max(0, Math.round(state.hp || 0));
     this.maxHp = Math.max(1, Math.round(state.maxHp || 100));
+    this.guildTag = state.guildTag ?? null;
+    this.guildColor = state.guildColor ?? null;
     this.targetX = state.x;
     this.targetY = state.y;
     this.targetRotY = state.rotY ?? this.targetRotY;
