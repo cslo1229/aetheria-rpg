@@ -21,11 +21,11 @@
 
 ---
 
-## 步驟三：啟用 Cloud Firestore（選用，用於 3 槽位跨裝置雲端備份）
+## 步驟三：啟用 Cloud Firestore（3 槽位雲端備份、24 格共用倉庫與全服排行榜）
 
 1. 在左側選單點選 **Build → Firestore Database**，按 **Create database**。
 2. 地區建議選擇 **`asia-east1`（台灣）** 或 **`asia-southeast1`（新加坡）**，以 **Production mode** 建立。
-3. 進入 **Rules** 分頁，貼上以下規則並發布（僅允許使用者讀寫自己的存檔）：
+3. 進入 **Rules（規則）** 分頁，將專案根目錄的 **`firestore.rules`** 內容完整貼上並點擊 **Publish（發布）**（已於第 5B 階段更新，若先前已建立過 Firestore，**請務必重新貼上發布新版規則**以啟用共用倉庫與三榜排行榜）：
 
 ```javascript
 rules_version = '2';
@@ -33,6 +33,25 @@ service cloud.firestore {
   match /databases/{database}/documents {
     match /users/{userId} {
       allow read, write: if request.auth != null && request.auth.uid == userId;
+
+      match /shared_stash/{docId} {
+        allow read, write: if request.auth != null && request.auth.uid == userId;
+      }
+    }
+
+    match /leaderboards/{boardId}/entries/{uid} {
+      allow read: if request.auth != null;
+      allow write: if request.auth != null
+        && request.auth.uid == uid
+        && boardId in ['tower_floor', 'combat_power', 'flame_dragon_speed']
+        && request.resource.data.uid == request.auth.uid
+        && request.resource.data.characterName is string
+        && request.resource.data.characterName.size() >= 1
+        && request.resource.data.characterName.size() <= 20
+        && request.resource.data.score is number
+        && request.resource.data.score > 0
+        && request.resource.data.level is number
+        && request.resource.data.level >= 1;
     }
   }
 }

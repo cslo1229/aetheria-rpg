@@ -29,6 +29,17 @@ export interface MonsterDamageOptions {
   ignoreDefenseRatio?: number;
   holyBonus?: boolean;
   executeBonus?: boolean;
+  critDamageBonus?: number;
+  bossDamageBonus?: number;
+}
+
+export interface MonsterTowerScale {
+  level: number;
+  hpMult: number;
+  atkMult: number;
+  defMult: number;
+  namePrefix?: string;
+  noRespawn?: boolean;
 }
 
 export class Monster3D {
@@ -37,6 +48,7 @@ export class Monster3D {
   public readonly model: CharacterModel3D;
   public readonly spawnX: number;
   public readonly spawnY: number;
+  public readonly noRespawn: boolean;
 
   public x: number;
   public y: number;
@@ -84,9 +96,27 @@ export class Monster3D {
     monsterId: MonsterId,
     spawnX: number,
     spawnY: number,
+    towerScale?: MonsterTowerScale,
   ) {
     this.id = id;
-    this.config = MONSTER_CONFIGS[monsterId];
+    const baseCfg = MONSTER_CONFIGS[monsterId];
+    if (towerScale) {
+      this.config = {
+        ...baseCfg,
+        name: towerScale.namePrefix ? `${towerScale.namePrefix}${baseCfg.name}` : baseCfg.name,
+        level: towerScale.level,
+        maxHp: Math.max(40, Math.round(baseCfg.maxHp * towerScale.hpMult)),
+        attack: Math.max(8, Math.round(baseCfg.attack * towerScale.atkMult)),
+        defense: Math.max(1, Math.round(baseCfg.defense * towerScale.defMult)),
+        aggroRadius: 900,
+        leashRadius: 1200,
+        respawnMs: 99999999,
+      };
+      this.noRespawn = Boolean(towerScale.noRespawn);
+    } else {
+      this.config = baseCfg;
+      this.noRespawn = false;
+    }
     this.spawnX = spawnX;
     this.spawnY = spawnY;
     this.x = spawnX;
@@ -192,6 +222,11 @@ export class Monster3D {
       effectiveCrit,
       effectiveDefense,
       finalMultiplier,
+      {
+        critDamageBonus: options.critDamageBonus,
+        bossDamageBonus: options.bossDamageBonus,
+        isBossTarget: Boolean(this.config.isBoss),
+      },
     );
 
     this.hp = Math.max(0, this.hp - damage);

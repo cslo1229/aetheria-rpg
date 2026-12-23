@@ -588,8 +588,11 @@ export class CharacterModel3D {
         const m = this.gearCrownMesh.material as THREE.MeshStandardMaterial;
         m.color.setHex(g.color);
         m.emissive.setHex(g.emissiveColor ?? g.color);
-        m.emissiveIntensity = g.rarity === 'legendary' ? 1.15 : g.rarity === 'epic' ? 0.75 : 0.4;
-        this.gearCrownMesh.scale.setScalar(g.rarity === 'legendary' ? 1.16 : 1);
+        m.emissiveIntensity =
+          g.rarity === 'mythic' ? 1.45 : g.rarity === 'legendary' ? 1.15 : g.rarity === 'epic' ? 0.75 : 0.4;
+        this.gearCrownMesh.scale.setScalar(
+          g.rarity === 'mythic' ? 1.24 : g.rarity === 'legendary' ? 1.16 : 1,
+        );
         this.gearCrownMesh.visible = true;
       } else {
         this.gearCrownMesh.visible = false;
@@ -602,7 +605,7 @@ export class CharacterModel3D {
       this.capeMat.color.setHex(g.color);
       this.capeMat.emissive.setHex(g.emissiveColor ?? g.color);
       this.capeMat.emissiveIntensity =
-        g.rarity === 'legendary' ? 0.62 : g.rarity === 'epic' ? 0.36 : 0.12;
+        g.rarity === 'mythic' ? 0.85 : g.rarity === 'legendary' ? 0.62 : g.rarity === 'epic' ? 0.36 : 0.12;
       const managed = this.managedMaterials.find((x) => x.mat === this.capeMat);
       if (managed) {
         managed.baseColor.setHex(g.color);
@@ -618,8 +621,10 @@ export class CharacterModel3D {
         const m = this.gearOrbMesh.material as THREE.MeshStandardMaterial;
         m.color.setHex(g.color);
         m.emissive.setHex(g.emissiveColor ?? g.color);
-        m.emissiveIntensity = g.rarity === 'legendary' ? 1.35 : 0.95;
-        this.gearOrbMesh.scale.setScalar(g.rarity === 'legendary' ? 1.3 : 1);
+        m.emissiveIntensity = g.rarity === 'mythic' ? 1.65 : g.rarity === 'legendary' ? 1.35 : 0.95;
+        this.gearOrbMesh.scale.setScalar(
+          g.rarity === 'mythic' ? 1.42 : g.rarity === 'legendary' ? 1.3 : 1,
+        );
         this.gearOrbMesh.visible = true;
       } else {
         this.gearOrbMesh.visible = false;
@@ -628,6 +633,49 @@ export class CharacterModel3D {
   }
 
   private buildNpc(npcId: NpcId): void {
+    if (npcId === 'glory_monument') {
+      const stoneMat = this.makeMat(0xd6d3d1, { roughness: 0.72, metalness: 0.15 });
+      const goldMat = this.makeMat(0xf59e0b, {
+        emissive: 0xd97706,
+        emissiveIntensity: 0.55,
+        metalness: 0.72,
+        roughness: 0.25,
+      });
+      this.addMesh(this.bodyGroup, new THREE.CylinderGeometry(0.95, 1.15, 0.35, 8), stoneMat, 0, 0.175, 0);
+      this.addMesh(this.bodyGroup, new THREE.BoxGeometry(0.92, 2.35, 0.52), stoneMat, 0, 1.45, 0);
+      this.addMesh(this.bodyGroup, new THREE.BoxGeometry(0.72, 1.9, 0.56), goldMat, 0, 1.45, 0);
+      this.addMesh(this.bodyGroup, new THREE.ConeGeometry(0.68, 0.75, 4), goldMat, 0, 2.95, 0).rotation.y =
+        Math.PI / 4;
+      this.haloMesh = this.addMesh(
+        this.bodyGroup,
+        new THREE.TorusGeometry(0.72, 0.06, 8, 20),
+        this.makeMat(0xfde047, { emissive: 0xfacc15, emissiveIntensity: 1.0 }),
+        0,
+        2.75,
+        0,
+        false,
+      );
+      this.haloMesh.rotation.x = Math.PI / 2;
+      return;
+    }
+
+    if (npcId === 'shared_stash') {
+      const woodMat = this.makeMat(0x78350f, { roughness: 0.75 });
+      const goldMat = this.makeMat(0xf59e0b, {
+        emissive: 0xb45309,
+        emissiveIntensity: 0.45,
+        metalness: 0.78,
+        roughness: 0.22,
+      });
+      const gemMat = this.makeMat(0x38bdf8, { emissive: 0x0284c7, emissiveIntensity: 1.1 });
+      this.addMesh(this.bodyGroup, new THREE.BoxGeometry(1.38, 0.72, 0.92), woodMat, 0, 0.38, 0);
+      this.addMesh(this.bodyGroup, new THREE.CylinderGeometry(0.46, 0.46, 1.38, 12, 1, false, 0, Math.PI), woodMat, 0, 0.74, 0).rotation.z =
+        Math.PI / 2;
+      this.addMesh(this.bodyGroup, new THREE.BoxGeometry(1.44, 0.14, 0.98), goldMat, 0, 0.72, 0);
+      this.addMesh(this.bodyGroup, new THREE.BoxGeometry(0.22, 0.34, 0.14), goldMat, 0, 0.68, 0.48);
+      this.addMesh(this.bodyGroup, new THREE.OctahedronGeometry(0.22, 0), gemMat, 0, 1.48, 0);
+      return;
+    }
     const isHealer = npcId === 'healer';
     const isMerchant = npcId === 'merchant';
     this.buildBaseHumanoidSkeleton({

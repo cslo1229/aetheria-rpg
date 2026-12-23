@@ -1,6 +1,14 @@
-import { ClassId, DerivedStats, GearId, GearSlot, OwnedWeapon, PlayerStats } from '../types/game';
+import {
+  ClassId,
+  DerivedStats,
+  GearId,
+  GearSlot,
+  OwnedGearRoll,
+  OwnedWeapon,
+  PlayerStats,
+} from '../types/game';
 import { CLASS_CONFIGS } from './classes';
-import { GEAR_CONFIGS } from './gear';
+import { aggregateEquippedAffixes, EQUIP_QUALITY_ORDER, GEAR_CONFIGS } from './gear';
 import { computeWeaponTotalAttack, WEAPON_CONFIGS } from './weapons';
 
 export const GAME_WIDTH = 1280;
@@ -37,10 +45,22 @@ export function computeDerivedStats(
   baseStats: PlayerStats,
   equippedWeapon: OwnedWeapon,
   equippedGear?: Record<GearSlot, GearId | null>,
+  gearRolls?: Partial<Record<GearId, OwnedGearRoll>>,
 ): DerivedStats {
   const classCfg = CLASS_CONFIGS[classId];
   const weaponCfg = WEAPON_CONFIGS[equippedWeapon.weaponId];
   const weaponAtk = computeWeaponTotalAttack(equippedWeapon);
+  const weaponPerk =
+    weaponCfg.mythicPerkId && (!weaponCfg.requiredClass || weaponCfg.requiredClass === classId)
+      ? weaponCfg.mythicPerkId
+      : undefined;
+  const affixTotals = aggregateEquippedAffixes(
+    equippedWeapon,
+    equippedGear,
+    gearRolls,
+    weaponPerk,
+    classId,
+  );
 
   let gearHp = 0;
   let gearMp = 0;
@@ -53,6 +73,7 @@ export function computeDerivedStats(
       const gid = equippedGear[slot];
       if (gid && GEAR_CONFIGS[gid]) {
         const g = GEAR_CONFIGS[gid];
+        if (g.requiredClass && g.requiredClass !== classId) continue;
         gearHp += g.bonusHp;
         gearMp += g.bonusMp;
         gearDef += g.bonusDef;
@@ -72,22 +93,38 @@ export function computeDerivedStats(
   const classMpBonus =
     classId === 'wizard' ? 45 : classId === 'priest' ? 38 : classId === 'archer' ? 10 : 0;
 
-  const maxHp = Math.floor(95 + level * 18 + totalCon * 14 + classHpBonus + gearHp);
-  const maxMp = Math.floor(55 + level * 9 + totalInt * 10 + classMpBonus + gearMp);
+  const maxHp = Math.floor(
+    95 + level * 18 + totalCon * 14 + classHpBonus + gearHp + affixTotals.flatHp,
+  );
+  const maxMp = Math.floor(
+    55 + level * 9 + totalInt * 10 + classMpBonus + gearMp + affixTotals.flatMp,
+  );
 
   let physicalAttack: number;
   if (classId === 'archer') {
-    physicalAttack = Math.floor(10 + totalStr * 1.6 + totalDex * 2.2 + weaponAtk + gearAtk);
+    physicalAttack = Math.floor(
+      10 + totalStr * 1.6 + totalDex * 2.2 + weaponAtk + gearAtk + affixTotals.flatPhysAtk,
+    );
   } else if (classId === 'thief') {
-    physicalAttack = Math.floor(10 + totalStr * 1.9 + totalDex * 2.1 + weaponAtk + gearAtk);
+    physicalAttack = Math.floor(
+      10 + totalStr * 1.9 + totalDex * 2.1 + weaponAtk + gearAtk + affixTotals.flatPhysAtk,
+    );
   } else {
-    physicalAttack = Math.floor(12 + totalStr * 2.8 + totalDex * 0.6 + weaponAtk + gearAtk);
+    physicalAttack = Math.floor(
+      12 + totalStr * 2.8 + totalDex * 0.6 + weaponAtk + gearAtk + affixTotals.flatPhysAtk,
+    );
   }
 
-  const magicAttack = Math.floor(12 + totalInt * 3.1 + weaponAtk + gearAtk);
+  const magicAttack = Math.floor(
+    12 + totalInt * 3.1 + weaponAtk + gearAtk + affixTotals.flatMagicAtk,
+  );
 
   const defense = Math.floor(
-    2 + totalCon * 0.85 + (classId === 'warrior' ? 5 : classId === 'priest' ? 3 : 0) + gearDef,
+    2 +
+      totalCon * 0.85 +
+      (classId === 'warrior' ? 5 : classId === 'priest' ? 3 : 0) +
+      gearDef +
+      affixTotals.flatDef,
   );
 
   const baseCrit = classId === 'thief' ? 0.14 : classId === 'archer' ? 0.1 : 0.06;
@@ -99,7 +136,8 @@ export function computeDerivedStats(
   const speedFactor = Math.max(0.5, 1 - totalDex * 0.013);
   const attackIntervalMs = Math.max(185, Math.floor(classCfg.baseAttackIntervalMs * speedFactor));
 
-  const moveSpeed = Math.min(355, Math.floor(classCfg.baseMoveSpeed + totalDex * 1.35));
+  const baseMove = Math.min(355, Math.floor(classCfg.baseMoveSpeed + totalDex * 1.35));
+  const moveSpeed = Math.min(440, Math.floor(baseMove * (1 + affixTotals.moveSpeedPct)));
 
   const hpRegenPerSec = 1.4 + totalCon * 0.24;
   const mpRegenPerSec = 2.6 + totalInt * 0.4;
@@ -116,5 +154,55 @@ export function computeDerivedStats(
     moveSpeed,
     hpRegenPerSec,
     mpRegenPerSec,
+    affixTotals,
   };
+}
+
+/** 綜合戰力評分（供角色面板與 Firestore 綜合戰力排行榜使用，納入神話／詞條與強化加權） */
+export function computeCombatPower(
+  level: number,
+  derived: DerivedStats,
+  equippedWeapon: OwnedWeapon,
+  equippedGear?: Record<GearSlot, GearId | null>,
+  gearRolls?: Partial<Record<GearId, OwnedGearRoll>>,
+): number {
+  const mainAtk = Math.max(derived.physicalAttack, derived.magicAttack);
+  const at = derived.affixTotals;
+
+  let qualityScore =
+    Math.max(0, EQUIP_QUALITY_ORDER.indexOf(equippedWeapon.quality)) * 90 +
+    equippedWeapon.enhanceLevel * 45 +
+    equippedWeapon.affixes.length * 35;
+
+  if (equippedGear && gearRolls) {
+    for (const slot of ['helm', 'armor', 'accessory'] as GearSlot[]) {
+      const gid = equippedGear[slot];
+      if (!gid) continue;
+      const roll = gearRolls[gid];
+      if (roll) {
+        qualityScore +=
+          Math.max(0, EQUIP_QUALITY_ORDER.indexOf(roll.quality)) * 75 +
+          roll.affixes.length * 30;
+      }
+    }
+  }
+
+  const affixScore =
+    Math.round(at.lifestealPct * 1200) +
+    Math.round(at.cdrPct * 900) +
+    Math.round(at.critDamageBonus * 800) +
+    Math.round(at.bossDamageBonus * 850) +
+    Math.round(at.moveSpeedPct * 400) +
+    at.activePerks.length * 320;
+
+  return Math.round(
+    level * 30 +
+      mainAtk * 5.2 +
+      derived.defense * 4.5 +
+      derived.maxHp * 0.55 +
+      derived.maxMp * 0.35 +
+      derived.critChance * 420 +
+      qualityScore +
+      affixScore,
+  );
 }

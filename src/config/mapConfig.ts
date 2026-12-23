@@ -33,7 +33,11 @@ export interface PortalPlacement {
   label: string;
   x: number;
   y: number;
+  theme?: 'world' | 'tower';
 }
+
+export const TOWER_ARENA_CENTER = { x: 1600, y: 900 };
+export const TOWER_ARENA_RADIUS = 430;
 
 export interface MapConfig {
   id: MapId;
@@ -84,9 +88,23 @@ export const NPC_PLACEMENTS: NpcPlacement[] = [
   {
     id: 'blacksmith',
     name: '鐵匠 巴隆',
-    title: '武器鍛造／強化',
+    title: '鍛造／強化／詞條洗鍊',
     x: 730,
     y: 740,
+  },
+  {
+    id: 'shared_stash',
+    name: '帳號共用倉庫',
+    title: '跨角色互通裝備（24 格）',
+    x: 860,
+    y: 830,
+  },
+  {
+    id: 'glory_monument',
+    name: '榮耀石碑',
+    title: '全服三榜排行榜',
+    x: 410,
+    y: 960,
   },
 ];
 
@@ -147,8 +165,9 @@ export const MAP_CONFIGS: Record<MapId, MapConfig> = {
     spawn: PLAYER_SPAWN,
     npcs: NPC_PLACEMENTS,
     portals: [
-      { id: 'portal_town_square', label: '世界傳送陣（晨光廣場）', x: 675, y: 985 },
-      { id: 'portal_ruins_east', label: '世界傳送陣（古墓東壇）', x: 3020, y: 880 },
+      { id: 'portal_town_square', label: '世界傳送陣（晨光廣場）', x: 695, y: 990, theme: 'world' },
+      { id: 'portal_endless_tower', label: '試煉之塔傳送門（無盡魔塔 1–50 層）', x: 430, y: 1125, theme: 'tower' },
+      { id: 'portal_ruins_east', label: '世界傳送陣（古墓東壇）', x: 3020, y: 880, theme: 'world' },
     ],
     monsters: MONSTER_SPAWNS,
     ores: ORE_SPAWNS,
@@ -169,7 +188,7 @@ export const MAP_CONFIGS: Record<MapId, MapConfig> = {
     spawn: { x: 320, y: 900 },
     npcs: [],
     portals: [
-      { id: 'portal_frost_camp', label: '世界傳送陣（雪原營地）', x: 220, y: 900 },
+      { id: 'portal_frost_camp', label: '世界傳送陣（雪原營地）', x: 220, y: 900, theme: 'world' },
     ],
     monsters: [
       // 西部雪丘：雪原冰狼 Lv.12
@@ -213,7 +232,7 @@ export const MAP_CONFIGS: Record<MapId, MapConfig> = {
     spawn: { x: 320, y: 900 },
     npcs: [],
     portals: [
-      { id: 'portal_abyss_camp', label: '世界傳送陣（深淵石陣）', x: 220, y: 900 },
+      { id: 'portal_abyss_camp', label: '世界傳送陣（深淵石陣）', x: 220, y: 900, theme: 'world' },
     ],
     monsters: [
       // 西側黑曜石坡地：熔岩蜥蜴人 Lv.22
@@ -240,6 +259,25 @@ export const MAP_CONFIGS: Record<MapId, MapConfig> = {
       { id: 'crystal_6', oreType: 'dragon_crystal', x: 2420, y: 1360 },
       { id: 'crystal_7', oreType: 'dragon_crystal', x: 2920, y: 600 },
     ],
+  },
+
+  endless_tower: {
+    id: 'endless_tower',
+    name: '無盡魔塔（1–50 層試煉擂台）',
+    shortName: '無盡魔塔',
+    subtitle: '單人無盡試煉副本，每 5 層強化頭目必掉全職業專屬裝備與神話紅裝！',
+    recommendedMinLv: 8,
+    recommendedMaxLv: 50,
+    themeColor: '#9333ea',
+    safeZoneLabel: '魔塔擂台',
+    wildZoneLabel: '無盡魔塔（試煉擂台）',
+    safeZoneRect: { x: 0, y: 0, width: 0, height: 0 },
+    safeZoneRightX: 0,
+    spawn: { x: TOWER_ARENA_CENTER.x, y: TOWER_ARENA_CENTER.y + 180 },
+    npcs: [],
+    portals: [],
+    monsters: [],
+    ores: [],
   },
 };
 

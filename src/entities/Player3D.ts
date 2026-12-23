@@ -8,6 +8,7 @@ import {
 } from '../config/gameConfig';
 import { ITEM_CONFIGS } from '../config/items';
 import { isInsideSafeZone, PLAYER_SPAWN } from '../config/mapConfig';
+import { WEAPON_CONFIGS } from '../config/weapons';
 import { CharacterModel3D } from '../engine3d/CharacterModel3D';
 import { resolveWorldCollision } from '../engine3d/CoordUtils';
 import { VfxManager3D } from '../engine3d/VfxManager3D';
@@ -60,6 +61,7 @@ export class Player3D {
   private knockVy = 0;
   private invulnTimerMs = 0;
   private regenAccumulator = 0;
+  private lastLifestealTextMs = 0;
 
   constructor(
     private readonly scene: THREE.Scene,
@@ -176,10 +178,28 @@ export class Player3D {
       this.state.stats,
       this.getEquippedWeapon(),
       this.state.equippedGear,
+      this.state.gearRolls,
     );
     this.state.hp = Math.min(this.state.hp, this.derived.maxHp);
     this.state.mp = Math.min(this.state.mp, this.derived.maxMp);
     return this.derived;
+  }
+
+  applyLifesteal(damageDealt: number): number {
+    const pct = this.derived.affixTotals.lifestealPct;
+    if (pct <= 0 || damageDealt <= 0 || this.state.hp >= this.derived.maxHp) return 0;
+    const gain = Math.max(1, Math.round(damageDealt * pct));
+    const before = this.state.hp;
+    this.state.hp = Math.min(this.derived.maxHp, this.state.hp + gain);
+    const actual = Math.round(this.state.hp - before);
+    if (actual > 0) {
+      const now = performance.now();
+      if (now - this.lastLifestealTextMs >= 450) {
+        this.lastLifestealTextMs = now;
+        this.vfx.spawnFloatingText(this.x, this.y, `+${actual} 吸血`, '#4ade80', 13, 2.75);
+      }
+    }
+    return actual;
   }
 
   setPosition(nx: number, ny: number): void {
@@ -234,16 +254,24 @@ export class Player3D {
     return Math.round(this.derived.defense * mult);
   }
 
+  hasMythicPerk(perkId: import('../types/game').MythicPerkId): boolean {
+    return this.derived.affixTotals.activePerks.includes(perkId);
+  }
+
   getEffectiveAttackIntervalMs(): number {
     const wc = this.getBuffLevel('warCry');
-    const speedFactor = wc > 0 ? Math.max(0.55, 1 - (0.18 + wc * 0.04)) : 1;
-    return Math.max(150, Math.round(this.derived.attackIntervalMs * speedFactor));
+    let speedFactor = wc > 0 ? Math.max(0.55, 1 - (0.18 + wc * 0.04)) : 1;
+    if (this.hasBuff('critHaste')) {
+      speedFactor *= 0.8;
+    }
+    return Math.max(140, Math.round(this.derived.attackIntervalMs * speedFactor));
   }
 
   getEffectiveMoveSpeed(): number {
     let mult = 1;
     if (this.hasBuff('stealth')) mult += 0.28;
     if (this.hasBuff('bladeDance')) mult += 0.18;
+    if (this.hasBuff('critHaste')) mult += 0.2;
     if (this.hasBuff('chilled')) mult *= 0.65;
     return Math.round(this.derived.moveSpeed * mult);
   }
@@ -348,7 +376,7 @@ export class Player3D {
 
     this.model.setOpacity(this.hasBuff('stealth') ? 0.42 : 1);
 
-    this.shieldSphere.visible = this.hasBuff('manaShield');
+    this.shieldSphere.visible = this.hasBuff('manaShield') || this.hasBuff('sanctuaryShield');
     if (this.shieldSphere.visible) {
       this.shieldSphere.rotation.y += dt * 1.4;
       this.shieldSphere.rotation.x += dt * 0.5;
@@ -358,9 +386,15 @@ export class Player3D {
     if (this.hasBuff('warCry')) {
       this.buffAuraRing.visible = true;
       buffMat.color.setHex(0xef4444);
+    } else if (this.hasBuff('sanctuaryShield')) {
+      this.buffAuraRing.visible = true;
+      buffMat.color.setHex(0xfb7185);
     } else if (this.hasBuff('holyBlessing')) {
       this.buffAuraRing.visible = true;
       buffMat.color.setHex(0xfacc15);
+    } else if (this.hasBuff('critHaste')) {
+      this.buffAuraRing.visible = true;
+      buffMat.color.setHex(0xf43f5e);
     } else if (this.hasBuff('bladeDance')) {
       this.buffAuraRing.visible = true;
       buffMat.color.setHex(0x14b8a6);
@@ -442,6 +476,10 @@ export class Player3D {
     const wc = this.getBuffLevel('warCry');
     if (wc > 0) {
       damage = Math.max(1, Math.round(damage * (1 - (0.2 + wc * 0.04))));
+    }
+
+    if (this.hasBuff('sanctuaryShield')) {
+      damage = Math.max(1, Math.round(damage * 0.75));
     }
 
     const ms = this.getBuffLevel('manaShield');
@@ -632,6 +670,10 @@ export class Player3D {
   equipWeapon(uid: string): boolean {
     const found = this.state.inventory.weapons.find((w) => w.uid === uid);
     if (!found) return false;
+    const cfg = WEAPON_CONFIGS[found.weaponId];
+    if (!cfg || (cfg.requiredClass ?? cfg.classId) !== this.state.classId) {
+      return false;
+    }
     this.state.equippedWeaponUid = found.uid;
     this.recalculateDerivedStats();
     this.redrawWeaponVisual();
@@ -639,14 +681,19 @@ export class Player3D {
   }
 
   exportSaveData(): SaveData {
+    const cloned = JSON.parse(JSON.stringify(this.state)) as SaveData;
+    const inTower = cloned.mapId === 'endless_tower';
     return {
-      ...JSON.parse(JSON.stringify(this.state)),
+      ...cloned,
+      mapId: inTower ? 'dawn_town' : cloned.mapId,
       hp: Math.max(1, Math.round(this.state.hp)),
       mp: Math.max(0, Math.round(this.state.mp)),
-      position: {
-        x: Math.round(this.x),
-        y: Math.round(this.y),
-      },
+      position: inTower
+        ? { x: PLAYER_SPAWN.x, y: PLAYER_SPAWN.y }
+        : {
+            x: Math.round(this.x),
+            y: Math.round(this.y),
+          },
       savedAt: new Date().toISOString(),
     };
   }

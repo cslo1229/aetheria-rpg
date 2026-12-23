@@ -28,7 +28,15 @@ export class Npc3D {
     const ringGeo = new THREE.RingGeometry(0.95, 1.25, 28);
     ringGeo.rotateX(-Math.PI / 2);
     const ringColor =
-      placement.id === 'healer' ? 0x2dd4bf : placement.id === 'merchant' ? 0xf472b6 : 0xfacc15;
+      placement.id === 'healer'
+        ? 0x2dd4bf
+        : placement.id === 'merchant'
+          ? 0xf472b6
+          : placement.id === 'glory_monument'
+            ? 0xf59e0b
+            : placement.id === 'shared_stash'
+              ? 0x38bdf8
+              : 0xfacc15;
     this.highlightRing = new THREE.Mesh(
       ringGeo,
       new THREE.MeshBasicMaterial({
@@ -50,7 +58,9 @@ export class Npc3D {
   getPromptLabel(): string {
     if (this.id === 'healer') return '與治療師對話（免費回滿 HP/MP）';
     if (this.id === 'merchant') return '與雜貨防具商交易（買藥水／頭盔披甲飾品）';
-    return '與鐵匠對話（鍛造／強化武器）';
+    if (this.id === 'glory_monument') return '瞻仰榮耀石碑（查看全服三榜排行榜）';
+    if (this.id === 'shared_stash') return '開啟帳號共用倉庫（跨角色互通 24 格）';
+    return '與鐵匠對話（鍛造／強化／詞條洗鍊）';
   }
 
   setHighlight(active: boolean): void {

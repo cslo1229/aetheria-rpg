@@ -8,11 +8,11 @@ export type ProfessionKey = 'mining' | 'smithing';
 
 export type ZoneId = 'town' | 'wilderness';
 
-export type MapId = 'dawn_town' | 'frost_plains' | 'molten_abyss';
+export type MapId = 'dawn_town' | 'frost_plains' | 'molten_abyss' | 'endless_tower';
 
 export type SlotId = 1 | 2 | 3;
 
-export type NpcId = 'healer' | 'blacksmith' | 'merchant';
+export type NpcId = 'healer' | 'blacksmith' | 'merchant' | 'glory_monument' | 'shared_stash';
 
 export type MonsterRace = 'beast' | 'humanoid' | 'undead' | 'dragon' | 'elemental';
 
@@ -26,11 +26,70 @@ export type PlayerBuffType =
   | 'bladeDance'
   | 'manaShield'
   | 'holyBlessing'
+  | 'critHaste'
+  | 'sanctuaryShield'
   | 'chilled'
   | 'burning';
 
 export type GearSlot = 'helm' | 'armor' | 'accessory';
-export type GearRarity = 'common' | 'rare' | 'epic' | 'legendary';
+export type GearRarity = 'common' | 'rare' | 'epic' | 'legendary' | 'mythic';
+export type EquipQuality = 'common' | 'uncommon' | 'rare' | 'epic' | 'legendary' | 'mythic';
+
+export type MythicPerkId =
+  | 'warrior_aoe_25'
+  | 'thief_crit_haste'
+  | 'archer_multishot_plus2'
+  | 'wizard_mp_cost_minus20'
+  | 'priest_heal_shield';
+
+export type AffixType =
+  | 'lifesteal'
+  | 'cdr'
+  | 'critDamage'
+  | 'bossDamage'
+  | 'moveSpeedPct'
+  | 'flatPhysAtk'
+  | 'flatMagicAtk'
+  | 'flatDef'
+  | 'flatHp'
+  | 'flatMp';
+
+export interface EquipAffix {
+  type: AffixType;
+  value: number;
+}
+
+export interface AffixTotals {
+  lifestealPct: number;
+  cdrPct: number;
+  critDamageBonus: number;
+  bossDamageBonus: number;
+  moveSpeedPct: number;
+  flatPhysAtk: number;
+  flatMagicAtk: number;
+  flatDef: number;
+  flatHp: number;
+  flatMp: number;
+  activePerks: MythicPerkId[];
+}
+
+export interface OwnedGearRoll {
+  quality: EquipQuality;
+  affixes: EquipAffix[];
+}
+
+export interface ReforgeProposal {
+  targetKind: 'weapon' | 'gear';
+  targetKey: string;
+  itemName: string;
+  tier: number;
+  enhanceLevel: number;
+  oldQuality: EquipQuality;
+  oldAffixes: EquipAffix[];
+  newQuality: EquipQuality;
+  newAffixes: EquipAffix[];
+  upgradedQuality: boolean;
+}
 
 export type GearId =
   | 'leather_hood'
@@ -47,17 +106,27 @@ export type GearId =
   | 'wind_amulet'
   | 'lich_soul_gem'
   | 'frost_heart_ring'
-  | 'abyssal_heart';
+  | 'abyssal_heart'
+  // 第 5B 階段：無盡魔塔 5 職業專屬防具／飾品
+  | 'dragonbone_helm'
+  | 'nightstalker_cloak'
+  | 'gale_feather'
+  | 'arcane_sage_robe'
+  | 'angelic_halo';
 
 export interface GearConfig {
   id: GearId;
   name: string;
   slot: GearSlot;
+  tier: 1 | 2 | 3 | 4 | 5;
   rarity: GearRarity;
   price: number;
   color: number;
   emissiveColor?: number;
   visualStyle?: 'standard' | 'frost' | 'flame';
+  requiredClass?: ClassId;
+  towerExclusive?: boolean;
+  mythicPerkId?: MythicPerkId;
   bonusHp: number;
   bonusMp: number;
   bonusDef: number;
@@ -90,6 +159,7 @@ export interface DerivedStats {
   moveSpeed: number;
   hpRegenPerSec: number;
   mpRegenPerSec: number;
+  affixTotals: AffixTotals;
 }
 
 export interface SkillDefinition {
@@ -209,7 +279,13 @@ export type WeaponId =
   | 'silver_crozier'
   | 'seraphic_scepter'
   | 'aurora_scepter'
-  | 'celestial_dragon_scepter';
+  | 'celestial_dragon_scepter'
+  // 第 5B 階段：無盡魔塔 5 職業專屬武器
+  | 'worldbreaker_blade'
+  | 'phantom_fangs'
+  | 'starfall_longbow'
+  | 'voidstar_staff'
+  | 'sanctuary_scepter';
 
 export interface WeaponConfig {
   id: WeaponId;
@@ -223,6 +299,9 @@ export interface WeaponConfig {
   craftCrystalCost?: number;
   craftGoldCost: number;
   requiredSmithingLevel: number;
+  requiredClass?: ClassId;
+  towerExclusive?: boolean;
+  mythicPerkId?: MythicPerkId;
   description: string;
   color: number;
 }
@@ -232,6 +311,8 @@ export interface OwnedWeapon {
   weaponId: WeaponId;
   enhanceLevel: number;
   bonusAttackFromSmithing: number;
+  quality: EquipQuality;
+  affixes: EquipAffix[];
 }
 
 export type ItemId =
@@ -287,6 +368,7 @@ export interface SaveData {
   equippedWeaponUid: string;
   equippedGear: Record<GearSlot, GearId | null>;
   ownedGear: GearId[];
+  gearRolls: Partial<Record<GearId, OwnedGearRoll>>;
   quests: Record<string, QuestProgress>;
   inventory: InventoryData;
   professions: Record<ProfessionKey, ProfessionProgress>;
@@ -294,6 +376,8 @@ export interface SaveData {
     x: number;
     y: number;
   };
+  highestTowerFloor: number;
+  bestBossClearMs?: number;
   savedAt: string;
 }
 
@@ -353,6 +437,47 @@ export interface MultiplayerStatusSnapshot {
   modeLabel: string;
 }
 
+export interface TowerHudSnapshot {
+  active: boolean;
+  floor: number;
+  maxFloor: number;
+  isBossFloor: boolean;
+  remainingMs: number;
+  totalMs: number;
+  monstersRemaining: number;
+  monstersTotal: number;
+  clearingCountdownMs: number | null;
+  sessionClearedFloors: number;
+  sessionDropsCount: number;
+}
+
+export type StashItem =
+  | {
+      stashId: string;
+      kind: 'weapon';
+      weapon: OwnedWeapon;
+      storedAt: string;
+    }
+  | {
+      stashId: string;
+      kind: 'gear';
+      gearId: GearId;
+      roll: OwnedGearRoll;
+      storedAt: string;
+    };
+
+export type LeaderboardBoardId = 'tower_floor' | 'combat_power' | 'flame_dragon_speed';
+
+export interface LeaderboardEntry {
+  uid: string;
+  characterName: string;
+  classId: ClassId;
+  level: number;
+  score: number;
+  clearTimeMs?: number;
+  updatedAt: string;
+}
+
 export interface HudSnapshot {
   slotId: SlotId;
   characterName: string;
@@ -375,9 +500,16 @@ export interface HudSnapshot {
   skillPoints: number;
   stats: PlayerStats;
   derived: DerivedStats;
+  combatPower: number;
+  highestTowerFloor: number;
+  bestBossClearMs?: number;
+  tower: TowerHudSnapshot | null;
+  stashCount: number;
   equippedWeapon: OwnedWeapon;
   equippedGear: Record<GearSlot, GearId | null>;
   ownedGear: GearId[];
+  gearRolls: Partial<Record<GearId, OwnedGearRoll>>;
+  pendingReforge: ReforgeProposal | null;
   quests: Record<string, QuestProgress>;
   inventory: InventoryData;
   professions: Record<ProfessionKey, ProfessionProgress>;
@@ -400,6 +532,7 @@ export interface CraftResult {
   success: boolean;
   message: string;
   smithingLeveledUp?: boolean;
+  proposal?: ReforgeProposal;
 }
 
 // ==================== Phase 4: Firebase Realtime Multiplayer Types ====================

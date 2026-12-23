@@ -1,6 +1,12 @@
 import * as THREE from 'three';
 import { TILE_SIZE, WORLD_HEIGHT, WORLD_WIDTH } from '../config/gameConfig';
-import { SAFE_ZONE_RIGHT_X, TOWN_GATE_Y_MAX, TOWN_GATE_Y_MIN } from '../config/mapConfig';
+import {
+  SAFE_ZONE_RIGHT_X,
+  TOWER_ARENA_CENTER,
+  TOWER_ARENA_RADIUS,
+  TOWN_GATE_Y_MAX,
+  TOWN_GATE_Y_MIN,
+} from '../config/mapConfig';
 import { MapId } from '../types/game';
 import {
   getTerrainHeight,
@@ -124,6 +130,18 @@ const MAP_ATMOSPHERE: Record<
     hemiIntensity: 0.68,
     ambientIntensity: 0.36,
     torchBoost: 1.85,
+  },
+  endless_tower: {
+    sky: 0x170e2e,
+    fog: 0x251447,
+    fogDensity: 0.0125,
+    sunColor: 0xe9d5ff,
+    sunIntensity: 1.15,
+    hemiSky: 0x7e22ce,
+    hemiGround: 0x1e1b4b,
+    hemiIntensity: 0.78,
+    ambientIntensity: 0.45,
+    torchBoost: 1.8,
   },
 };
 
@@ -293,6 +311,8 @@ export class WorldBuilder3D {
       this.buildDawnTownMap();
     } else if (mapId === 'frost_plains') {
       this.buildFrostPlainsMap();
+    } else if (mapId === 'endless_tower') {
+      this.buildEndlessTowerMap();
     } else {
       this.buildMoltenAbyssMap();
     }
@@ -1452,6 +1472,151 @@ export class WorldBuilder3D {
         baseZ: bz,
         phase: Math.random() * Math.PI * 2,
         speed: 1.0 + Math.random() * 0.9,
+        mode: 'ember',
+      });
+    }
+  }
+
+  // ==================== 地圖 4：無盡魔塔（1–50 層圓形 3D 古代遺跡擂台） ====================
+
+  private buildEndlessTowerMap(): void {
+    const cx = TOWER_ARENA_CENTER.x * WORLD_SCALE;
+    const cz = TOWER_ARENA_CENTER.y * WORLD_SCALE;
+    const radius3d = TOWER_ARENA_RADIUS * WORLD_SCALE;
+
+    // 虛空底盤
+    const voidFloor = new THREE.Mesh(
+      new THREE.PlaneGeometry(160, 160),
+      new THREE.MeshBasicMaterial({ color: 0x0b0618 }),
+    );
+    voidFloor.rotation.x = -Math.PI / 2;
+    voidFloor.position.set(cx, -2.5, cz);
+    this.root.add(voidFloor);
+
+    // 圓形石造遺跡擂台主體
+    const stoneMat = new THREE.MeshStandardMaterial({
+      color: 0x3b3355,
+      roughness: 0.85,
+      metalness: 0.14,
+    });
+    const arenaDisk = new THREE.Mesh(
+      new THREE.CylinderGeometry(radius3d + 0.8, radius3d + 1.8, 1.4, 48),
+      stoneMat,
+    );
+    arenaDisk.position.set(cx, -0.5, cz);
+    arenaDisk.receiveShadow = true;
+    this.root.add(arenaDisk);
+
+    // 內圈石板紋路與外圍石欄邊緣
+    const innerPlatform = new THREE.Mesh(
+      new THREE.CylinderGeometry(radius3d * 0.62, radius3d * 0.64, 0.08, 36),
+      new THREE.MeshStandardMaterial({ color: 0x4c406e, roughness: 0.8, metalness: 0.18 }),
+    );
+    innerPlatform.position.set(cx, 0.21, cz);
+    innerPlatform.receiveShadow = true;
+    this.root.add(innerPlatform);
+
+    // 發光紫色魔塔符文陣（旋轉）
+    const runeGeo = new THREE.RingGeometry(radius3d * 0.48, radius3d * 0.54, 48);
+    runeGeo.rotateX(-Math.PI / 2);
+    this.gateRing = new THREE.Mesh(
+      runeGeo,
+      new THREE.MeshBasicMaterial({
+        color: 0xa855f7,
+        transparent: true,
+        opacity: 0.55,
+        side: THREE.DoubleSide,
+        depthWrite: false,
+      }),
+    );
+    this.gateRing.position.set(cx, 0.27, cz);
+    this.root.add(this.gateRing);
+
+    const outerRimGeo = new THREE.RingGeometry(radius3d - 0.35, radius3d + 0.15, 48);
+    outerRimGeo.rotateX(-Math.PI / 2);
+    const outerRim = new THREE.Mesh(
+      outerRimGeo,
+      new THREE.MeshBasicMaterial({
+        color: 0xc084fc,
+        transparent: true,
+        opacity: 0.65,
+        side: THREE.DoubleSide,
+        depthWrite: false,
+      }),
+    );
+    outerRim.position.set(cx, 0.26, cz);
+    this.root.add(outerRim);
+
+    // 環繞擂台的 12 根古代石柱與紫焰火盆
+    const pillarMat = new THREE.MeshStandardMaterial({
+      color: 0x524773,
+      roughness: 0.82,
+      metalness: 0.15,
+    });
+    const trimMat = new THREE.MeshStandardMaterial({
+      color: 0xd97706,
+      metalness: 0.65,
+      roughness: 0.3,
+    });
+    const flameMat = new THREE.MeshBasicMaterial({ color: 0xc084fc });
+    const pillarCount = 12;
+
+    for (let i = 0; i < pillarCount; i++) {
+      const ang = (i / pillarCount) * Math.PI * 2;
+      const px = cx + Math.cos(ang) * (radius3d + 0.9);
+      const pz = cz + Math.sin(ang) * (radius3d + 0.9);
+      const h = i % 2 === 0 ? 5.6 : 4.2;
+
+      const pillar = new THREE.Mesh(new THREE.CylinderGeometry(0.55, 0.72, h, 8), pillarMat);
+      pillar.position.set(px, 0.2 + h * 0.5, pz);
+      pillar.castShadow = true;
+      pillar.receiveShadow = true;
+      this.root.add(pillar);
+
+      const cap = new THREE.Mesh(new THREE.BoxGeometry(1.5, 0.32, 1.5), trimMat);
+      cap.position.set(px, 0.2 + h + 0.16, pz);
+      this.root.add(cap);
+
+      // 每隔 2 根配置一座動態紫焰火盆與點光源（控制光源數為 6 兼顧手機效能）
+      if (i % 2 === 0) {
+        const flame = new THREE.Mesh(new THREE.OctahedronGeometry(0.42, 0), flameMat);
+        flame.position.set(px, 0.2 + h + 0.72, pz);
+        this.root.add(flame);
+
+        const light = new THREE.PointLight(0xa855f7, 2.2, 22, 1.6);
+        light.position.set(px, 0.2 + h + 1.0, pz);
+        this.root.add(light);
+
+        this.torches.push({
+          light,
+          flame,
+          baseIntensity: 1.4,
+          phase: i * 1.1,
+        });
+      }
+    }
+
+    // 浮空魔塔紫色能量粒子（上升效果）
+    const sparkGeo = new THREE.OctahedronGeometry(0.14, 0);
+    const sparkMat = new THREE.MeshBasicMaterial({
+      color: 0xd8b4fe,
+      transparent: true,
+      opacity: 0.75,
+    });
+    for (let i = 0; i < 36; i++) {
+      const ang = Math.random() * Math.PI * 2;
+      const r = Math.random() * (radius3d + 1.5);
+      const bx = cx + Math.cos(ang) * r;
+      const bz = cz + Math.sin(ang) * r;
+      const mesh = new THREE.Mesh(sparkGeo, sparkMat);
+      mesh.position.set(bx, 0.5 + Math.random() * 7, bz);
+      this.root.add(mesh);
+      this.ambientParticles.push({
+        mesh,
+        baseX: bx,
+        baseZ: bz,
+        phase: Math.random() * Math.PI * 2,
+        speed: 0.75 + Math.random() * 0.85,
         mode: 'ember',
       });
     }

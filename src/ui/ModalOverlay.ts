@@ -1,6 +1,15 @@
 import { CLASS_CONFIGS, getGenderLabel } from '../config/classes';
 import { ENABLE_DEBUG_TOOLS, getProfessionExpToNext } from '../config/gameConfig';
-import { GEAR_CONFIGS, GEAR_LIST, GEAR_SLOT_LABELS, SHOP_POTION_PRICES } from '../config/gear';
+import {
+  EQUIP_QUALITY_META,
+  formatAffixLabel,
+  GEAR_CONFIGS,
+  GEAR_SLOT_LABELS,
+  getReforgeCost,
+  MYTHIC_PERK_META,
+  SHOP_GEAR_LIST,
+  SHOP_POTION_PRICES,
+} from '../config/gear';
 import { ITEM_CONFIGS } from '../config/items';
 import { MAP_LIST } from '../config/mapConfig';
 import { QUEST_LIST } from '../config/quests';
@@ -15,8 +24,24 @@ import {
   WEAPON_CONFIGS,
 } from '../config/weapons';
 import { EventBus, GAME_EVENTS } from '../systems/EventBus';
+import { LeaderboardSystem } from '../systems/LeaderboardSystem';
 import { SaveSystem } from '../systems/SaveSystem';
-import { GearId, GearSlot, HudSnapshot, ItemId, MapId, SaveData, StatKey, WeaponId } from '../types/game';
+import { SHARED_STASH_MAX_SLOTS, SharedStashSystem } from '../systems/SharedStashSystem';
+import {
+  EquipAffix,
+  EquipQuality,
+  GearId,
+  GearSlot,
+  HudSnapshot,
+  ItemId,
+  LeaderboardBoardId,
+  LeaderboardEntry,
+  MapId,
+  MythicPerkId,
+  SaveData,
+  StatKey,
+  WeaponId,
+} from '../types/game';
 
 type ActiveModal =
   | 'none'
@@ -26,8 +51,11 @@ type ActiveModal =
   | 'shop'
   | 'quests'
   | 'portal'
+  | 'towerEntry'
+  | 'sharedStash'
+  | 'leaderboard'
   | 'saveManager';
-type BlacksmithTab = 'enhance' | 'craft';
+type BlacksmithTab = 'enhance' | 'craft' | 'reforge';
 type ShopTab = 'potions' | 'gear';
 
 const RARITY_BADGE: Record<string, { label: string; color: string }> = {
@@ -35,24 +63,35 @@ const RARITY_BADGE: Record<string, { label: string; color: string }> = {
   rare: { label: '精良', color: '#2563eb' },
   epic: { label: '史詩', color: '#9333ea' },
   legendary: { label: '傳說', color: '#ea580c' },
+  mythic: { label: '神話', color: '#dc2626' },
 };
 
 /**
  * 清晰銳利的 HTML/CSS 彈窗系統：
- * 1. 角色冊（四維配點、頭飾／披甲／飾品、多礦石與藥水、行囊武器、[DEV] +5 級）
+ * 1. 角色冊（四維配點、戰力與總詞條加成、神話特效、一鍵分解、頭飾／披甲／飾品、行囊武器、[DEV] +5 級）
  * 2. 5 階連線技能樹（T1–T5 升級與裝備）
- * 3. 鐵匠巴隆的鑄劍坊（T1–T5 武器強化與秘銀／龍晶鍛造）
+ * 3. 鐵匠巴隆的鑄劍坊（T1–T5 武器強化、秘銀／龍晶鍛造、裝備詞條洗鍊／重鑄）
  * 4. 雜貨防具商瑪莎（普／高級藥水與 15 件防具飾品）
  * 5. 晨光鎮委託佈告欄（9 大成長委託進度與領獎）
- * 6. 世界傳送門（晨光鎮／霜風雪原／熔岩深淵，含建議等級與高難度警示）
- * 7. 存檔與跨裝置同步管理（手動存檔、下載 JSON、複製 Base64 存檔碼、匯入驗證）
+ * 6. 世界傳送門 & 無盡魔塔入口（1–50 層每 5 層檢查點選擇）
+ * 7. 24 格帳號共用倉庫（跨角色槽位互通裝備）
+ * 8. Firestore 全服三榜排行榜（魔塔層數／綜合戰力／深淵炎龍速刷）
+ * 9. 存檔與跨裝置同步管理
  */
 export class ModalOverlay {
   private snapshot: HudSnapshot | null = null;
   private activeModal: ActiveModal = 'none';
   private blacksmithTab: BlacksmithTab = 'enhance';
   private shopTab: ShopTab = 'potions';
+  private leaderboardTab: LeaderboardBoardId = 'tower_floor';
+  private leaderboardState: {
+    loading: boolean;
+    offline: boolean;
+    error?: string;
+    entries: LeaderboardEntry[];
+  } = { loading: false, offline: false, entries: [] };
   private selectedSkillTier = 1;
+  private selectedReforgeTarget: { kind: 'weapon' | 'gear'; key: string } | null = null;
   private lastHash = '';
 
   constructor(
@@ -62,10 +101,33 @@ export class ModalOverlay {
     this.setupListeners();
   }
 
+  private renderQualityPill(quality: EquipQuality): string {
+    const meta = EQUIP_QUALITY_META[quality] ?? EQUIP_QUALITY_META.common;
+    return `<span class="quality-pill" style="background:${meta.bg};color:${meta.color};border-color:${meta.color}">${meta.label}</span>`;
+  }
+
+  private renderMythicPerkPill(perkId?: MythicPerkId): string {
+    if (!perkId || !MYTHIC_PERK_META[perkId]) return '';
+    return `<div class="mythic-perk-pill">🔥 ${MYTHIC_PERK_META[perkId].label}</div>`;
+  }
+
+  private renderAffixChips(affixes: EquipAffix[]): string {
+    if (!affixes || affixes.length === 0) {
+      return `<div class="affix-empty">無附加詞條（可至鐵匠巴隆「詞條洗鍊」重鑄）</div>`;
+    }
+    return `<div class="affix-list">${affixes
+      .map((a) => `<span class="affix-chip">${formatAffixLabel(a)}</span>`)
+      .join('')}</div>`;
+  }
+
   private setupListeners(): void {
     EventBus.on(GAME_EVENTS.HUD_UPDATE, (payload: unknown) => {
       this.snapshot = payload as HudSnapshot;
-      if (this.activeModal !== 'none' && this.activeModal !== 'saveManager') {
+      if (
+        this.activeModal !== 'none' &&
+        this.activeModal !== 'saveManager' &&
+        this.activeModal !== 'leaderboard'
+      ) {
         this.render(false);
       }
     });
@@ -75,9 +137,31 @@ export class ModalOverlay {
     EventBus.on(GAME_EVENTS.OPEN_BLACKSMITH, () => this.open('blacksmith'));
     EventBus.on(GAME_EVENTS.OPEN_SHOP, () => this.open('shop'));
     EventBus.on(GAME_EVENTS.OPEN_PORTAL, () => this.open('portal'));
+    EventBus.on(GAME_EVENTS.OPEN_TOWER_ENTRY, () => this.open('towerEntry'));
+    EventBus.on(GAME_EVENTS.OPEN_SHARED_STASH, () => this.open('sharedStash'));
+    EventBus.on(GAME_EVENTS.OPEN_LEADERBOARD, () => {
+      this.open('leaderboard');
+      void this.loadLeaderboardTab(this.leaderboardTab, false);
+    });
     EventBus.on(GAME_EVENTS.OPEN_SAVE_MANAGER, () => this.open('saveManager'));
     EventBus.on(GAME_EVENTS.CLOSE_MODALS, () => this.close());
     EventBus.on(GAME_EVENTS.ACTION_RETURN_MENU, () => this.close());
+  }
+
+  private async loadLeaderboardTab(boardId: LeaderboardBoardId, forceRefresh: boolean): Promise<void> {
+    this.leaderboardTab = boardId;
+    this.leaderboardState = { loading: true, offline: false, entries: [] };
+    if (this.activeModal === 'leaderboard') this.render(true);
+
+    const res = await LeaderboardSystem.fetchBoard(boardId, forceRefresh);
+    if (this.leaderboardTab !== boardId) return;
+    this.leaderboardState = {
+      loading: false,
+      offline: res.offline,
+      error: res.error,
+      entries: res.entries,
+    };
+    if (this.activeModal === 'leaderboard') this.render(true);
   }
 
   private toggle(target: ActiveModal): void {
@@ -106,24 +190,34 @@ export class ModalOverlay {
       modal: this.activeModal,
       bTab: this.blacksmithTab,
       sTab: this.shopTab,
+      lbTab: this.leaderboardTab,
+      lbLoading: this.leaderboardState.loading,
+      lbLen: this.leaderboardState.entries.length,
       tier: this.selectedSkillTier,
+      reforgeTarget: this.selectedReforgeTarget,
+      pendingReforge: s.pendingReforge,
       mapId: s.mapId,
       gender: s.gender,
       level: s.level,
       hp: s.hp,
       mp: s.mp,
       gold: s.gold,
+      combatPower: s.combatPower,
+      highestTowerFloor: s.highestTowerFloor,
+      stashCount: s.stashCount,
       statPoints: s.statPoints,
       skillPoints: s.skillPoints,
       stats: s.stats,
+      affixTotals: s.derived.affixTotals,
       skillLevels: s.skillLevels,
       slots: s.skillSlots.map((sl) => sl.skillId),
       eq: s.equippedWeapon,
       gear: s.equippedGear,
       ownedGear: s.ownedGear,
+      gearRolls: s.gearRolls,
       quests: s.quests,
       items: s.inventory.items,
-      weaponsCount: s.inventory.weapons.length,
+      weapons: s.inventory.weapons,
       prof: s.professions,
     });
     if (!force && hash === this.lastHash) return;
@@ -135,6 +229,9 @@ export class ModalOverlay {
     else if (this.activeModal === 'shop') this.renderShop(s);
     else if (this.activeModal === 'quests') this.renderQuests(s);
     else if (this.activeModal === 'portal') this.renderPortal(s);
+    else if (this.activeModal === 'towerEntry') this.renderTowerEntry(s);
+    else if (this.activeModal === 'sharedStash') this.renderSharedStash(s);
+    else if (this.activeModal === 'leaderboard') this.renderLeaderboard(s);
     else if (this.activeModal === 'saveManager') this.renderSaveManager(s);
   }
 
@@ -184,6 +281,22 @@ export class ModalOverlay {
                 選擇目標世界立即跨圖傳送（切換地圖會自動保存進度並清理舊地圖 3D 記憶體；在野外隨時可按 <strong>T 鍵</strong> 或點擊回城捲軸返回晨光鎮）。
               </div>
               ${cardsHtml}
+              <div class="craft-row portal-card-row" style="border-left:5px solid #9333ea;background:linear-gradient(90deg,rgba(147,51,234,0.12),rgba(255,250,235,0.92))">
+                <div style="flex:1">
+                  <div style="display:flex;align-items:center;gap:8px;flex-wrap:wrap">
+                    <strong style="font-size:16px;color:#6b21a8">🗼 無盡魔塔（1–50 層試煉副本）</strong>
+                    <span style="background:#9333ea;color:#fff;font-size:11px;padding:1px 7px;border-radius:6px;font-weight:900">
+                      最高紀錄：第 ${s.highestTowerFloor} 層
+                    </span>
+                  </div>
+                  <div style="font-size:12.5px;color:#381e10;margin-top:4px">
+                    單人圓形 3D 遺跡擂台！每 5 層頭目 100% 必掉全職業專屬神裝，15 層起開放<strong>神話（紅裝）</strong>掉落！
+                  </div>
+                </div>
+                <button class="btn-classic btn-crimson" id="btn-portal-open-tower">
+                  選擇層數進入
+                </button>
+              </div>
             </div>
           </div>
         </div>
@@ -191,6 +304,9 @@ export class ModalOverlay {
     `;
 
     this.bindCommonClose();
+    this.container.querySelector('#btn-portal-open-tower')?.addEventListener('click', () => {
+      this.open('towerEntry');
+    });
     this.container.querySelectorAll<HTMLButtonElement>('[data-tp-map]').forEach((btn) => {
       btn.addEventListener('click', () => {
         const mapId = btn.dataset.tpMap as MapId;
@@ -305,10 +421,12 @@ export class ModalOverlay {
   private renderCharacter(s: HudSnapshot): void {
     const cls = CLASS_CONFIGS[s.classId];
     const d = s.derived;
+    const at = d.affixTotals;
     const miningNext = getProfessionExpToNext(s.professions.mining.level);
     const smithNext = getProfessionExpToNext(s.professions.smithing.level);
     const eqCfg = WEAPON_CONFIGS[s.equippedWeapon.weaponId];
     const eqAtk = computeWeaponTotalAttack(s.equippedWeapon);
+    const eqColor = EQUIP_QUALITY_META[s.equippedWeapon.quality]?.color ?? '#9e2219';
 
     const statRows: Array<{ key: StatKey; name: string; desc: string }> = [
       { key: 'str', name: 'STR 力量', desc: '提升物理攻擊力' },
@@ -317,47 +435,127 @@ export class ModalOverlay {
       { key: 'con', name: 'CON 體質', desc: '提升生命上限與防禦' },
     ];
 
+    const flatBonusParts: string[] = [];
+    if (at.flatPhysAtk > 0) flatBonusParts.push(`物攻 +${at.flatPhysAtk}`);
+    if (at.flatMagicAtk > 0) flatBonusParts.push(`魔攻 +${at.flatMagicAtk}`);
+    if (at.flatDef > 0) flatBonusParts.push(`防禦 +${at.flatDef}`);
+    if (at.flatHp > 0) flatBonusParts.push(`生命 +${at.flatHp}`);
+    if (at.flatMp > 0) flatBonusParts.push(`法力 +${at.flatMp}`);
+
+    const activePerksHtml =
+      at.activePerks.length > 0
+        ? `<div style="margin-top:5px;display:flex;flex-direction:column;gap:3px">${at.activePerks
+            .map((pid) => this.renderMythicPerkPill(pid))
+            .join('')}</div>`
+        : '';
+
+    const affixSummaryHtml = `
+      <div class="affix-summary-box">
+        <div class="affix-summary-title">✨ 裝備總詞條與神話特效</div>
+        <div class="affix-summary-grid">
+          <span>攻擊吸血：<strong>${Math.round(at.lifestealPct * 100)}%</strong></span>
+          <span>冷卻縮減：<strong>-${Math.round(at.cdrPct * 100)}%</strong></span>
+          <span>暴擊傷害：<strong>${Math.round((1.65 + at.critDamageBonus) * 100)}%</strong>${at.critDamageBonus > 0 ? ` (+${Math.round(at.critDamageBonus * 100)}%)` : ''}</span>
+          <span>對王增傷：<strong>+${Math.round(at.bossDamageBonus * 100)}%</strong></span>
+          <span>移速加成：<strong>+${Math.round(at.moveSpeedPct * 100)}%</strong></span>
+          <span>屬性詞條：<strong>${flatBonusParts.length > 0 ? flatBonusParts.join(' / ') : '無'}</strong></span>
+        </div>
+        ${activePerksHtml}
+      </div>
+    `;
+
     const gearSlotsHtml = (['helm', 'armor', 'accessory'] as GearSlot[])
       .map((slot) => {
         const eqId = s.equippedGear[slot];
         const eqG = eqId ? GEAR_CONFIGS[eqId] : null;
+        const eqRoll = eqId ? s.gearRolls[eqId] : null;
+        const eqCol = eqRoll ? EQUIP_QUALITY_META[eqRoll.quality].color : '#9e2219';
         const ownedInSlot = s.ownedGear.filter((id) => GEAR_CONFIGS[id]?.slot === slot);
+        const unequippedInSlot = ownedInSlot.filter((id) => id !== eqId);
         return `
-          <div class="stat-row">
-            <div>
-              <strong>${GEAR_SLOT_LABELS[slot]}：</strong>
-              <span style="color:${eqG ? '#9e2219' : '#6b4b32'};font-weight:700">
-                ${eqG ? eqG.name : '未裝備（瑪莎商店購買或擊殺魔王掉落）'}
-              </span>
+          <div class="stat-row" style="flex-direction:column;align-items:stretch;gap:4px">
+            <div style="display:flex;justify-content:space-between;align-items:center;gap:6px;flex-wrap:wrap">
+              <div>
+                <strong>${GEAR_SLOT_LABELS[slot]}：</strong>
+                ${eqRoll ? this.renderQualityPill(eqRoll.quality) : ''}
+                <span style="color:${eqG ? eqCol : '#6b4b32'};font-weight:800">
+                  ${eqG ? eqG.name : '未裝備（瑪莎商店／魔王／魔塔取得）'}
+                </span>
+              </div>
             </div>
-            <div style="display:flex;gap:4px;flex-wrap:wrap">
-              ${ownedInSlot
-                .filter((id) => id !== eqId)
-                .map(
-                  (id) =>
-                    `<button class="btn-classic btn-wood" data-equip-gear="${id}" style="padding:3px 8px;font-size:11px">換裝 ${GEAR_CONFIGS[id].name}</button>`,
-                )
-                .join('')}
-            </div>
+            ${eqG?.mythicPerkId ? this.renderMythicPerkPill(eqG.mythicPerkId) : ''}
+            ${eqRoll && eqRoll.affixes.length > 0 ? this.renderAffixChips(eqRoll.affixes) : ''}
+            ${
+              unequippedInSlot.length > 0
+                ? `<div style="display:flex;flex-direction:column;gap:4px;margin-top:2px">
+                    ${unequippedInSlot
+                      .map((id) => {
+                        const g = GEAR_CONFIGS[id];
+                        const r = s.gearRolls[id];
+                        const qMeta = EQUIP_QUALITY_META[r?.quality ?? 'common'];
+                        const wrongClass = Boolean(g.requiredClass && g.requiredClass !== s.classId);
+                        const clsTag = g.requiredClass
+                          ? `<span class="class-req-tag ${wrongClass ? 'mismatch' : ''}">限:${CLASS_CONFIGS[g.requiredClass].name}</span>`
+                          : '';
+                        return `
+                          <div class="gear-sub-row">
+                            <span style="display:flex;align-items:center;gap:4px;flex-wrap:wrap">
+                              ${this.renderQualityPill(r?.quality ?? 'common')}
+                              <strong style="color:${qMeta.color};font-size:12px">${g.name}</strong>
+                              ${clsTag}
+                            </span>
+                            <div style="display:flex;gap:4px;flex-shrink:0">
+                              <button class="btn-classic btn-wood" data-equip-gear="${id}" ${wrongClass ? 'disabled' : ''} style="padding:2px 7px;font-size:11px">裝備</button>
+                              <button class="btn-classic btn-indigo" data-stash-gear="${id}" style="padding:2px 7px;font-size:11px">存倉</button>
+                              <button class="btn-classic btn-crimson" data-salvage-gear="${id}" style="padding:2px 7px;font-size:11px">分解</button>
+                            </div>
+                          </div>`;
+                      })
+                      .join('')}
+                  </div>`
+                : ''
+            }
           </div>`;
       })
       .join('');
 
     const weaponsHtml = s.inventory.weapons
-      .slice(-6)
+      .slice(-10)
       .reverse()
       .map((wp) => {
         const cfg = WEAPON_CONFIGS[wp.weaponId];
         const atk = computeWeaponTotalAttack(wp);
         const isEq = wp.uid === s.equippedWeapon.uid;
+        const qMeta = EQUIP_QUALITY_META[wp.quality] ?? EQUIP_QUALITY_META.common;
+        const reqClass = cfg.requiredClass ?? cfg.classId;
+        const wrongClass = reqClass !== s.classId;
+        const clsTag =
+          cfg.towerExclusive || wrongClass
+            ? `<span class="class-req-tag ${wrongClass ? 'mismatch' : ''}">限:${CLASS_CONFIGS[reqClass].name}</span>`
+            : '';
         return `
-          <div class="weapon-row ${isEq ? 'equipped' : ''}">
-            <span><strong>T${cfg.tier} ${cfg.name}${wp.enhanceLevel > 0 ? ` +${wp.enhanceLevel}` : ''}</strong>（攻 ${atk}）</span>
-            ${
-              isEq
-                ? `<span style="color:#1e7d5d;font-weight:800;font-size:12px">已裝備</span>`
-                : `<button class="btn-classic btn-wood" data-equip="${wp.uid}" style="padding:4px 10px;font-size:12px">裝備</button>`
-            }
+          <div class="weapon-row ${isEq ? 'equipped' : ''}" style="flex-direction:column;align-items:stretch;gap:4px">
+            <div style="display:flex;justify-content:space-between;align-items:center;gap:6px;flex-wrap:wrap">
+              <span style="display:flex;align-items:center;gap:4px;flex-wrap:wrap">
+                ${this.renderQualityPill(wp.quality)}
+                <strong style="color:${qMeta.color}">T${cfg.tier} ${cfg.name}${wp.enhanceLevel > 0 ? ` +${wp.enhanceLevel}` : ''}</strong>
+                <span style="font-size:11.5px;color:#381e10">（攻 ${atk}）</span>
+                ${clsTag}
+              </span>
+              <div style="display:flex;gap:4px;flex-shrink:0">
+                ${
+                  isEq
+                    ? `<span style="color:#1e7d5d;font-weight:800;font-size:12px">已裝備</span>`
+                    : `
+                      <button class="btn-classic btn-wood" data-equip="${wp.uid}" ${wrongClass ? 'disabled' : ''} style="padding:3px 8px;font-size:11.5px">裝備</button>
+                      <button class="btn-classic btn-indigo" data-stash-weapon="${wp.uid}" style="padding:3px 8px;font-size:11.5px">存倉</button>
+                      <button class="btn-classic btn-crimson" data-salvage-weapon="${wp.uid}" style="padding:3px 8px;font-size:11.5px">分解</button>
+                    `
+                }
+              </div>
+            </div>
+            ${cfg.mythicPerkId ? this.renderMythicPerkPill(cfg.mythicPerkId) : ''}
+            ${wp.affixes.length > 0 ? this.renderAffixChips(wp.affixes) : ''}
           </div>`;
       })
       .join('');
@@ -369,10 +567,23 @@ export class ModalOverlay {
       <div class="modal-backdrop" id="modal-bg">
         <div class="scroll-modal" id="modal-card">
           <div class="scroll-modal-header">
-            <h2>角色冊・${s.characterName}（${cls.name}${getGenderLabel(s.gender)}） Lv.${s.level} · 槽位 ${s.slotId}</h2>
+            <h2>角色冊・${s.characterName}（${cls.name}${getGenderLabel(s.gender)}） Lv.${s.level} · 戰力 ${s.combatPower}</h2>
             <button class="btn-classic btn-crimson" id="btn-modal-close">關閉</button>
           </div>
           <div class="scroll-modal-body">
+            <div class="char-quick-bar">
+              <span>🗼 魔塔最高：<strong>${s.highestTowerFloor} / 50 層</strong></span>
+              <span>⚔ 綜合戰力：<strong>${s.combatPower}</strong></span>
+              <div style="display:flex;gap:6px;flex-wrap:wrap">
+                <button class="btn-classic btn-indigo" id="btn-open-stash" style="padding:4px 10px;font-size:12px">
+                  📦 帳號共用倉庫 (${s.stashCount}/${SHARED_STASH_MAX_SLOTS})
+                </button>
+                <button class="btn-classic btn-crimson" id="btn-salvage-blue" style="padding:4px 10px;font-size:12px">
+                  ♻ 一鍵分解藍裝以下
+                </button>
+              </div>
+            </div>
+
             <div class="modal-grid-2">
               <div class="parchment-box">
                 <div style="font-weight:800;color:${s.statPoints > 0 ? '#b91c1c' : '#6b4b32'}">
@@ -396,6 +607,7 @@ export class ModalOverlay {
                   基礎閃避：${Math.round(d.evasionChance * 100)}%　｜　移動速度：${d.moveSpeed}<br/>
                   最大生命：${d.maxHp}　｜　最大法力：${d.maxMp}
                 </div>
+                ${affixSummaryHtml}
                 <div style="font-size:13px;font-weight:800;color:#1f4b87;line-height:1.6">
                   ⛏ 挖礦熟練度：Lv.${s.professions.mining.level}（${s.professions.mining.exp}/${miningNext}）<br/>
                   ⚒ 打鐵熟練度：Lv.${s.professions.smithing.level}（${s.professions.smithing.exp}/${smithNext}）
@@ -408,9 +620,13 @@ export class ModalOverlay {
               </div>
 
               <div class="parchment-box">
-                <div style="font-weight:800;color:#9e2219">
-                  目前武器：T${eqCfg.tier} ${eqCfg.name}${s.equippedWeapon.enhanceLevel > 0 ? ` +${s.equippedWeapon.enhanceLevel}` : ''}（總攻 ${eqAtk}）
+                <div style="font-weight:800;color:${eqColor};display:flex;align-items:center;gap:6px;flex-wrap:wrap">
+                  <span style="color:#381e10">目前武器：</span>
+                  ${this.renderQualityPill(s.equippedWeapon.quality)}
+                  <span>T${eqCfg.tier} ${eqCfg.name}${s.equippedWeapon.enhanceLevel > 0 ? ` +${s.equippedWeapon.enhanceLevel}` : ''}（總攻 ${eqAtk}）</span>
                 </div>
+                ${eqCfg.mythicPerkId ? this.renderMythicPerkPill(eqCfg.mythicPerkId) : ''}
+                ${this.renderAffixChips(s.equippedWeapon.affixes)}
                 <div style="font-weight:800;font-size:12.5px">
                   銀兩：${s.gold}G ｜ 鐵礦：${s.inventory.items.iron_ore} ｜ 秘銀：${s.inventory.items.mithril_ore} ｜ 龍晶：${s.inventory.items.dragon_crystal}
                 </div>
@@ -433,6 +649,12 @@ export class ModalOverlay {
     `;
 
     this.bindCommonClose();
+    this.container.querySelector('#btn-open-stash')?.addEventListener('click', () => {
+      this.open('sharedStash');
+    });
+    this.container.querySelector('#btn-salvage-blue')?.addEventListener('click', () => {
+      EventBus.emit(GAME_EVENTS.ACTION_SALVAGE_BLUE_AND_BELOW);
+    });
     this.container.querySelectorAll<HTMLButtonElement>('[data-stat]').forEach((b) => {
       b.addEventListener('click', () => {
         EventBus.emit(GAME_EVENTS.ACTION_ALLOCATE_STAT, { stat: b.dataset.stat as StatKey });
@@ -452,9 +674,29 @@ export class ModalOverlay {
         EventBus.emit(GAME_EVENTS.ACTION_EQUIP_WEAPON, { uid: b.dataset.equip });
       });
     });
+    this.container.querySelectorAll<HTMLButtonElement>('[data-stash-weapon]').forEach((b) => {
+      b.addEventListener('click', () => {
+        EventBus.emit(GAME_EVENTS.ACTION_STASH_DEPOSIT_WEAPON, { uid: b.dataset.stashWeapon });
+      });
+    });
+    this.container.querySelectorAll<HTMLButtonElement>('[data-salvage-weapon]').forEach((b) => {
+      b.addEventListener('click', () => {
+        EventBus.emit(GAME_EVENTS.ACTION_SALVAGE_WEAPON, { uid: b.dataset.salvageWeapon });
+      });
+    });
     this.container.querySelectorAll<HTMLButtonElement>('[data-equip-gear]').forEach((b) => {
       b.addEventListener('click', () => {
         EventBus.emit(GAME_EVENTS.ACTION_EQUIP_GEAR, { gearId: b.dataset.equipGear as GearId });
+      });
+    });
+    this.container.querySelectorAll<HTMLButtonElement>('[data-stash-gear]').forEach((b) => {
+      b.addEventListener('click', () => {
+        EventBus.emit(GAME_EVENTS.ACTION_STASH_DEPOSIT_GEAR, { gearId: b.dataset.stashGear as GearId });
+      });
+    });
+    this.container.querySelectorAll<HTMLButtonElement>('[data-salvage-gear]').forEach((b) => {
+      b.addEventListener('click', () => {
+        EventBus.emit(GAME_EVENTS.ACTION_SALVAGE_GEAR, { gearId: b.dataset.salvageGear as GearId });
       });
     });
   }
@@ -500,9 +742,10 @@ export class ModalOverlay {
           <div style="font-size:12.5px;font-weight:700;color:#1f4b87">
             穿戴頭飾、披甲、飾品後，除了大幅提升攻防血魔，角色 3D 外觀會即時呈現冰霜／烈焰光冠、披風色澤與環繞魔核！
           </div>
-          ${GEAR_LIST.map((g) => {
+          ${SHOP_GEAR_LIST.map((g) => {
             const owned = s.ownedGear.includes(g.id);
             const equipped = s.equippedGear[g.slot] === g.id;
+            const roll = owned ? s.gearRolls[g.id] : null;
             const rb = RARITY_BADGE[g.rarity] ?? RARITY_BADGE.common;
             const statsDesc = [
               g.bonusHp ? `+${g.bonusHp} 生命` : '',
@@ -517,9 +760,11 @@ export class ModalOverlay {
             return `
               <div class="craft-row">
                 <div>
-                  <span style="background:${rb.color};color:#fff;font-size:10px;padding:1px 6px;border-radius:5px;font-weight:800;margin-right:6px">${rb.label}・${GEAR_SLOT_LABELS[g.slot]}</span>
+                  <span style="background:${rb.color};color:#fff;font-size:10px;padding:1px 6px;border-radius:5px;font-weight:800;margin-right:6px">T${g.tier}・${GEAR_SLOT_LABELS[g.slot]}</span>
+                  ${roll ? this.renderQualityPill(roll.quality) : ''}
                   <strong style="font-size:14.5px;color:#9e2219">${g.name}</strong>
                   <div style="font-size:12px;font-weight:700;color:#1e7d5d;margin-top:2px">${statsDesc}</div>
+                  ${roll && roll.affixes.length > 0 ? this.renderAffixChips(roll.affixes) : ''}
                   <div style="font-size:11.5px;color:#6b4b32">${g.description}</div>
                 </div>
                 ${
@@ -747,6 +992,11 @@ export class ModalOverlay {
     const smithLvl = s.professions.smithing.level;
     const smithNext = getProfessionExpToNext(smithLvl);
 
+    // 若已有洗鍊預覽進行中，強制保持在詞條洗鍊分頁並鎖定該目標
+    if (s.pendingReforge && this.blacksmithTab !== 'reforge') {
+      this.blacksmithTab = 'reforge';
+    }
+
     let bodyHtml = '';
     if (this.blacksmithTab === 'enhance') {
       const wp = s.equippedWeapon;
@@ -762,7 +1012,12 @@ export class ModalOverlay {
 
       bodyHtml = `
         <div class="parchment-box">
-          <div style="font-size:18px;font-weight:800;color:#9e2219">目前裝備武器：T${cfg.tier} ${cfg.name} +${wp.enhanceLevel}</div>
+          <div style="font-size:17px;font-weight:800;color:#9e2219;display:flex;align-items:center;gap:6px;flex-wrap:wrap">
+            <span>目前裝備武器：</span>
+            ${this.renderQualityPill(wp.quality)}
+            <span>T${cfg.tier} ${cfg.name} +${wp.enhanceLevel}</span>
+          </div>
+          ${this.renderAffixChips(wp.affixes)}
           ${
             isMax
               ? `<div style="font-weight:800">已達最高強化等級（+${MAX_ENHANCE_LEVEL}），總攻擊力：${curAtk}</div>`
@@ -771,7 +1026,7 @@ export class ModalOverlay {
               目前總攻擊力：${curAtk} → 強化成功後：<strong>${curAtk + gain}</strong>（+${gain} 攻，含打鐵熟練加成）<br/>
               強化成功率：<strong>${rate}%</strong>（打鐵每升 1 級額外 +5% 成功率與 +1 附加攻）<br/>
               消耗材料：${oreName} x${cost.oreCost} ＋ 銀兩 ${cost.goldCost} G<br/>
-              安全保障：強化失敗不會爆裝，並仍可累積 +12 打鐵經驗！
+              安全保障：強化失敗不會爆裝，並完整保留品質與隨機詞條！
             </div>
             <div>
               <button class="btn-classic btn-crimson" id="btn-do-enhance" ${canAfford ? '' : 'disabled'} style="height:44px;min-width:240px;font-size:15px">
@@ -781,12 +1036,15 @@ export class ModalOverlay {
           }
         </div>
       `;
-    } else {
+    } else if (this.blacksmithTab === 'craft') {
       const recipes = getCraftableWeaponsForClass(s.classId);
       const smithBonus = Math.max(0, (smithLvl - 1) * 2);
+      const epicChancePct = Math.min(72, 24 + (smithLvl - 1) * 9);
       bodyHtml = `
         <div class="parchment-box">
-          <div style="font-weight:800;color:#1f4b87">目前打鐵熟練度 Lv.${smithLvl}：新鍛造武器額外附帶 +${smithBonus} 攻擊力！</div>
+          <div style="font-weight:800;color:#1f4b87">
+            打鐵熟練度 Lv.${smithLvl}：新鍛造武器額外 +${smithBonus} 攻，並享有約 ${epicChancePct}% 機率鍛出【史詩紫／傳說金】高品質詞條！
+          </div>
           ${recipes
             .map((r) => {
               const meetsLv = smithLvl >= r.requiredSmithingLevel;
@@ -824,13 +1082,187 @@ export class ModalOverlay {
             .join('')}
         </div>
       `;
+    } else {
+      // ===== 詞條洗鍊／重鑄分頁 =====
+      const weaponTargets = s.inventory.weapons.map((wp) => {
+        const cfg = WEAPON_CONFIGS[wp.weaponId];
+        return {
+          kind: 'weapon' as const,
+          key: wp.uid,
+          name: `${cfg.name}${wp.enhanceLevel > 0 ? ` +${wp.enhanceLevel}` : ''}`,
+          tier: cfg.tier,
+          quality: wp.quality,
+          affixes: wp.affixes,
+          equipped: wp.uid === s.equippedWeapon.uid,
+          tag: '武器',
+        };
+      });
+
+      const gearTargets = s.ownedGear
+        .filter((gid) => Boolean(GEAR_CONFIGS[gid]))
+        .map((gid) => {
+          const cfg = GEAR_CONFIGS[gid];
+          const roll = s.gearRolls[gid] ?? { quality: 'common' as EquipQuality, affixes: [] };
+          return {
+            kind: 'gear' as const,
+            key: gid,
+            name: cfg.name,
+            tier: cfg.tier,
+            quality: roll.quality,
+            affixes: roll.affixes,
+            equipped: s.equippedGear[cfg.slot] === gid,
+            tag: GEAR_SLOT_LABELS[cfg.slot],
+          };
+        });
+
+      const allTargets = [...weaponTargets, ...gearTargets];
+      if (s.pendingReforge) {
+        this.selectedReforgeTarget = {
+          kind: s.pendingReforge.targetKind,
+          key: s.pendingReforge.targetKey,
+        };
+      } else if (
+        !this.selectedReforgeTarget ||
+        !allTargets.some(
+          (t) =>
+            t.kind === this.selectedReforgeTarget?.kind &&
+            t.key === this.selectedReforgeTarget?.key,
+        )
+      ) {
+        this.selectedReforgeTarget = { kind: 'weapon', key: s.equippedWeapon.uid };
+      }
+
+      const activeTarget =
+        allTargets.find(
+          (t) =>
+            t.kind === this.selectedReforgeTarget?.kind &&
+            t.key === this.selectedReforgeTarget?.key,
+        ) ?? allTargets[0];
+
+      const pending = s.pendingReforge;
+      const compareHtml = pending
+        ? `
+          <div class="reforge-compare-panel">
+            <div class="reforge-compare-header">
+              <span>⚖ 洗鍊預覽：<strong>${pending.itemName}${pending.enhanceLevel > 0 ? ` +${pending.enhanceLevel}` : ''}</strong>（T${pending.tier}）</span>
+              ${
+                pending.upgradedQuality
+                  ? `<span class="reforge-upgrade-badge">✨ 品質升階！${EQUIP_QUALITY_META[pending.oldQuality].label} → ${EQUIP_QUALITY_META[pending.newQuality].label}</span>`
+                  : `<span style="font-size:12px;color:#6b4b32;font-weight:700">品質維持（已保留原有強化等級）</span>`
+              }
+            </div>
+            <div class="reforge-compare-grid">
+              <div class="reforge-col old">
+                <div class="reforge-col-title">
+                  <span>原詞條</span>
+                  ${this.renderQualityPill(pending.oldQuality)}
+                </div>
+                ${this.renderAffixChips(pending.oldAffixes)}
+              </div>
+              <div class="reforge-col new">
+                <div class="reforge-col-title">
+                  <span>✨ 新詞條</span>
+                  ${this.renderQualityPill(pending.newQuality)}
+                </div>
+                ${this.renderAffixChips(pending.newAffixes)}
+              </div>
+            </div>
+            <div class="reforge-decision-row">
+              <button class="btn-classic btn-jade" id="btn-reforge-accept" style="min-width:170px;height:40px;font-size:14px">
+                ✔ 保留新詞條
+              </button>
+              <button class="btn-classic btn-wood" id="btn-reforge-discard" style="min-width:150px;height:40px;font-size:14px">
+                ↩ 維持原樣
+              </button>
+            </div>
+          </div>
+        `
+        : '';
+
+      const cost = activeTarget ? getReforgeCost(activeTarget.tier) : null;
+      const oreName = cost ? ITEM_CONFIGS[cost.oreId].name : '';
+      const canReforge =
+        !pending &&
+        Boolean(activeTarget && cost) &&
+        s.inventory.items[cost!.oreId] >= cost!.oreCost &&
+        s.gold >= cost!.goldCost;
+      const upgradeRatePct = Math.min(48, 16 + (smithLvl - 1) * 4);
+
+      const selectorHtml = allTargets
+        .map((t) => {
+          const isSelected =
+            activeTarget?.kind === t.kind && activeTarget?.key === t.key;
+          return `
+            <button
+              class="reforge-target-btn ${isSelected ? 'selected' : ''}"
+              data-reforge-kind="${t.kind}"
+              data-reforge-key="${t.key}"
+              ${pending ? 'disabled' : ''}
+            >
+              <div style="display:flex;align-items:center;gap:4px;flex-wrap:wrap">
+                ${this.renderQualityPill(t.quality)}
+                <strong style="font-size:12.5px;color:#381e10">T${t.tier} ${t.name}</strong>
+              </div>
+              <div style="font-size:11px;color:#6b4b32;display:flex;justify-content:space-between;width:100%">
+                <span>${t.tag}${t.equipped ? '・裝備中' : ''}</span>
+                <span>${t.affixes.length} 條詞條</span>
+              </div>
+            </button>
+          `;
+        })
+        .join('');
+
+      bodyHtml = `
+        <div class="parchment-box">
+          <div style="font-size:12.5px;font-weight:700;color:#1f4b87">
+            選擇武器或防具消耗礦石與銀兩重新隨機詞條：完整保留 <strong>+0～+10 強化等級</strong>，永不降階，且有 <strong>${upgradeRatePct}%</strong> 機率升階品質（普通白裝洗鍊必定升至精良綠裝以上）！
+          </div>
+          ${compareHtml}
+          <div style="font-weight:800;font-size:13px;color:#9e2219">1. 選擇洗鍊裝備（點擊切換）：</div>
+          <div class="reforge-target-grid">${selectorHtml}</div>
+          ${
+            activeTarget && cost
+              ? `
+            <div class="reforge-action-box">
+              <div style="display:flex;align-items:center;gap:6px;flex-wrap:wrap;font-size:14.5px;font-weight:800;color:#9e2219">
+                <span>目標：</span>
+                ${this.renderQualityPill(activeTarget.quality)}
+                <span>T${activeTarget.tier} ${activeTarget.name}</span>
+              </div>
+              ${this.renderAffixChips(activeTarget.affixes)}
+              <div style="font-size:13px;font-weight:700;color:#381e10">
+                洗鍊消耗：<strong>${oreName} x${cost.oreCost}</strong> ＋ <strong>銀兩 ${cost.goldCost} G</strong>
+                （持有：${oreName} ${s.inventory.items[cost.oreId]} ｜ ${s.gold} G）
+              </div>
+              <div>
+                <button
+                  class="btn-classic btn-gold"
+                  id="btn-reforge-roll"
+                  ${canReforge ? '' : 'disabled'}
+                  style="height:42px;min-width:250px;font-size:14.5px"
+                >
+                  ${
+                    pending
+                      ? '請先於上方決定「保留新詞條」或「維持原樣」'
+                      : canReforge
+                        ? '⚒ 開始洗鍊（保留強化等級）'
+                        : '礦石或銀兩不足'
+                  }
+                </button>
+              </div>
+            </div>
+          `
+              : ''
+          }
+        </div>
+      `;
     }
 
     this.container.innerHTML = `
       <div class="modal-backdrop" id="modal-bg">
         <div class="scroll-modal" id="modal-card">
           <div class="scroll-modal-header">
-            <h2>⚒ 鐵匠巴隆的鑄劍坊（T2–T5 傳說鍛造）</h2>
+            <h2>⚒ 鐵匠巴隆的鑄劍坊（強化・傳說鍛造・詞條洗鍊）</h2>
             <button class="btn-classic btn-crimson" id="btn-modal-close">關閉</button>
           </div>
           <div class="scroll-modal-body">
@@ -839,7 +1271,8 @@ export class ModalOverlay {
             </div>
             <div class="tab-row">
               <button class="btn-classic ${this.blacksmithTab === 'enhance' ? 'btn-crimson' : 'btn-wood'}" id="tab-enhance">強化現有武器</button>
-              <button class="btn-classic ${this.blacksmithTab === 'craft' ? 'btn-crimson' : 'btn-wood'}" id="tab-craft">鍛造新武器（含 T4 秘銀／T5 龍晶）</button>
+              <button class="btn-classic ${this.blacksmithTab === 'craft' ? 'btn-crimson' : 'btn-wood'}" id="tab-craft">鍛造新武器（T2–T5）</button>
+              <button class="btn-classic ${this.blacksmithTab === 'reforge' ? 'btn-crimson' : 'btn-wood'}" id="tab-reforge">✨ 詞條洗鍊${s.pendingReforge ? ' (!)' : ''}</button>
             </div>
             ${bodyHtml}
           </div>
@@ -849,11 +1282,17 @@ export class ModalOverlay {
 
     this.bindCommonClose();
     this.container.querySelector('#tab-enhance')?.addEventListener('click', () => {
+      if (s.pendingReforge) return;
       this.blacksmithTab = 'enhance';
       this.render(true);
     });
     this.container.querySelector('#tab-craft')?.addEventListener('click', () => {
+      if (s.pendingReforge) return;
       this.blacksmithTab = 'craft';
+      this.render(true);
+    });
+    this.container.querySelector('#tab-reforge')?.addEventListener('click', () => {
+      this.blacksmithTab = 'reforge';
       this.render(true);
     });
     this.container.querySelector('#btn-do-enhance')?.addEventListener('click', () => {
@@ -863,6 +1302,313 @@ export class ModalOverlay {
       btn.addEventListener('click', () => {
         EventBus.emit(GAME_EVENTS.ACTION_CRAFT_WEAPON, { weaponId: btn.dataset.craft as WeaponId });
       });
+    });
+    this.container.querySelectorAll<HTMLButtonElement>('[data-reforge-key]').forEach((btn) => {
+      btn.addEventListener('click', () => {
+        const kind = btn.dataset.reforgeKind as 'weapon' | 'gear';
+        const key = btn.dataset.reforgeKey ?? '';
+        if (kind && key) {
+          this.selectedReforgeTarget = { kind, key };
+          this.render(true);
+        }
+      });
+    });
+    this.container.querySelector('#btn-reforge-roll')?.addEventListener('click', () => {
+      if (!this.selectedReforgeTarget) return;
+      EventBus.emit(GAME_EVENTS.ACTION_REFORGE_ROLL, {
+        targetKind: this.selectedReforgeTarget.kind,
+        targetKey: this.selectedReforgeTarget.key,
+      });
+    });
+    this.container.querySelector('#btn-reforge-accept')?.addEventListener('click', () => {
+      EventBus.emit(GAME_EVENTS.ACTION_REFORGE_ACCEPT);
+    });
+    this.container.querySelector('#btn-reforge-discard')?.addEventListener('click', () => {
+      EventBus.emit(GAME_EVENTS.ACTION_REFORGE_DISCARD);
+    });
+  }
+
+  private renderTowerEntry(s: HudSnapshot): void {
+    const highest = s.highestTowerFloor;
+    const checkpoints: number[] = [1];
+    for (let cp = 6; cp <= 46; cp += 5) {
+      if (highest >= cp - 1) {
+        checkpoints.push(cp);
+      }
+    }
+
+    const cpButtonsHtml = checkpoints
+      .map(
+        (fl) => `
+        <button class="btn-classic ${fl === 1 ? 'btn-jade' : 'btn-gold'}" data-start-tower="${fl}" style="min-width:128px;height:40px;font-size:13px">
+          ⚔ 從第 ${fl} 層出發
+        </button>`,
+      )
+      .join('');
+
+    this.container.innerHTML = `
+      <div class="modal-backdrop" id="modal-bg">
+        <div class="scroll-modal" id="modal-card" style="max-width:740px">
+          <div class="scroll-modal-header" style="background:linear-gradient(180deg,#6b21a8,#3b0764)">
+            <h2>🗼 無盡魔塔（1–50 層單人試煉擂台）</h2>
+            <button class="btn-classic btn-crimson" id="btn-modal-close">關閉</button>
+          </div>
+          <div class="scroll-modal-body">
+            <div class="parchment-box">
+              <div style="display:flex;justify-content:space-between;align-items:center;flex-wrap:wrap;gap:8px">
+                <strong style="font-size:16px;color:#6b21a8">歷史最高通關：第 ${highest} / 50 層</strong>
+                <span style="font-size:12.5px;font-weight:800;color:#1e7d5d">目前戰力：${s.combatPower}（Lv.${s.level}）</span>
+              </div>
+              <div style="font-size:12.5px;line-height:1.75;color:#381e10">
+                • <strong>限時通關</strong>：每層限時 90 秒，清光魔物自動回復 30% HP/MP 並 3 秒後進下一層。<br/>
+                • <strong>安全保障</strong>：死亡或超時<strong>不扣經驗</strong>，自動結算已掉落戰利品回城；途中隨時可點「🏆 領獎撤退」。<br/>
+                • <strong>全職業掉寶階梯</strong>：普通層 35%–60% 掉落隨機職業裝備（26 層起開放神話紅裝）。<br/>
+                • <strong>每 5 層強化頭目保底</strong>：<strong>100% 必掉全職業魔塔專屬裝備</strong>；15 層起可出<strong style="color:#dc2626">神話（紅裝）</strong>；30／40／50 層保底<strong style="color:#b45309">傳說（金）</strong>以上！
+              </div>
+            </div>
+
+            <div class="parchment-box">
+              <strong style="font-size:14px;color:#9e2219">選擇出發檢查點（每通關 5 層永久解鎖新起點）：</strong>
+              <div style="display:flex;flex-wrap:wrap;gap:8px;margin-top:4px">
+                ${cpButtonsHtml}
+              </div>
+            </div>
+          </div>
+        </div>
+      </div>
+    `;
+
+    this.bindCommonClose();
+    this.container.querySelectorAll<HTMLButtonElement>('[data-start-tower]').forEach((btn) => {
+      btn.addEventListener('click', () => {
+        const startFloor = Number(btn.dataset.startTower ?? 1);
+        EventBus.emit(GAME_EVENTS.ACTION_START_TOWER, { startFloor });
+      });
+    });
+  }
+
+  private renderSharedStash(s: HudSnapshot): void {
+    const stashItems = SharedStashSystem.getItems();
+    const stashCardsHtml =
+      stashItems.length === 0
+        ? `<div style="text-align:center;padding:16px;font-size:13px;color:#6b4b32;font-weight:700">
+            帳號共用倉庫目前是空的！你可以在角色冊 [C] 將打到的跨職業神裝點「存倉」，再切換其他角色槽位取出。
+          </div>`
+        : stashItems
+            .map((it) => {
+              if (it.kind === 'weapon') {
+                const cfg = WEAPON_CONFIGS[it.weapon.weaponId];
+                const atk = computeWeaponTotalAttack(it.weapon);
+                const qMeta = EQUIP_QUALITY_META[it.weapon.quality] ?? EQUIP_QUALITY_META.common;
+                const reqClass = cfg.requiredClass ?? cfg.classId;
+                const wrongClass = reqClass !== s.classId;
+                return `
+                  <div class="craft-row" style="flex-direction:column;align-items:stretch;gap:4px">
+                    <div style="display:flex;justify-content:space-between;align-items:center;gap:8px;flex-wrap:wrap">
+                      <span style="display:flex;align-items:center;gap:5px;flex-wrap:wrap">
+                        ${this.renderQualityPill(it.weapon.quality)}
+                        <strong style="color:${qMeta.color}">T${cfg.tier} ${cfg.name}${it.weapon.enhanceLevel > 0 ? ` +${it.weapon.enhanceLevel}` : ''}</strong>
+                        <span style="font-size:12px">（攻 ${atk}）</span>
+                        <span class="class-req-tag ${wrongClass ? 'mismatch' : ''}">限:${CLASS_CONFIGS[reqClass].name}</span>
+                      </span>
+                      <button class="btn-classic btn-jade" data-stash-take="${it.stashId}" style="padding:4px 11px;font-size:12px">
+                        取出至行囊
+                      </button>
+                    </div>
+                    ${cfg.mythicPerkId ? this.renderMythicPerkPill(cfg.mythicPerkId) : ''}
+                    ${it.weapon.affixes.length > 0 ? this.renderAffixChips(it.weapon.affixes) : ''}
+                  </div>`;
+              }
+              const cfg = GEAR_CONFIGS[it.gearId];
+              const qMeta = EQUIP_QUALITY_META[it.roll.quality] ?? EQUIP_QUALITY_META.common;
+              const wrongClass = Boolean(cfg.requiredClass && cfg.requiredClass !== s.classId);
+              const clsTag = cfg.requiredClass
+                ? `<span class="class-req-tag ${wrongClass ? 'mismatch' : ''}">限:${CLASS_CONFIGS[cfg.requiredClass].name}</span>`
+                : `<span class="class-req-tag">全職業</span>`;
+              return `
+                <div class="craft-row" style="flex-direction:column;align-items:stretch;gap:4px">
+                  <div style="display:flex;justify-content:space-between;align-items:center;gap:8px;flex-wrap:wrap">
+                    <span style="display:flex;align-items:center;gap:5px;flex-wrap:wrap">
+                      ${this.renderQualityPill(it.roll.quality)}
+                      <strong style="color:${qMeta.color}">T${cfg.tier} ${cfg.name}</strong>
+                      <span style="font-size:11.5px;color:#6b4b32">（${GEAR_SLOT_LABELS[cfg.slot]}）</span>
+                      ${clsTag}
+                    </span>
+                    <button class="btn-classic btn-jade" data-stash-take="${it.stashId}" style="padding:4px 11px;font-size:12px">
+                      取出至行囊
+                    </button>
+                  </div>
+                  ${cfg.mythicPerkId ? this.renderMythicPerkPill(cfg.mythicPerkId) : ''}
+                  ${it.roll.affixes.length > 0 ? this.renderAffixChips(it.roll.affixes) : ''}
+                </div>`;
+            })
+            .join('');
+
+    const depositWeapons = s.inventory.weapons.filter((w) => w.uid !== s.equippedWeapon.uid);
+    const equippedGearSet = new Set(Object.values(s.equippedGear).filter(Boolean));
+    const depositGear = s.ownedGear.filter((gid) => !equippedGearSet.has(gid) && Boolean(GEAR_CONFIGS[gid]));
+
+    const quickDepositHtml =
+      depositWeapons.length === 0 && depositGear.length === 0
+        ? `<div style="font-size:12px;color:#6b4b32">目前行囊沒有未穿戴的裝備可存入。</div>`
+        : `<div style="display:flex;flex-wrap:wrap;gap:6px">
+            ${depositWeapons
+              .map((w) => {
+                const cfg = WEAPON_CONFIGS[w.weaponId];
+                const qLabel = EQUIP_QUALITY_META[w.quality].label;
+                return `<button class="btn-classic btn-wood" data-stash-dep-w="${w.uid}" style="padding:3px 9px;font-size:11.5px">＋ 存 [${qLabel}]${cfg.name}</button>`;
+              })
+              .join('')}
+            ${depositGear
+              .map((gid) => {
+                const cfg = GEAR_CONFIGS[gid];
+                const r = s.gearRolls[gid];
+                const qLabel = EQUIP_QUALITY_META[r?.quality ?? 'common'].label;
+                return `<button class="btn-classic btn-wood" data-stash-dep-g="${gid}" style="padding:3px 9px;font-size:11.5px">＋ 存 [${qLabel}]${cfg.name}</button>`;
+              })
+              .join('')}
+          </div>`;
+
+    this.container.innerHTML = `
+      <div class="modal-backdrop" id="modal-bg">
+        <div class="scroll-modal" id="modal-card" style="max-width:780px">
+          <div class="scroll-modal-header" style="background:linear-gradient(180deg,#1d4ed8,#1e3a8a)">
+            <h2>📦 帳號共用倉庫（${stashItems.length} / ${SHARED_STASH_MAX_SLOTS} 格 · 3 角色槽位互通）</h2>
+            <button class="btn-classic btn-crimson" id="btn-modal-close">關閉</button>
+          </div>
+          <div class="scroll-modal-body">
+            <div class="parchment-box">
+              <div style="display:flex;justify-content:space-between;align-items:center;flex-wrap:wrap;gap:8px">
+                <span style="font-size:12.5px;font-weight:700;color:#1f4b87">
+                  同帳號的 3 個角色槽位共享此倉庫（已登入自動同步至 Firestore 雲端，離線存於本機）。
+                </span>
+                <button class="btn-classic btn-gold" id="btn-stash-back-char" style="padding:4px 10px;font-size:12px">
+                  ↩ 返回角色冊
+                </button>
+              </div>
+              <div style="font-weight:800;font-size:12.5px;color:#9e2219;margin-top:4px">快速存入目前角色未穿戴裝備：</div>
+              ${quickDepositHtml}
+            </div>
+
+            <div class="parchment-box">
+              <strong style="font-size:14px;color:#9e2219">倉庫內裝備清單（點擊「取出至行囊」轉移給目前角色 ${s.characterName}）：</strong>
+              ${stashCardsHtml}
+            </div>
+          </div>
+        </div>
+      </div>
+    `;
+
+    this.bindCommonClose();
+    this.container.querySelector('#btn-stash-back-char')?.addEventListener('click', () => {
+      this.open('character');
+    });
+    this.container.querySelectorAll<HTMLButtonElement>('[data-stash-take]').forEach((b) => {
+      b.addEventListener('click', () => {
+        EventBus.emit(GAME_EVENTS.ACTION_STASH_WITHDRAW, { stashId: b.dataset.stashTake });
+      });
+    });
+    this.container.querySelectorAll<HTMLButtonElement>('[data-stash-dep-w]').forEach((b) => {
+      b.addEventListener('click', () => {
+        EventBus.emit(GAME_EVENTS.ACTION_STASH_DEPOSIT_WEAPON, { uid: b.dataset.stashDepW });
+      });
+    });
+    this.container.querySelectorAll<HTMLButtonElement>('[data-stash-dep-g]').forEach((b) => {
+      b.addEventListener('click', () => {
+        EventBus.emit(GAME_EVENTS.ACTION_STASH_DEPOSIT_GEAR, { gearId: b.dataset.stashDepG as GearId });
+      });
+    });
+  }
+
+  private renderLeaderboard(s: HudSnapshot): void {
+    const lb = this.leaderboardState;
+    const cacheSec = LeaderboardSystem.getCacheRemainingSec(this.leaderboardTab);
+
+    const formatScore = (entry: LeaderboardEntry): string => {
+      if (this.leaderboardTab === 'tower_floor') {
+        const tStr = entry.clearTimeMs ? `（${(entry.clearTimeMs / 1000).toFixed(1)}s）` : '';
+        return `第 ${entry.score} 層 ${tStr}`;
+      }
+      if (this.leaderboardTab === 'flame_dragon_speed') {
+        return `${(entry.score / 1000).toFixed(2)} 秒`;
+      }
+      return `${entry.score.toLocaleString()} 戰力`;
+    };
+
+    const mySummary =
+      this.leaderboardTab === 'tower_floor'
+        ? `我的最佳紀錄：第 ${s.highestTowerFloor} 層`
+        : this.leaderboardTab === 'flame_dragon_speed'
+          ? `我的最佳紀錄：${s.bestBossClearMs ? `${(s.bestBossClearMs / 1000).toFixed(2)} 秒` : '尚未擊殺深淵炎龍'}`
+          : `我的目前戰力：${s.combatPower.toLocaleString()}`;
+
+    let tableHtml = '';
+    if (lb.loading) {
+      tableHtml = `<div style="text-align:center;padding:24px;font-weight:800;color:#6b4b32">⏳ 正在讀取全服榮耀榜...</div>`;
+    } else if (lb.offline) {
+      tableHtml = `
+        <div style="text-align:center;padding:20px;line-height:1.8;color:#6b4b32;font-weight:700">
+          🛰 目前為<strong>訪客離線模式</strong>。<br/>
+          請返回主選單登入 Firebase 帳號，即可即時瀏覽與角逐全服前 20 名排行榜！
+        </div>`;
+    } else if (lb.error) {
+      tableHtml = `<div style="text-align:center;padding:18px;color:#b91c1c;font-weight:800">⚠ ${lb.error}</div>`;
+    } else if (lb.entries.length === 0) {
+      tableHtml = `<div style="text-align:center;padding:22px;color:#6b4b32;font-weight:700">🏆 此榜單目前尚無人上榜，快成為第一位全服傳奇吧！</div>`;
+    } else {
+      tableHtml = `
+        <div class="lb-table">
+          ${lb.entries
+            .map((e, i) => {
+              const medal = i === 0 ? '🥇' : i === 1 ? '🥈' : i === 2 ? '🥉' : `#${i + 1}`;
+              const clsName = CLASS_CONFIGS[e.classId]?.name ?? e.classId;
+              return `
+                <div class="lb-row ${i < 3 ? 'top3' : ''}">
+                  <span class="lb-rank">${medal}</span>
+                  <span class="lb-name"><strong>${e.characterName}</strong> <small>Lv.${e.level} ${clsName}</small></span>
+                  <span class="lb-score">${formatScore(e)}</span>
+                </div>`;
+            })
+            .join('')}
+        </div>`;
+    }
+
+    this.container.innerHTML = `
+      <div class="modal-backdrop" id="modal-bg">
+        <div class="scroll-modal" id="modal-card" style="max-width:740px">
+          <div class="scroll-modal-header" style="background:linear-gradient(180deg,#b45309,#78350f)">
+            <h2>🏆 榮耀石碑・全服排行榜（前 20 名）</h2>
+            <button class="btn-classic btn-crimson" id="btn-modal-close">關閉</button>
+          </div>
+          <div class="scroll-modal-body">
+            <div class="tab-row">
+              <button class="btn-classic ${this.leaderboardTab === 'tower_floor' ? 'btn-crimson' : 'btn-wood'}" data-lb-tab="tower_floor">🗼 魔塔層數榜</button>
+              <button class="btn-classic ${this.leaderboardTab === 'combat_power' ? 'btn-crimson' : 'btn-wood'}" data-lb-tab="combat_power">⚔ 綜合戰力榜</button>
+              <button class="btn-classic ${this.leaderboardTab === 'flame_dragon_speed' ? 'btn-crimson' : 'btn-wood'}" data-lb-tab="flame_dragon_speed">🔥 深淵炎龍速刷榜</button>
+            </div>
+            <div class="parchment-box">
+              <div style="display:flex;justify-content:space-between;align-items:center;flex-wrap:wrap;gap:8px">
+                <strong style="color:#9e2219;font-size:13.5px">${mySummary}</strong>
+                <button class="btn-classic btn-wood" id="btn-lb-refresh" ${lb.loading || lb.offline ? 'disabled' : ''} style="padding:3px 10px;font-size:11.5px">
+                  🔄 刷新榜單${cacheSec > 0 ? `（快取 ${cacheSec}s）` : ''}
+                </button>
+              </div>
+              ${tableHtml}
+            </div>
+          </div>
+        </div>
+      </div>
+    `;
+
+    this.bindCommonClose();
+    this.container.querySelectorAll<HTMLButtonElement>('[data-lb-tab]').forEach((btn) => {
+      btn.addEventListener('click', () => {
+        const nextTab = btn.dataset.lbTab as LeaderboardBoardId;
+        void this.loadLeaderboardTab(nextTab, false);
+      });
+    });
+    this.container.querySelector('#btn-lb-refresh')?.addEventListener('click', () => {
+      void this.loadLeaderboardTab(this.leaderboardTab, true);
     });
   }
 

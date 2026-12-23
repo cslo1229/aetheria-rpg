@@ -1,0 +1,31 @@
+rules_version = '2';
+service cloud.firestore {
+  match /databases/{database}/documents {
+    // 玩家個人 3 槽位雲端存檔（僅本人可讀寫）
+    match /users/{userId} {
+      allow read, write: if request.auth != null && request.auth.uid == userId;
+
+      // 第 5B 階段：帳號 24 格共用倉庫（僅本人可讀寫，跨 3 個角色槽位互通）
+      match /shared_stash/{docId} {
+        allow read, write: if request.auth != null && request.auth.uid == userId;
+      }
+    }
+
+    // 第 5B 階段：全服三榜排行榜（魔塔層數／綜合戰力／深淵炎龍速刷）
+    // 已登入玩家皆可查詢榜單，但僅限寫入自己的 uid 條目
+    match /leaderboards/{boardId}/entries/{uid} {
+      allow read: if request.auth != null;
+      allow write: if request.auth != null
+        && request.auth.uid == uid
+        && boardId in ['tower_floor', 'combat_power', 'flame_dragon_speed']
+        && request.resource.data.uid == request.auth.uid
+        && request.resource.data.characterName is string
+        && request.resource.data.characterName.size() >= 1
+        && request.resource.data.characterName.size() <= 20
+        && request.resource.data.score is number
+        && request.resource.data.score > 0
+        && request.resource.data.level is number
+        && request.resource.data.level >= 1;
+    }
+  }
+}

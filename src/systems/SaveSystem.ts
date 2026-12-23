@@ -5,17 +5,20 @@ import {
   SAVE_SLOTS_STORAGE_KEY,
   SAVE_VERSION,
 } from '../config/gameConfig';
-import { GEAR_CONFIGS } from '../config/gear';
+import { GEAR_CONFIGS, isValidAffixType, isValidEquipQuality } from '../config/gear';
 import { isValidMapId, MAP_CONFIGS, PLAYER_SPAWN } from '../config/mapConfig';
 import { QUEST_LIST } from '../config/quests';
 import { getSkillsForClass, SKILL_MAP } from '../config/skills';
 import { WEAPON_CONFIGS } from '../config/weapons';
 import {
   ClassId,
+  EquipAffix,
+  EquipQuality,
   GearId,
   GearSlot,
   Gender,
   MapId,
+  OwnedGearRoll,
   OwnedWeapon,
   QuestProgress,
   SaveData,
@@ -25,6 +28,27 @@ import {
 } from '../types/game';
 
 const EXPORT_PREFIX = 'AETH4:';
+
+function sanitizeAffixes(raw: unknown): EquipAffix[] {
+  if (!Array.isArray(raw)) return [];
+  const out: EquipAffix[] = [];
+  for (const item of raw) {
+    if (
+      item &&
+      typeof item === 'object' &&
+      isValidAffixType((item as { type?: unknown }).type) &&
+      typeof (item as { value?: unknown }).value === 'number' &&
+      Number.isFinite((item as { value: number }).value) &&
+      (item as { value: number }).value > 0
+    ) {
+      out.push({
+        type: (item as { type: EquipAffix['type'] }).type,
+        value: (item as { value: number }).value,
+      });
+    }
+  }
+  return out.slice(0, 4);
+}
 
 export function createWeaponUid(weaponId: WeaponId): string {
   return `${weaponId}_${Date.now().toString(36)}_${Math.random().toString(36).slice(2, 6)}`;
@@ -96,6 +120,8 @@ export class SaveSystem {
       weaponId: starterWeaponId,
       enhanceLevel: 0,
       bonusAttackFromSmithing: 0,
+      quality: 'common',
+      affixes: [],
     };
 
     const stats = { ...classCfg.baseStats };
@@ -104,7 +130,8 @@ export class SaveSystem {
       armor: null,
       accessory: null,
     };
-    const derived = computeDerivedStats(classId, 1, stats, starterWeapon, equippedGear);
+    const gearRolls: Partial<Record<GearId, OwnedGearRoll>> = {};
+    const derived = computeDerivedStats(classId, 1, stats, starterWeapon, equippedGear, gearRolls);
     const { skillLevels, skillSlots } = buildDefaultSkillsForClass(classId);
     const cleanName = (characterName ?? '').trim().slice(0, 14) || defaultCharacterName(classId, gender);
 
@@ -128,6 +155,7 @@ export class SaveSystem {
       equippedWeaponUid: starterWeapon.uid,
       equippedGear,
       ownedGear: [],
+      gearRolls,
       quests: buildDefaultQuests(),
       inventory: {
         items: {
@@ -149,13 +177,14 @@ export class SaveSystem {
         x: PLAYER_SPAWN.x,
         y: PLAYER_SPAWN.y,
       },
+      highestTowerFloor: 0,
       savedAt: new Date().toISOString(),
     };
   }
 
   /**
-   * 嚴格驗證並正規化任意版本（v1 / v2 / v3 / v4）的存檔物件至 v4 格式。
-   * 格式不符時回傳 null，確保絕不寫入壞檔。
+   * 嚴格驗證並正規化任意版本（v1 / v2 / v3 / v4）的存檔物件至最新格式。
+   * 舊裝備無損保留原本強化值並自動補上預設品質與空詞條陣列。
    */
   static normalizeSaveData(rawObj: unknown, fallbackSlotId: SlotId = 1): SaveData | null {
     if (!rawObj || typeof rawObj !== 'object') return null;
@@ -192,12 +221,17 @@ export class SaveSystem {
 
     const validWeapons: OwnedWeapon[] = parsed.inventory.weapons
       .filter((w) => w && typeof w.uid === 'string' && w.weaponId in WEAPON_CONFIGS)
-      .map((w) => ({
-        uid: w.uid,
-        weaponId: w.weaponId,
-        enhanceLevel: Math.max(0, Math.min(10, Math.floor(Number(w.enhanceLevel) || 0))),
-        bonusAttackFromSmithing: Math.max(0, Math.floor(Number(w.bonusAttackFromSmithing) || 0)),
-      }));
+      .map((w) => {
+        const quality: EquipQuality = isValidEquipQuality(w.quality) ? w.quality : 'common';
+        return {
+          uid: w.uid,
+          weaponId: w.weaponId,
+          enhanceLevel: Math.max(0, Math.min(10, Math.floor(Number(w.enhanceLevel) || 0))),
+          bonusAttackFromSmithing: Math.max(0, Math.floor(Number(w.bonusAttackFromSmithing) || 0)),
+          quality,
+          affixes: sanitizeAffixes(w.affixes),
+        };
+      });
     if (validWeapons.length === 0) return null;
 
     const equippedUid = validWeapons.some((w) => w.uid === parsed.equippedWeaponUid)
@@ -243,6 +277,21 @@ export class SaveSystem {
         )
       : [];
 
+    const gearRolls: Partial<Record<GearId, OwnedGearRoll>> = {};
+    const rawRolls =
+      parsed.gearRolls && typeof parsed.gearRolls === 'object' ? parsed.gearRolls : {};
+    for (const gid of ownedGear) {
+      const existing = rawRolls[gid];
+      if (existing && typeof existing === 'object') {
+        gearRolls[gid] = {
+          quality: isValidEquipQuality(existing.quality) ? existing.quality : 'common',
+          affixes: sanitizeAffixes(existing.affixes),
+        };
+      } else {
+        gearRolls[gid] = { quality: 'common', affixes: [] };
+      }
+    }
+
     const equippedGear: Record<GearSlot, GearId | null> = {
       helm: null,
       armor: null,
@@ -283,8 +332,18 @@ export class SaveSystem {
         : defaultCharacterName(normalizedClassId, gender);
 
     const rawItems = parsed.inventory.items as Partial<Record<string, number>> | undefined;
+    const highestTowerFloor =
+      typeof parsed.highestTowerFloor === 'number' && Number.isFinite(parsed.highestTowerFloor)
+        ? Math.max(0, Math.floor(parsed.highestTowerFloor))
+        : 0;
+    const bestBossClearMs =
+      typeof parsed.bestBossClearMs === 'number' &&
+      Number.isFinite(parsed.bestBossClearMs) &&
+      parsed.bestBossClearMs > 0
+        ? Math.floor(parsed.bestBossClearMs)
+        : undefined;
 
-    return {
+    const normalized: SaveData = {
       version: SAVE_VERSION,
       slotId,
       characterName,
@@ -309,6 +368,7 @@ export class SaveSystem {
       equippedWeaponUid: equippedUid,
       equippedGear,
       ownedGear,
+      gearRolls,
       quests,
       inventory: {
         items: {
@@ -342,8 +402,12 @@ export class SaveSystem {
             ? parsed.position.y
             : mapDefaultSpawn.y,
       },
+      highestTowerFloor,
+      ...(bestBossClearMs !== undefined ? { bestBossClearMs } : {}),
       savedAt: typeof parsed.savedAt === 'string' ? parsed.savedAt : new Date().toISOString(),
     };
+
+    return normalized;
   }
 
   /**

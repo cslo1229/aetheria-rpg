@@ -14,7 +14,9 @@ export type SfxKind =
   | 'craft'
   | 'levelUp'
   | 'bossWarn'
-  | 'portal';
+  | 'portal'
+  | 'dropLegendary'
+  | 'dropMythic';
 
 /**
  * 零外部音檔的 Web Audio 奇幻音效與多地圖 BGM 合成引擎：
@@ -187,6 +189,18 @@ export class AudioSystem {
         this.playTone(392, 0.24, 'sine', 0.09, 987.77, 0);
         this.playTone(587.33, 0.28, 'triangle', 0.08, 1318.5, 0.07);
         break;
+      case 'dropLegendary':
+        this.playTone(1046.5, 0.14, 'sine', 0.1, undefined, 0);
+        this.playTone(1318.5, 0.16, 'sine', 0.1, undefined, 0.07);
+        this.playTone(1567.98, 0.28, 'triangle', 0.11, undefined, 0.14);
+        break;
+      case 'dropMythic':
+        this.playTone(220.0, 0.45, 'sawtooth', 0.09, 440, 0);
+        this.playTone(523.25, 0.22, 'triangle', 0.11, undefined, 0.06);
+        this.playTone(659.25, 0.24, 'triangle', 0.11, undefined, 0.14);
+        this.playTone(1046.5, 0.36, 'sine', 0.13, undefined, 0.22);
+        this.playTone(1318.5, 0.42, 'sine', 0.12, undefined, 0.32);
+        break;
     }
   }
 
@@ -208,10 +222,19 @@ export class AudioSystem {
     const abyssMelody = [329.63, 349.23, 392.0, 493.88, 440.0, 392.0, 349.23, 329.63];
     const abyssBass = [164.81, 146.83, 130.81, 123.47];
 
+    // 無盡魔塔：緊湊神祕試煉戰曲（A 和聲小調）
+    const towerMelody = [440.0, 523.25, 659.25, 830.61, 659.25, 587.33, 523.25, 415.3];
+    const towerBass = [220.0, 207.65, 196.0, 174.61];
+
     this.bgmTimer = window.setInterval(() => {
       if (this.muted || !this.ctx || this.ctx.state !== 'running') return;
 
-      if (this.currentMapId === 'frost_plains') {
+      if (this.currentMapId === 'endless_tower') {
+        const note = towerMelody[this.bgmStep % towerMelody.length];
+        this.playTone(note, 0.24, 'triangle', 0.028);
+        const b = towerBass[this.bgmStep % towerBass.length];
+        this.playTone(b, 0.28, 'sawtooth', 0.02);
+      } else if (this.currentMapId === 'frost_plains') {
         const note = frostMelody[this.bgmStep % frostMelody.length];
         this.playTone(note, 0.45, 'sine', 0.026);
         if (this.bgmStep % 2 === 0) {

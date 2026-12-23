@@ -345,13 +345,103 @@ export const WEAPON_CONFIGS: Record<WeaponId, WeaponConfig> = {
     description: '聖光淨化龍晶而成的傳說權杖，審判深淵的終極聖器。',
     color: 0xfacc15,
   },
+
+  // ==================== 第 5B 階段：無盡魔塔全職業專屬武器（T5） ====================
+  worldbreaker_blade: {
+    id: 'worldbreaker_blade',
+    name: '破界魔劍',
+    classId: 'warrior',
+    requiredClass: 'warrior',
+    towerExclusive: true,
+    mythicPerkId: 'warrior_aoe_25',
+    tier: 5,
+    baseAttack: 138,
+    bonusStat: { str: 22, con: 15 },
+    craftIronCost: 0,
+    craftGoldCost: 0,
+    requiredSmithingLevel: 99,
+    description: '【魔塔專屬・限戰士】劈開維度裂縫的猩紅魔劍，大幅擴張旋風斬與裂地星爆範圍。',
+    color: 0xdc2626,
+  },
+  phantom_fangs: {
+    id: 'phantom_fangs',
+    name: '幽影雙牙',
+    classId: 'thief',
+    requiredClass: 'thief',
+    towerExclusive: true,
+    mythicPerkId: 'thief_crit_haste',
+    tier: 5,
+    baseAttack: 130,
+    bonusStat: { dex: 24, str: 14 },
+    craftIronCost: 0,
+    craftGoldCost: 0,
+    requiredSmithingLevel: 99,
+    description: '【魔塔專屬・限盜賊】凝結暗影毒霧的魔塔雙刃，暴擊瞬間激發極速連斬。',
+    color: 0x991b1b,
+  },
+  starfall_longbow: {
+    id: 'starfall_longbow',
+    name: '星殞長弓',
+    classId: 'archer',
+    requiredClass: 'archer',
+    towerExclusive: true,
+    mythicPerkId: 'archer_multishot_plus2',
+    tier: 5,
+    baseAttack: 132,
+    bonusStat: { dex: 22, str: 14 },
+    craftIronCost: 0,
+    craftGoldCost: 0,
+    requiredSmithingLevel: 99,
+    description: '【魔塔專屬・限弓箭手】以墜星神木製成的星辰魔弓，多重箭額外分裂兩支星箭。',
+    color: 0xef4444,
+  },
+  voidstar_staff: {
+    id: 'voidstar_staff',
+    name: '虛空星杖',
+    classId: 'wizard',
+    requiredClass: 'wizard',
+    towerExclusive: true,
+    mythicPerkId: 'wizard_mp_cost_minus20',
+    tier: 5,
+    baseAttack: 140,
+    bonusStat: { int: 26, con: 10 },
+    craftIronCost: 0,
+    craftGoldCost: 0,
+    requiredSmithingLevel: 99,
+    description: '【魔塔專屬・限法師】汲取魔塔虛空星髓的終極法杖，大幅降低所有法術 MP 消耗。',
+    color: 0xb91c1c,
+  },
+  sanctuary_scepter: {
+    id: 'sanctuary_scepter',
+    name: '聖域權杖',
+    classId: 'priest',
+    requiredClass: 'priest',
+    towerExclusive: true,
+    mythicPerkId: 'priest_heal_shield',
+    tier: 5,
+    baseAttack: 132,
+    bonusStat: { int: 22, con: 16 },
+    craftIronCost: 0,
+    craftGoldCost: 0,
+    requiredSmithingLevel: 99,
+    description: '【魔塔專屬・限祭司】蘊藏遠古聖域庇護的紅金權杖，治療同時展開神聖減傷護盾。',
+    color: 0xf43f5e,
+  },
 };
+
+export const TOWER_EXCLUSIVE_WEAPON_IDS: WeaponId[] = [
+  'worldbreaker_blade',
+  'phantom_fangs',
+  'starfall_longbow',
+  'voidstar_staff',
+  'sanctuary_scepter',
+];
 
 export const MAX_ENHANCE_LEVEL = 10;
 
 export function getCraftableWeaponsForClass(classId: ClassId): WeaponConfig[] {
   return Object.values(WEAPON_CONFIGS)
-    .filter((w) => w.classId === classId && w.tier >= 2)
+    .filter((w) => w.classId === classId && w.tier >= 2 && !w.towerExclusive)
     .sort((a, b) => a.tier - b.tier);
 }
 
@@ -387,3 +477,19 @@ export function computeWeaponTotalAttack(owned: OwnedWeapon): number {
   const basePerLv = cfg.tier >= 5 ? 8 : cfg.tier >= 4 ? 6 : 4;
   return cfg.baseAttack + owned.enhanceLevel * basePerLv + owned.bonusAttackFromSmithing;
 }
+
+export function getClassWeaponForTier(classId: ClassId, tier: 1 | 2 | 3 | 4 | 5): WeaponConfig {
+  const match = Object.values(WEAPON_CONFIGS).find(
+    (w) => w.classId === classId && w.tier === tier && !w.towerExclusive,
+  );
+  return (
+    match ?? Object.values(WEAPON_CONFIGS).find((w) => w.classId === classId && !w.towerExclusive)!
+  );
+}
+
+export function getRandomTowerExclusiveWeapon(): WeaponConfig {
+  const id =
+    TOWER_EXCLUSIVE_WEAPON_IDS[Math.floor(Math.random() * TOWER_EXCLUSIVE_WEAPON_IDS.length)];
+  return WEAPON_CONFIGS[id];
+}
+

@@ -87,6 +87,7 @@ class AuthSystemService {
             displayLabel,
           };
           void this.pullAndMergeCloudSlots();
+          void import('./SharedStashSystem').then((m) => m.SharedStashSystem.pullFromCloud());
         } else {
           this.currentUser = null;
         }

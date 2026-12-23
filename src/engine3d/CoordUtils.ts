@@ -1,6 +1,12 @@
 import * as THREE from 'three';
 import { TILE_SIZE, WORLD_HEIGHT, WORLD_WIDTH } from '../config/gameConfig';
-import { SAFE_ZONE_RIGHT_X, TOWN_GATE_Y_MAX, TOWN_GATE_Y_MIN } from '../config/mapConfig';
+import {
+  SAFE_ZONE_RIGHT_X,
+  TOWER_ARENA_CENTER,
+  TOWER_ARENA_RADIUS,
+  TOWN_GATE_Y_MAX,
+  TOWN_GATE_Y_MIN,
+} from '../config/mapConfig';
 import { MapId } from '../types/game';
 
 /**
@@ -41,8 +47,13 @@ export function randomBetween(min: number, max: number): number {
  * - dawn_town：平整石板城鎮 + 柔和微風丘陵 + 東側古墓星壇
  * - frost_plains：雪原丘陵 + 中央冰封湖低窪平地 + 東側冰晶龍壇高台
  * - molten_abyss：崎嶇黑曜石階地 + 熔岩河谷低槽 + 東側火山炎龍圓台
+ * - endless_tower：平整古代圓形遺跡擂台
  */
 export function getTerrainHeight(logicX: number, logicY: number, mapId: MapId = activeMapId): number {
+  if (mapId === 'endless_tower') {
+    return 0.2;
+  }
+
   const x = logicX * WORLD_SCALE;
   const z = logicY * WORLD_SCALE;
 
@@ -184,6 +195,7 @@ export const MAP_OBSTACLES: Record<MapId, RectObstacle[]> = {
   ],
   frost_plains: [],
   molten_abyss: [],
+  endless_tower: [],
 };
 
 export const STATIC_OBSTACLES = MAP_OBSTACLES.dawn_town;
@@ -197,6 +209,20 @@ export function resolveWorldCollision(
   radius: number,
   mapId: MapId = activeMapId,
 ): { x: number; y: number } {
+  if (mapId === 'endless_tower') {
+    const dx = x - TOWER_ARENA_CENTER.x;
+    const dy = y - TOWER_ARENA_CENTER.y;
+    const maxR = TOWER_ARENA_RADIUS - radius;
+    const dist = Math.hypot(dx, dy);
+    if (dist > maxR && dist > 0.001) {
+      return {
+        x: TOWER_ARENA_CENTER.x + (dx / dist) * maxR,
+        y: TOWER_ARENA_CENTER.y + (dy / dist) * maxR,
+      };
+    }
+    return { x, y };
+  }
+
   let rx = clamp(x, TILE_SIZE + radius, WORLD_WIDTH - TILE_SIZE - radius);
   let ry = clamp(y, TILE_SIZE + radius, WORLD_HEIGHT - TILE_SIZE - radius);
 
@@ -231,6 +257,9 @@ export function resolveWorldCollision(
 }
 
 export function hitsStaticWall(x: number, y: number, radius = 8, mapId: MapId = activeMapId): boolean {
+  if (mapId === 'endless_tower') {
+    return Math.hypot(x - TOWER_ARENA_CENTER.x, y - TOWER_ARENA_CENTER.y) > TOWER_ARENA_RADIUS - radius;
+  }
   if (x < TILE_SIZE + radius || x > WORLD_WIDTH - TILE_SIZE - radius) return true;
   if (y < TILE_SIZE + radius || y > WORLD_HEIGHT - TILE_SIZE - radius) return true;
   for (const box of MAP_OBSTACLES[mapId]) {

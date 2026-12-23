@@ -41,15 +41,21 @@ export class Portal3D {
     base.receiveShadow = true;
     this.group.add(base);
 
-    // 外層青色發光魔法陣
+    const isTower = placement.theme === 'tower';
+    const outerColor = isTower ? 0xa855f7 : 0x22d3ee;
+    const innerColor = isTower ? 0xe9d5ff : 0xa5f3fc;
+    const beamColor = isTower ? 0x9333ea : 0x06b6d4;
+    const crystalColor = isTower ? 0xd8b4fe : 0x67e8f9;
+
+    // 外層發光魔法陣
     const outerGeo = new THREE.RingGeometry(1.3, 1.65, 32);
     outerGeo.rotateX(-Math.PI / 2);
     this.outerRing = new THREE.Mesh(
       outerGeo,
       new THREE.MeshBasicMaterial({
-        color: 0x22d3ee,
+        color: outerColor,
         transparent: true,
-        opacity: 0.85,
+        opacity: 0.88,
         side: THREE.DoubleSide,
         depthWrite: false,
       }),
@@ -63,9 +69,9 @@ export class Portal3D {
     this.innerRing = new THREE.Mesh(
       innerGeo,
       new THREE.MeshBasicMaterial({
-        color: 0xa5f3fc,
+        color: innerColor,
         transparent: true,
-        opacity: 0.9,
+        opacity: 0.92,
         side: THREE.DoubleSide,
         depthWrite: false,
       }),
@@ -75,25 +81,25 @@ export class Portal3D {
 
     // 半透明垂直傳送光柱
     this.beam = new THREE.Mesh(
-      new THREE.CylinderGeometry(1.15, 1.32, 4.6, 20, 1, true),
+      new THREE.CylinderGeometry(1.15, 1.32, isTower ? 6.2 : 4.6, 20, 1, true),
       new THREE.MeshBasicMaterial({
-        color: 0x06b6d4,
+        color: beamColor,
         transparent: true,
-        opacity: 0.22,
+        opacity: isTower ? 0.28 : 0.22,
         side: THREE.DoubleSide,
         depthWrite: false,
       }),
     );
-    this.beam.position.y = 2.4;
+    this.beam.position.y = isTower ? 3.2 : 2.4;
     this.group.add(this.beam);
 
     // 中央浮動傳送水晶
     this.crystal = new THREE.Mesh(
-      new THREE.OctahedronGeometry(0.42, 0),
+      new THREE.OctahedronGeometry(isTower ? 0.5 : 0.42, 0),
       new THREE.MeshStandardMaterial({
-        color: 0x67e8f9,
-        emissive: 0x06b6d4,
-        emissiveIntensity: 1.15,
+        color: crystalColor,
+        emissive: beamColor,
+        emissiveIntensity: 1.25,
         roughness: 0.15,
         metalness: 0.4,
       }),

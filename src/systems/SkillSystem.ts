@@ -214,6 +214,8 @@ export class SkillSystem {
       const lv = player.state.skillLevels[def.id] ?? 0;
       const unlocked = lv > 0;
       const effectiveLv = Math.max(1, lv);
+      const cdrMult = Math.max(0.55, 1 - Math.min(0.45, player.derived.affixTotals.cdrPct));
+      const mpCostMult = player.hasMythicPerk('wizard_mp_cost_minus20') ? 0.8 : 1;
 
       snapshots.push({
         slotIndex: i,
@@ -223,9 +225,9 @@ export class SkillSystem {
         tier: def.tier,
         level: lv,
         iconColor: def.iconColor,
-        mpCost: def.getMpCost(effectiveLv),
+        mpCost: Math.max(1, Math.round(def.getMpCost(effectiveLv) * mpCostMult)),
         cooldownRemainingMs: this.cooldowns.get(def.id) ?? 0,
-        cooldownTotalMs: def.getCooldownMs(effectiveLv),
+        cooldownTotalMs: Math.max(400, Math.round(def.getCooldownMs(effectiveLv) * cdrMult)),
         unlocked,
       });
     }
@@ -257,14 +259,16 @@ export class SkillSystem {
       return { cast: false, reason: 'cooldown' };
     }
 
-    const mpCost = def.getMpCost(lv);
+    const mpCostMult = ctx.player.hasMythicPerk('wizard_mp_cost_minus20') ? 0.8 : 1;
+    const mpCost = Math.max(1, Math.round(def.getMpCost(lv) * mpCostMult));
     if (ctx.player.state.mp < mpCost) {
       ctx.vfx.spawnFloatingText(ctx.player.x, ctx.player.y, '魔力不足！', '#60a5fa', 16, 2.9);
       return { cast: false, reason: 'low_mp', message: '魔力（MP）不足！可按 7 飲用藍藥水。' };
     }
 
     ctx.player.state.mp -= mpCost;
-    this.cooldowns.set(skillId, def.getCooldownMs(lv));
+    const cdrMult = Math.max(0.55, 1 - Math.min(0.45, ctx.player.derived.affixTotals.cdrPct));
+    this.cooldowns.set(skillId, Math.max(400, Math.round(def.getCooldownMs(lv) * cdrMult)));
     ctx.player.aimAt(ctx.aimAngle, ctx.cameraYaw);
     ctx.player.triggerWeaponSwing();
 
@@ -390,7 +394,8 @@ export class SkillSystem {
 
       case 'warrior_t2': {
         const forceCrit = consumeStealthCrit();
-        const radius = 130 + (lv - 1) * 12;
+        const aoeBonus = player.hasMythicPerk('warrior_aoe_25') ? 1.25 : 1;
+        const radius = Math.round((130 + (lv - 1) * 12) * aoeBonus);
         const mult = 1.65 + (lv - 1) * 0.22;
         vfx.spawnRingWave(player.x, player.y, radius, 0x38bdf8, 340);
         vfx.spawnRingWave(player.x, player.y, radius * 0.72, 0xfacc15, 270);
@@ -448,7 +453,8 @@ export class SkillSystem {
 
       case 'warrior_t5': {
         const forceCrit = consumeStealthCrit();
-        const radius = 185 + (lv - 1) * 15;
+        const aoeBonus = player.hasMythicPerk('warrior_aoe_25') ? 1.25 : 1;
+        const radius = Math.round((185 + (lv - 1) * 15) * aoeBonus);
         const mult = 2.6 + (lv - 1) * 0.35;
         const stunMs = Math.round((1.6 + (lv - 1) * 0.35) * 1000);
 
@@ -663,9 +669,10 @@ export class SkillSystem {
 
       case 'archer_t2': {
         const forceCrit = consumeStealthCrit();
-        const count = 2 + lv;
+        const extraArrows = player.hasMythicPerk('archer_multishot_plus2') ? 2 : 0;
+        const count = 2 + lv + extraArrows;
         const mult = 1.05 + (lv - 1) * 0.14;
-        const spread = 0.16;
+        const spread = extraArrows > 0 ? 0.13 : 0.16;
         const startOffset = -((count - 1) / 2) * spread;
         for (let i = 0; i < count; i++) {
           const a = aimAngle + startOffset + i * spread;
@@ -970,6 +977,10 @@ export class SkillSystem {
       case 'priest_t2': {
         const healAmt = Math.round(player.derived.maxHp * (0.35 + lv * 0.07) + mAtk * 0.8);
         player.healHp(healAmt, true);
+        if (player.hasMythicPerk('priest_heal_shield')) {
+          player.applyBuff('sanctuaryShield', '聖域護盾', '#fb7185', 3000, 1);
+          vfx.spawnFloatingText(player.x, player.y, '聖域護盾 3s！', '#fda4af', 15, 3.1);
+        }
         vfx.spawnHolyPillar(player.x, player.y, 52, 0x4ade80, 560);
         vfx.spawnRingWave(player.x, player.y, 130, 0x4ade80, 420);
         vfx.spawnBurstParticles(player.x, player.y, 0xfef08a, 14, 90, 1.2);
@@ -1010,6 +1021,10 @@ export class SkillSystem {
         const healAmt = Math.round(player.derived.maxHp * (0.2 + lv * 0.04));
 
         player.healHp(healAmt, true);
+        if (player.hasMythicPerk('priest_heal_shield')) {
+          player.applyBuff('sanctuaryShield', '聖域護盾', '#fb7185', 3000, 1);
+          vfx.spawnFloatingText(player.x, player.y, '聖域護盾 3s！', '#fda4af', 15, 3.1);
+        }
         vfx.spawnExplosionSphere(player.x, player.y, radius * 0.72, 0xfef08a, 380);
         vfx.spawnRingWave(player.x, player.y, radius, 0xfde047, 400);
         vfx.spawnRingWave(player.x, player.y, radius * 0.65, 0x4ade80, 320);

@@ -1,8 +1,32 @@
 import * as THREE from 'three';
-import { ENABLE_DEBUG_TOOLS, getExpToNextLevel, RECALL_COOLDOWN_MS } from '../config/gameConfig';
-import { GEAR_CONFIGS } from '../config/gear';
+import { CLASS_CONFIGS } from '../config/classes';
+import {
+  computeCombatPower,
+  ENABLE_DEBUG_TOOLS,
+  getExpToNextLevel,
+  RECALL_COOLDOWN_MS,
+  WORLD_HEIGHT,
+  WORLD_WIDTH,
+} from '../config/gameConfig';
+import {
+  EQUIP_QUALITY_META,
+  EQUIP_QUALITY_ORDER,
+  GEAR_CONFIGS,
+  getRandomTowerExclusiveGear,
+  getSalvageReward,
+  rollAffixesForTier,
+  rollEquipQuality,
+  rollTowerFloorQuality,
+  SHOP_GEAR_LIST,
+} from '../config/gear';
 import { ITEM_CONFIGS } from '../config/items';
-import { isInsideSafeZone, MAP_CONFIGS } from '../config/mapConfig';
+import { isInsideSafeZone, MAP_CONFIGS, TOWER_ARENA_CENTER } from '../config/mapConfig';
+import { MONSTER_CONFIGS } from '../config/monsters';
+import {
+  getClassWeaponForTier,
+  getRandomTowerExclusiveWeapon,
+  WEAPON_CONFIGS,
+} from '../config/weapons';
 import { LootDrop3D } from '../entities/LootDrop3D';
 import { Monster3D } from '../entities/Monster3D';
 import { Npc3D } from '../entities/Npc3D';
@@ -15,14 +39,18 @@ import { AudioSystem } from '../systems/AudioSystem';
 import { AuthSystem } from '../systems/AuthSystem';
 import { CraftingSystem } from '../systems/CraftingSystem';
 import { EventBus, GAME_EVENTS } from '../systems/EventBus';
+import { LeaderboardSystem } from '../systems/LeaderboardSystem';
 import { MiningSystem } from '../systems/MiningSystem';
 import { MultiplayerSystem } from '../systems/MultiplayerSystem';
 import { QuestSystem } from '../systems/QuestSystem';
-import { SaveSystem } from '../systems/SaveSystem';
+import { createWeaponUid, SaveSystem } from '../systems/SaveSystem';
+import { SharedStashSystem } from '../systems/SharedStashSystem';
 import { ShopPotionKind, ShopSystem } from '../systems/ShopSystem';
 import { SkillHitPayload, SkillSystem } from '../systems/SkillSystem';
 import {
   BossHudSnapshot,
+  ClassId,
+  EquipQuality,
   GearId,
   HudSnapshot,
   ItemId,
@@ -33,8 +61,10 @@ import {
   NetworkPlayerState,
   NetworkSupportEvent,
   NetworkVfxEvent,
+  ReforgeProposal,
   SaveData,
   StatKey,
+  TowerHudSnapshot,
   WeaponId,
   ZoneId,
 } from '../types/game';
@@ -42,8 +72,6 @@ import { CameraController3D } from './CameraController3D';
 import { clamp, getTerrainHeight, randomBetween, setActiveMap, WORLD_SCALE, wrapAngle } from './CoordUtils';
 import { FloatingTextEvent, VfxManager3D } from './VfxManager3D';
 import { WorldBuilder3D } from './WorldBuilder3D';
-import { MONSTER_CONFIGS } from '../config/monsters';
-import { WORLD_HEIGHT, WORLD_WIDTH } from '../config/gameConfig';
 
 export interface ProjectedWorldEntities {
   camera: THREE.PerspectiveCamera;
@@ -81,6 +109,27 @@ export class GameEngine3D {
   private lootDrops: LootDrop3D[] = [];
   private remotePlayersMap = new Map<string, RemotePlayer3D>();
   private rewardedKillKeys = new Set<string>();
+  private pendingReforge: ReforgeProposal | null = null;
+  private flameDragonFightStartMs: number | null = null;
+  private towerRun: {
+    active: boolean;
+    floor: number;
+    remainingMs: number;
+    floorStartMs: number;
+    monstersTotal: number;
+    clearingCountdownMs: number | null;
+    sessionClearedFloors: number;
+    sessionDropsCount: number;
+  } = {
+    active: false,
+    floor: 1,
+    remainingMs: 90000,
+    floorStartMs: 0,
+    monstersTotal: 0,
+    clearingCountdownMs: null,
+    sessionClearedFloors: 0,
+    sessionDropsCount: 0,
+  };
 
   private miningSystem = new MiningSystem();
   private skillSystem = new SkillSystem();
@@ -222,8 +271,13 @@ export class GameEngine3D {
     this.comboTimerMs = 0;
     this.autoSaveTimerMs = 0;
     this.recallCooldownMs = 0;
+    this.pendingReforge = null;
+    this.flameDragonFightStartMs = null;
+    this.towerRun.active = false;
+    this.towerRun.clearingCountdownMs = null;
 
-    const targetMap = saveData.mapId || 'dawn_town';
+    const targetMap: MapId =
+      saveData.mapId && saveData.mapId !== 'endless_tower' ? saveData.mapId : 'dawn_town';
     this.currentMapId = targetMap;
     setActiveMap(targetMap);
     this.worldBuilder.loadMap(targetMap);
@@ -599,9 +653,22 @@ export class GameEngine3D {
     EventBus.on(GAME_EVENTS.ACTION_EQUIP_WEAPON, (payload: unknown) => {
       if (!this.player) return;
       const { uid } = payload as { uid: string };
+      const targetWp = this.player.state.inventory.weapons.find((w) => w.uid === uid);
+      if (targetWp) {
+        const wCfg = WEAPON_CONFIGS[targetWp.weaponId];
+        const reqClass = wCfg.requiredClass ?? wCfg.classId;
+        if (reqClass !== this.player.state.classId) {
+          this.emitToast(
+            `「${wCfg.name}」限定【${CLASS_CONFIGS[reqClass].name}】裝備！可存入帳號共用倉庫給其他角色。`,
+            '#fca5a5',
+          );
+          return;
+        }
+      }
       if (this.player.equipWeapon(uid)) {
         this.audio.playSfx('craft');
         this.saveProgressSilent();
+        this.syncCombatPowerLeaderboard();
         this.emitToast('已更換裝備武器！', '#93c5fd');
         this.emitHudSnapshot();
       }
@@ -712,6 +779,172 @@ export class GameEngine3D {
       this.emitHudSnapshot();
     });
 
+    EventBus.on(GAME_EVENTS.ACTION_REFORGE_ROLL, (payload: unknown) => {
+      if (!this.player) return;
+      const { targetKind, targetKey } = payload as {
+        targetKind: 'weapon' | 'gear';
+        targetKey: string;
+      };
+      const res = CraftingSystem.rollReforgePreview(this.player.state, targetKind, targetKey);
+      if (res.success && res.proposal) {
+        this.pendingReforge = res.proposal;
+        this.audio.playSfx(res.proposal.upgradedQuality ? 'levelUp' : 'craft');
+        this.notifyQuestReady(QuestSystem.recordEvent(this.player.state, 'smith_action', 1));
+        this.saveProgressSilent(true);
+      }
+      this.emitToast(res.message, res.success ? '#fde047' : '#fca5a5');
+      if (res.smithingLeveledUp) {
+        this.emitToast(
+          `打鐵熟練度提升至 Lv.${this.player.state.professions.smithing.level}！`,
+          '#fde047',
+        );
+      }
+      this.emitHudSnapshot();
+    });
+
+    EventBus.on(GAME_EVENTS.ACTION_REFORGE_ACCEPT, () => {
+      if (!this.player || !this.pendingReforge) return;
+      const res = CraftingSystem.applyReforgeProposal(this.player.state, this.pendingReforge);
+      this.pendingReforge = null;
+      if (res.success) {
+        this.player.recalculateDerivedStats();
+        this.audio.playSfx('heal');
+        this.vfx.spawnRingWave(this.player.x, this.player.y, 82, 0xfacc15, 360);
+        this.saveProgressSilent(true);
+        this.syncCombatPowerLeaderboard();
+      }
+      this.emitToast(res.message, res.success ? '#4ade80' : '#fca5a5');
+      this.emitHudSnapshot();
+    });
+
+    EventBus.on(GAME_EVENTS.ACTION_REFORGE_DISCARD, () => {
+      if (!this.pendingReforge) return;
+      this.pendingReforge = null;
+      this.emitToast('已放棄新洗鍊詞條，維持裝備原樣。', '#cbd5e1');
+      this.emitHudSnapshot();
+    });
+
+    EventBus.on(GAME_EVENTS.ACTION_SALVAGE_WEAPON, (payload: unknown) => {
+      if (!this.player) return;
+      const { uid } = payload as { uid: string };
+      const res = CraftingSystem.salvageWeapon(this.player.state, uid);
+      if (res.success) {
+        this.audio.playSfx('coin');
+        this.saveProgressSilent(true);
+      }
+      this.emitToast(res.message, res.success ? '#fde047' : '#fca5a5');
+      this.emitHudSnapshot();
+    });
+
+    EventBus.on(GAME_EVENTS.ACTION_SALVAGE_GEAR, (payload: unknown) => {
+      if (!this.player) return;
+      const { gearId } = payload as { gearId: GearId };
+      const res = CraftingSystem.salvageGear(this.player.state, gearId);
+      if (res.success) {
+        this.audio.playSfx('coin');
+        this.saveProgressSilent(true);
+      }
+      this.emitToast(res.message, res.success ? '#fde047' : '#fca5a5');
+      this.emitHudSnapshot();
+    });
+
+    EventBus.on(GAME_EVENTS.ACTION_SALVAGE_BLUE_AND_BELOW, () => {
+      if (!this.player) return;
+      const res = CraftingSystem.salvageBlueAndBelow(this.player.state);
+      if (res.success) {
+        this.audio.playSfx('coin');
+        this.saveProgressSilent(true);
+      }
+      this.emitToast(res.message, res.success ? '#4ade80' : '#cbd5e1');
+      this.emitHudSnapshot();
+    });
+
+    EventBus.on(GAME_EVENTS.ACTION_STASH_DEPOSIT_WEAPON, (payload: unknown) => {
+      if (!this.player) return;
+      const { uid } = payload as { uid: string };
+      if (uid === this.player.state.equippedWeaponUid) {
+        this.emitToast('無法存入正在裝備中的武器！', '#fca5a5');
+        return;
+      }
+      const idx = this.player.state.inventory.weapons.findIndex((w) => w.uid === uid);
+      if (idx < 0) return;
+      const wp = this.player.state.inventory.weapons[idx];
+      const res = SharedStashSystem.depositWeapon(wp);
+      if (res.ok) {
+        this.player.state.inventory.weapons.splice(idx, 1);
+        this.audio.playSfx('coin');
+        this.saveProgressSilent(true);
+      }
+      this.emitToast(res.message, res.ok ? '#38bdf8' : '#fca5a5');
+      this.emitHudSnapshot();
+    });
+
+    EventBus.on(GAME_EVENTS.ACTION_STASH_DEPOSIT_GEAR, (payload: unknown) => {
+      if (!this.player) return;
+      const { gearId } = payload as { gearId: GearId };
+      const cfg = GEAR_CONFIGS[gearId];
+      if (!cfg) return;
+      if (this.player.state.equippedGear[cfg.slot] === gearId) {
+        this.emitToast('請先換下裝備中的防具／飾品再存入倉庫！', '#fca5a5');
+        return;
+      }
+      const idx = this.player.state.ownedGear.indexOf(gearId);
+      if (idx < 0) return;
+      const roll = this.player.state.gearRolls[gearId] ?? { quality: 'common' as EquipQuality, affixes: [] };
+      const res = SharedStashSystem.depositGear(gearId, roll);
+      if (res.ok) {
+        this.player.state.ownedGear.splice(idx, 1);
+        delete this.player.state.gearRolls[gearId];
+        this.audio.playSfx('coin');
+        this.saveProgressSilent(true);
+      }
+      this.emitToast(res.message, res.ok ? '#38bdf8' : '#fca5a5');
+      this.emitHudSnapshot();
+    });
+
+    EventBus.on(GAME_EVENTS.ACTION_STASH_WITHDRAW, (payload: unknown) => {
+      if (!this.player) return;
+      const { stashId } = payload as { stashId: string };
+      const item = SharedStashSystem.takeItem(stashId);
+      if (!item) {
+        this.emitToast('倉庫中找不到該裝備。', '#fca5a5');
+        return;
+      }
+      if (item.kind === 'weapon') {
+        this.player.state.inventory.weapons.push(item.weapon);
+        const cfg = WEAPON_CONFIGS[item.weapon.weaponId];
+        this.audio.playSfx('coin');
+        this.emitToast(`📦 已取出武器「${cfg.name}」至角色行囊！`, '#4ade80');
+      } else {
+        const cfg = GEAR_CONFIGS[item.gearId];
+        if (!this.player.state.ownedGear.includes(item.gearId)) {
+          this.player.state.ownedGear.push(item.gearId);
+          this.player.state.gearRolls[item.gearId] = item.roll;
+        } else {
+          // 若角色已擁有同名防具，直接覆蓋為倉庫取出之品質詞條
+          this.player.state.gearRolls[item.gearId] = item.roll;
+          this.player.recalculateDerivedStats();
+        }
+        this.audio.playSfx('coin');
+        this.emitToast(`📦 已取出防具「${cfg.name}」至角色行囊！`, '#4ade80');
+      }
+      this.saveProgressSilent(true);
+      this.syncCombatPowerLeaderboard();
+      this.emitHudSnapshot();
+    });
+
+    EventBus.on(GAME_EVENTS.ACTION_START_TOWER, (payload: unknown) => {
+      if (!this.player) return;
+      const { startFloor } = (payload as { startFloor?: number }) ?? {};
+      EventBus.emit(GAME_EVENTS.CLOSE_MODALS);
+      this.startTowerRun(startFloor ?? 1);
+    });
+
+    EventBus.on(GAME_EVENTS.ACTION_RETREAT_TOWER, () => {
+      if (!this.player || !this.towerRun.active) return;
+      this.retreatFromTower('retreat');
+    });
+
     EventBus.on(GAME_EVENTS.ACTION_TELEPORT_MAP, (payload: unknown) => {
       if (!this.player) return;
       const { mapId } = payload as { mapId: MapId };
@@ -753,6 +986,7 @@ export class GameEngine3D {
     });
 
     EventBus.on(GAME_EVENTS.ACTION_RETURN_MENU, () => {
+      this.pendingReforge = null;
       this.stopToMenu();
     });
 
@@ -843,6 +1077,7 @@ export class GameEngine3D {
 
   /**
    * 統一本機對怪物造成傷害入口：
+   * - 自動套用裝備隨機詞條（暴傷加成、對 Boss 增傷、吸血回復）
    * - 房主／單機：直接計算扣血、紀錄自己為參戰貢獻者，死亡時廣播 15 秒共鬥擊殺獎勵
    * - 非房主連線玩家：推送至 `damage_queue` 由房主統一結算，本機立即給予命中閃白與粒子手感
    */
@@ -854,16 +1089,33 @@ export class GameEngine3D {
       return { killed: false, damage: 0, isCrit: false };
     }
 
-    if (!this.multiplayer.isOnline() || this.multiplayer.isHost()) {
+    const affixTotals = this.player?.derived.affixTotals;
+    const enrichedOptions = {
+      ...payload.options,
+      critDamageBonus: affixTotals?.critDamageBonus ?? 0,
+      bossDamageBonus: affixTotals?.bossDamageBonus ?? 0,
+    };
+
+    if (!this.towerRun.active && monster.config.id === 'boss_flame_dragon' && this.flameDragonFightStartMs === null) {
+      this.flameDragonFightStartMs = performance.now();
+    }
+
+    if (!this.multiplayer.isOnline() || this.multiplayer.isHost() || this.towerRun.active) {
       const res = monster.takeDamage(
         payload.rawAttack,
         payload.critChance,
         payload.multiplier,
         payload.sourceX,
         payload.sourceY,
-        payload.options,
+        enrichedOptions,
         this.multiplayer.getMyUid(),
       );
+      if (res.damage > 0 && this.player) {
+        this.player.applyLifesteal(res.damage);
+        if (res.isCrit && this.player.hasMythicPerk('thief_crit_haste')) {
+          this.player.applyBuff('critHaste', '幽影迅襲', '#f43f5e', 2000, 1);
+        }
+      }
       if (!res.killed && payload.statusEffect) {
         monster.applyStatus(payload.statusEffect.type, payload.statusEffect.durationMs, {
           tickDamage: payload.statusEffect.tickDamage,
@@ -873,9 +1125,11 @@ export class GameEngine3D {
       return res;
     }
 
-    // 非房主模式：送入房主傷害佇列＋立即本地命中手感
+    // 非房主模式：送入房主傷害佇列＋立即本地命中與吸血手感
     monster.model.triggerHitFlash(80);
     this.vfx.spawnBurstParticles(monster.x, monster.y, 0x38bdf8, 4, 60, 1.0);
+    const estDmg = Math.max(2, Math.round(payload.rawAttack * payload.multiplier * 0.85));
+    this.player?.applyLifesteal(estDmg);
     this.multiplayer.sendDamageEvent({
       monsterId: monster.id,
       rawAttack: payload.rawAttack,
@@ -890,7 +1144,7 @@ export class GameEngine3D {
       executeBonus: payload.options?.executeBonus,
       statusEffect: payload.statusEffect,
     });
-    return { killed: false, damage: 1, isCrit: false };
+    return { killed: false, damage: estDmg, isCrit: false };
   }
 
   private handleIncomingDamageQueue(evt: NetworkDamageEvent): void {
@@ -1033,6 +1287,10 @@ export class GameEngine3D {
 
   private handleRecallTown(): void {
     if (!this.player || this.isModalOpen) return;
+    if (this.towerRun.active) {
+      this.retreatFromTower('retreat');
+      return;
+    }
     if (this.recallCooldownMs > 0) {
       this.emitToast(`回城捲軸冷卻中（剩餘 ${Math.ceil(this.recallCooldownMs / 1000)} 秒）`, '#fca5a5');
       return;
@@ -1246,6 +1504,38 @@ export class GameEngine3D {
    */
   private handleMonsterKilled(monster: Monster3D): void {
     if (!this.player) return;
+
+    if (this.towerRun.active) {
+      const floor = this.towerRun.floor;
+      const expGain = Math.round((32 + floor * 18) * (monster.config.isBoss ? 3.2 : 1));
+      const goldGain = Math.round((14 + floor * 9) * (monster.config.isBoss ? 3.0 : 1));
+      this.player.addGold(goldGain);
+      const leveledUp = this.player.addExp(expGain);
+      this.vfx.spawnFloatingText(
+        monster.x,
+        monster.y,
+        `+${expGain} EXP  +${goldGain}G`,
+        '#fde68a',
+        monster.config.isBoss ? 19 : 14,
+        2.6,
+      );
+      if (leveledUp) {
+        this.audio.playSfx('levelUp');
+        this.emitToast(
+          `升級至 Lv.${this.player.state.level}！獲得 5 屬性點 (C) 與 1 技能點 SP (K)`,
+          '#fde047',
+        );
+        this.syncCombatPowerLeaderboard();
+      }
+
+      const anyAlive = this.monsters.some((m) => m.isAlive());
+      if (!anyAlive && this.towerRun.clearingCountdownMs === null) {
+        this.handleTowerFloorCleared(monster.x, monster.y);
+      }
+      this.emitHudSnapshot();
+      return;
+    }
+
     const myUid = this.multiplayer.getMyUid();
     const participants = monster.getRecentParticipants(15000);
     if (!this.multiplayer.isOnline()) {
@@ -1273,6 +1563,13 @@ export class GameEngine3D {
     }
   }
 
+  private playDropSfxForQuality(quality: EquipQuality): void {
+    if (quality === 'mythic') this.audio.playSfx('dropMythic');
+    else if (quality === 'legendary') this.audio.playSfx('dropLegendary');
+    else if (quality === 'epic') this.audio.playSfx('levelUp');
+    else this.audio.playSfx('coin');
+  }
+
   private grantIndependentKillRewards(monsterConfigId: MonsterId, dropX: number, dropY: number): void {
     if (!this.player) return;
     const cfg = MONSTER_CONFIGS[monsterConfigId];
@@ -1298,20 +1595,67 @@ export class GameEngine3D {
       }
     }
 
-    // 魔王稀有史詩／傳說裝備獨立掉落（隊友互不搶裝）
+    // 魔王稀有史詩／傳說防具獨立 3D 光柱掉落（紫／金光柱）
     if (cfg.gearDrops) {
       for (const gd of cfg.gearDrops) {
-        if (!this.player.state.ownedGear.includes(gd.gearId) && Math.random() <= gd.chance) {
-          this.player.state.ownedGear.push(gd.gearId);
-          const gCfg = GEAR_CONFIGS[gd.gearId];
-          this.audio.playSfx('levelUp');
-          const tierStr = gCfg.rarity === 'legendary' ? '傳說' : '史詩';
-          this.emitToast(`★ 擊敗魔王獲得${tierStr}裝備「${gCfg.name}」！請按 [C] 角色冊裝備！`, '#facc15');
-        }
+        if (Math.random() > gd.chance) continue;
+        const gCfg = GEAR_CONFIGS[gd.gearId];
+        const rolledQuality = rollEquipQuality('boss');
+        const rolledAffixes = rollAffixesForTier(gCfg.tier, rolledQuality);
+        this.lootDrops.push(
+          new LootDrop3D(this.scene, dropX, dropY, {
+            kind: 'gear',
+            gearId: gd.gearId,
+            roll: { quality: rolledQuality, affixes: rolledAffixes },
+          }),
+        );
+        this.playDropSfxForQuality(rolledQuality);
       }
     }
 
-    // 任務進度回報
+    // 魔王與野外小怪隨機武器 3D 光柱掉落（Boss 高機率紫～金，小怪白～藍）
+    if (cfg.isBoss && Math.random() <= 0.45) {
+      const bossTier: 1 | 2 | 3 | 4 | 5 = cfg.level <= 12 ? 3 : cfg.level <= 24 ? 4 : 5;
+      const wCfg = getClassWeaponForTier(this.player.state.classId, bossTier);
+      const quality = rollEquipQuality('boss');
+      const affixes = rollAffixesForTier(wCfg.tier, quality);
+      this.lootDrops.push(
+        new LootDrop3D(this.scene, dropX, dropY, {
+          kind: 'weapon',
+          weapon: {
+            uid: createWeaponUid(wCfg.id),
+            weaponId: wCfg.id,
+            enhanceLevel: 0,
+            bonusAttackFromSmithing: 0,
+            quality,
+            affixes,
+          },
+        }),
+      );
+      this.playDropSfxForQuality(quality);
+    } else if (!cfg.isBoss && Math.random() <= 0.12) {
+      const mobTier: 1 | 2 | 3 | 4 | 5 =
+        cfg.level < 6 ? 1 : cfg.level < 12 ? 2 : cfg.level < 20 ? 3 : 4;
+      const wCfg = getClassWeaponForTier(this.player.state.classId, mobTier);
+      const quality = rollEquipQuality('mob');
+      const affixes = rollAffixesForTier(wCfg.tier, quality);
+      this.lootDrops.push(
+        new LootDrop3D(this.scene, dropX, dropY, {
+          kind: 'weapon',
+          weapon: {
+            uid: createWeaponUid(wCfg.id),
+            weaponId: wCfg.id,
+            enhanceLevel: 0,
+            bonusAttackFromSmithing: 0,
+            quality,
+            affixes,
+          },
+        }),
+      );
+      this.playDropSfxForQuality(quality);
+    }
+
+    // 任務進度與深淵炎龍速刷計時回報
     if (cfg.id === 'slime') {
       this.notifyQuestReady(QuestSystem.recordEvent(this.player.state, 'kill_slime', 1));
     } else if (cfg.id === 'wolf' || cfg.id === 'goblin') {
@@ -1324,7 +1668,34 @@ export class GameEngine3D {
       this.emitToast('❄🏆 恭喜討伐極北魔王「寒冰魔龍」！冰霜史詩戰利品已灑落！', '#38bdf8');
     } else if (cfg.id === 'boss_flame_dragon') {
       this.notifyQuestReady(QuestSystem.recordEvent(this.player.state, 'kill_flame_dragon', 1));
-      this.emitToast('🔥🏆 恭喜討伐終極世界魔王「深淵炎龍」！傳說龍族秘寶降世！', '#fb923c');
+      if (this.flameDragonFightStartMs !== null) {
+        const elapsedMs = Math.max(500, Math.round(performance.now() - this.flameDragonFightStartMs));
+        this.flameDragonFightStartMs = null;
+        const prevBest = this.player.state.bestBossClearMs;
+        if (!prevBest || elapsedMs < prevBest) {
+          this.player.state.bestBossClearMs = elapsedMs;
+          this.saveProgressSilent(true);
+          void LeaderboardSystem.submitBestScore({
+            boardId: 'flame_dragon_speed',
+            characterName: this.player.state.characterName,
+            classId: this.player.state.classId,
+            level: this.player.state.level,
+            score: elapsedMs,
+            clearTimeMs: elapsedMs,
+          });
+          this.emitToast(
+            `🔥🏆 深淵炎龍速刷刷新個人紀錄：${(elapsedMs / 1000).toFixed(2)} 秒！已提交排行榜！`,
+            '#fb923c',
+          );
+        } else {
+          this.emitToast(
+            `🔥🏆 擊敗「深淵炎龍」（耗時 ${(elapsedMs / 1000).toFixed(2)} 秒｜最佳 ${(prevBest / 1000).toFixed(2)} 秒）！`,
+            '#fb923c',
+          );
+        }
+      } else {
+        this.emitToast('🔥🏆 恭喜討伐終極世界魔王「深淵炎龍」！傳說龍族秘寶降世！', '#fb923c');
+      }
     }
 
     if (leveledUp) {
@@ -1334,6 +1705,490 @@ export class GameEngine3D {
         '#fde047',
       );
       this.saveProgressSilent(true);
+      this.syncCombatPowerLeaderboard();
+    }
+    this.emitHudSnapshot();
+  }
+
+  // ==================== 第 5B 階段：無盡魔塔副本（1–50 層）與 3D 拾取系統 ====================
+
+  private syncCombatPowerLeaderboard(): void {
+    if (!this.player) return;
+    const cp = computeCombatPower(
+      this.player.state.level,
+      this.player.derived,
+      this.player.getEquippedWeapon(),
+      this.player.state.equippedGear,
+      this.player.state.gearRolls,
+    );
+    void LeaderboardSystem.submitBestScore({
+      boardId: 'combat_power',
+      characterName: this.player.state.characterName,
+      classId: this.player.state.classId,
+      level: this.player.state.level,
+      score: cp,
+    });
+  }
+
+  private collectLootDrop(drop: LootDrop3D, silent = false): void {
+    if (!this.player) return;
+    const payload = drop.payload;
+
+    if (payload.kind === 'item') {
+      this.player.addItem(payload.itemId, payload.quantity);
+      if (!silent) {
+        this.audio.playSfx('coin');
+        const itemCfg = ITEM_CONFIGS[payload.itemId];
+        const colorHex =
+          payload.itemId === 'dragon_crystal'
+            ? '#fb7185'
+            : payload.itemId === 'mithril_ore'
+              ? '#7dd3fc'
+              : payload.itemId === 'iron_ore'
+                ? '#93c5fd'
+                : payload.itemId === 'mp_potion' || payload.itemId === 'mp_potion_lg'
+                  ? '#60a5fa'
+                  : '#fca5a5';
+        this.vfx.spawnFloatingText(
+          this.player.x,
+          this.player.y,
+          `+${payload.quantity} ${itemCfg.name}`,
+          colorHex,
+          15,
+          2.9,
+        );
+      }
+      return;
+    }
+
+    if (payload.kind === 'weapon') {
+      const wp = payload.weapon;
+      const cfg = WEAPON_CONFIGS[wp.weaponId];
+      const qMeta = EQUIP_QUALITY_META[wp.quality];
+      this.player.state.inventory.weapons.push(wp);
+      if (this.towerRun.active) this.towerRun.sessionDropsCount += 1;
+      if (!silent) {
+        this.audio.playSfx('coin');
+        const reqClass = cfg.requiredClass ?? cfg.classId;
+        const crossHint =
+          reqClass !== this.player.state.classId
+            ? `（限${CLASS_CONFIGS[reqClass].name}・可存倉庫）`
+            : '';
+        this.vfx.spawnFloatingText(
+          this.player.x,
+          this.player.y,
+          `拾取【${qMeta.label}】${cfg.name}`,
+          qMeta.color,
+          wp.quality === 'mythic' ? 20 : 16,
+          3.1,
+        );
+        this.emitToast(
+          `⚔ 獲得【${qMeta.label}】T${cfg.tier} ${cfg.name}（${wp.affixes.length} 詞條）${crossHint}`,
+          qMeta.color,
+        );
+      }
+      this.saveProgressSilent(true);
+      return;
+    }
+
+    // payload.kind === 'gear'
+    const gCfg = GEAR_CONFIGS[payload.gearId];
+    const qMeta = EQUIP_QUALITY_META[payload.roll.quality];
+    if (this.towerRun.active) this.towerRun.sessionDropsCount += 1;
+
+    if (!this.player.state.ownedGear.includes(payload.gearId)) {
+      this.player.state.ownedGear.push(payload.gearId);
+      this.player.state.gearRolls[payload.gearId] = payload.roll;
+      if (!silent) {
+        this.audio.playSfx('coin');
+        const crossHint =
+          gCfg.requiredClass && gCfg.requiredClass !== this.player.state.classId
+            ? `（限${CLASS_CONFIGS[gCfg.requiredClass].name}・可存倉庫）`
+            : '';
+        this.vfx.spawnFloatingText(
+          this.player.x,
+          this.player.y,
+          `拾取【${qMeta.label}】${gCfg.name}`,
+          qMeta.color,
+          payload.roll.quality === 'mythic' ? 20 : 16,
+          3.1,
+        );
+        this.emitToast(
+          `🛡 獲得【${qMeta.label}】${gCfg.name}（${payload.roll.affixes.length} 詞條）${crossHint}`,
+          qMeta.color,
+        );
+      }
+    } else {
+      const prev = this.player.state.gearRolls[payload.gearId];
+      const prevIdx = prev ? EQUIP_QUALITY_ORDER.indexOf(prev.quality) : 0;
+      const nextIdx = EQUIP_QUALITY_ORDER.indexOf(payload.roll.quality);
+      if (nextIdx > prevIdx) {
+        this.player.state.gearRolls[payload.gearId] = payload.roll;
+        this.player.recalculateDerivedStats();
+        if (!silent) {
+          this.audio.playSfx('levelUp');
+          this.emitToast(
+            `✦ 「${gCfg.name}」自動升階為【${qMeta.label}】（${payload.roll.affixes.length} 詞條）！`,
+            qMeta.color,
+          );
+        }
+      } else {
+        // 同名且不優於現有防具時，自動折算為銀兩與礦石，絕不浪費掉落
+        const salvage = getSalvageReward(gCfg.tier, payload.roll.quality);
+        this.player.addGold(salvage.gold);
+        this.player.addItem(salvage.oreId, salvage.oreQty);
+        if (!silent) {
+          this.audio.playSfx('coin');
+          this.emitToast(
+            `♻ 重複防具「${gCfg.name}」自動轉化：+${salvage.gold} G、${ITEM_CONFIGS[salvage.oreId].name} x${salvage.oreQty}`,
+            '#fde047',
+          );
+        }
+      }
+    }
+    this.saveProgressSilent(true);
+  }
+
+  private startTowerRun(startFloor: number): void {
+    if (!this.player) return;
+    const maxUnlocked = Math.min(
+      46,
+      Math.max(1, Math.floor(this.player.state.highestTowerFloor / 5) * 5 + 1),
+    );
+    const floor = Math.max(1, Math.min(maxUnlocked, Math.floor(startFloor)));
+
+    this.miningSystem.cancel();
+    this.skillSystem.reset();
+    this.vfx.clear();
+    this.onClearOverlay?.();
+    this.unloadAllMapEntities(true);
+
+    // 魔塔為單人副本：離開多人房間避免干擾
+    this.multiplayer.disconnectAll(true);
+
+    this.currentMapId = 'endless_tower';
+    setActiveMap('endless_tower');
+    this.worldBuilder.loadMap('endless_tower');
+    this.audio.setMap('endless_tower');
+    this.audio.setZone('wilderness');
+    this.currentZone = 'wilderness';
+
+    this.player.state.mapId = 'endless_tower';
+    this.player.setPosition(TOWER_ARENA_CENTER.x, TOWER_ARENA_CENTER.y + 180);
+    this.player.stopMovement();
+    this.player.fullHeal();
+
+    this.towerRun = {
+      active: true,
+      floor,
+      remainingMs: 90000,
+      floorStartMs: performance.now(),
+      monstersTotal: 0,
+      clearingCountdownMs: null,
+      sessionClearedFloors: 0,
+      sessionDropsCount: 0,
+    };
+
+    this.audio.playSfx('portal');
+    this.spawnTowerFloor(floor);
+    this.emitToast(
+      `⚔ 進入無盡魔塔第 ${floor} 層！限時 90 秒清光魔物，每 5 層頭目必掉全職業神裝！`,
+      '#c084fc',
+    );
+    this.emitHudSnapshot();
+  }
+
+  private spawnTowerFloor(floor: number): void {
+    if (!this.player) return;
+    for (const m of this.monsters) m.dispose();
+    this.monsters = [];
+    for (const p of this.projectiles) p.destroy();
+    this.projectiles = [];
+
+    const isBoss = floor % 5 === 0;
+    const cx = TOWER_ARENA_CENTER.x;
+    const cy = TOWER_ARENA_CENTER.y;
+
+    this.player.setPosition(cx, cy + 175);
+    this.player.stopMovement();
+
+    if (isBoss) {
+      const cycle = (Math.floor(floor / 5) - 1) % 3;
+      const bossId: MonsterId =
+        cycle === 0 ? 'boss_lich' : cycle === 1 ? 'boss_frost_dragon' : 'boss_flame_dragon';
+      const baseLv = MONSTER_CONFIGS[bossId].level;
+      const targetLv = Math.max(8, floor + 4);
+      const hpMult = Math.max(0.65, (targetLv / baseLv) * (1 + floor * 0.025));
+      const atkMult = Math.max(0.65, (targetLv / baseLv) * (1 + floor * 0.015));
+      const defMult = Math.max(0.7, targetLv / baseLv);
+
+      this.monsters.push(
+        new Monster3D(`tower_f${floor}_boss`, this.scene, this.vfx, bossId, cx, cy - 110, {
+          level: targetLv,
+          hpMult,
+          atkMult,
+          defMult,
+          namePrefix: `[${floor}F 魔塔頭目] `,
+          noRespawn: true,
+        }),
+      );
+      this.audio.playSfx('bossWarn');
+      this.vfx.spawnHolyPillar(cx, cy - 110, 85, 0xa855f7, 750);
+    } else {
+      const pool: MonsterId[] =
+        floor <= 15
+          ? ['slime', 'wolf', 'goblin', 'skeleton']
+          : floor <= 30
+            ? ['ice_wolf', 'frost_giant', 'skeleton']
+            : ['lava_lizard', 'flame_golem', 'frost_giant'];
+      const count = Math.min(6, 4 + Math.floor(floor / 14));
+      for (let i = 0; i < count; i++) {
+        const mId = pool[(floor + i) % pool.length];
+        const baseLv = MONSTER_CONFIGS[mId].level;
+        const targetLv = Math.max(5, floor + 2);
+        const hpMult = Math.max(0.7, (targetLv / baseLv) * (0.95 + floor * 0.024));
+        const atkMult = Math.max(0.65, (targetLv / baseLv) * (0.9 + floor * 0.014));
+        const defMult = Math.max(0.7, targetLv / baseLv);
+
+        const ang = -Math.PI + ((i + 0.5) / count) * Math.PI * 1.15;
+        const r = 160 + (i % 2) * 55;
+        const sx = cx + Math.cos(ang) * r;
+        const sy = cy + Math.sin(ang) * r - 35;
+
+        this.monsters.push(
+          new Monster3D(`tower_f${floor}_m${i}`, this.scene, this.vfx, mId, sx, sy, {
+            level: targetLv,
+            hpMult,
+            atkMult,
+            defMult,
+            noRespawn: true,
+          }),
+        );
+      }
+    }
+
+    this.towerRun.floor = floor;
+    this.towerRun.remainingMs = 90000;
+    this.towerRun.floorStartMs = performance.now();
+    this.towerRun.monstersTotal = this.monsters.length;
+    this.towerRun.clearingCountdownMs = null;
+  }
+
+  private handleTowerFloorCleared(dropX: number, dropY: number): void {
+    if (!this.player || !this.towerRun.active) return;
+    const floor = this.towerRun.floor;
+    const isBoss = floor % 5 === 0;
+    const clearMs = Math.max(500, Math.round(performance.now() - this.towerRun.floorStartMs));
+
+    this.towerRun.sessionClearedFloors += 1;
+
+    // 過關自動回復 30% HP/MP
+    this.player.healHp(Math.round(this.player.derived.maxHp * 0.3), true);
+    this.player.state.mp = Math.min(
+      this.player.derived.maxMp,
+      this.player.state.mp + Math.round(this.player.derived.maxMp * 0.3),
+    );
+
+    // 紀錄最高通關層數並提交魔塔排行榜
+    if (floor > this.player.state.highestTowerFloor) {
+      this.player.state.highestTowerFloor = floor;
+      void LeaderboardSystem.submitBestScore({
+        boardId: 'tower_floor',
+        characterName: this.player.state.characterName,
+        classId: this.player.state.classId,
+        level: this.player.state.level,
+        score: floor,
+        clearTimeMs: clearMs,
+      });
+    }
+
+    // 魔塔掉寶階梯（普通層 35%–60% 隨機職業裝備；每 5 層頭目 100% 必掉全職業專屬神裝！）
+    const dropChance = isBoss ? 1.0 : 0.35 + ((floor - 1) / 49) * 0.25;
+    if (Math.random() <= dropChance) {
+      this.spawnTowerRewardLoot(floor, isBoss, dropX, dropY);
+    }
+
+    this.saveProgressSilent(true);
+
+    if (floor >= 50) {
+      this.audio.playSfx('dropMythic');
+      this.emitToast(
+        '👑 傳奇登頂！你已通關無盡魔塔第 50 層！3 秒後攜帶所有戰利品凱旋回城！',
+        '#ef4444',
+      );
+      this.towerRun.clearingCountdownMs = 3500;
+    } else {
+      this.audio.playSfx('levelUp');
+      this.emitToast(
+        `✦ 第 ${floor} 層通關！已回 30% 血魔，3 秒後進入第 ${floor + 1} 層（可隨時點「領獎撤退」回城）`,
+        '#c084fc',
+      );
+      this.towerRun.clearingCountdownMs = 3000;
+    }
+  }
+
+  private spawnTowerRewardLoot(floor: number, isBoss: boolean, x: number, y: number): void {
+    const quality = rollTowerFloorQuality(floor, isBoss);
+    const qMeta = EQUIP_QUALITY_META[quality];
+    const allClasses: ClassId[] = ['warrior', 'thief', 'archer', 'wizard', 'priest'];
+    const randomClass = allClasses[Math.floor(Math.random() * allClasses.length)];
+
+    // 每 5 層頭目層或神話紅裝必定抽取「魔塔全職業專屬裝備池」
+    const rollWeapon = Math.random() < 0.5;
+    if (isBoss || quality === 'mythic' || Math.random() < 0.35) {
+      if (rollWeapon) {
+        const wCfg = getRandomTowerExclusiveWeapon();
+        const affixes = rollAffixesForTier(wCfg.tier, quality);
+        this.lootDrops.push(
+          new LootDrop3D(this.scene, x, y, {
+            kind: 'weapon',
+            weapon: {
+              uid: createWeaponUid(wCfg.id),
+              weaponId: wCfg.id,
+              enhanceLevel: 0,
+              bonusAttackFromSmithing: 0,
+              quality,
+              affixes,
+            },
+          }),
+        );
+        this.playDropSfxForQuality(quality);
+        if (quality === 'mythic') {
+          this.emitToast(
+            `🔥【神話紅裝降臨！】魔塔掉落專屬武器「${wCfg.name}」（限${CLASS_CONFIGS[wCfg.classId].name}）！快拾取沖天紅光柱！`,
+            qMeta.color,
+          );
+        }
+      } else {
+        const gCfg = getRandomTowerExclusiveGear();
+        const affixes = rollAffixesForTier(gCfg.tier, quality);
+        this.lootDrops.push(
+          new LootDrop3D(this.scene, x, y, {
+            kind: 'gear',
+            gearId: gCfg.id,
+            roll: { quality, affixes },
+          }),
+        );
+        this.playDropSfxForQuality(quality);
+        if (quality === 'mythic') {
+          const reqLabel = gCfg.requiredClass ? CLASS_CONFIGS[gCfg.requiredClass].name : '全職業';
+          this.emitToast(
+            `🔥【神話紅裝降臨！】魔塔掉落專屬防具「${gCfg.name}」（限${reqLabel}）！快拾取沖天紅光柱！`,
+            qMeta.color,
+          );
+        }
+      }
+      return;
+    }
+
+    // 一般魔塔層隨機全職業裝備
+    const tier: 1 | 2 | 3 | 4 | 5 =
+      floor < 8 ? 2 : floor < 16 ? 3 : floor < 28 ? 4 : 5;
+    if (rollWeapon) {
+      const wCfg = getClassWeaponForTier(randomClass, tier);
+      const affixes = rollAffixesForTier(wCfg.tier, quality);
+      this.lootDrops.push(
+        new LootDrop3D(this.scene, x, y, {
+          kind: 'weapon',
+          weapon: {
+            uid: createWeaponUid(wCfg.id),
+            weaponId: wCfg.id,
+            enhanceLevel: 0,
+            bonusAttackFromSmithing: 0,
+            quality,
+            affixes,
+          },
+        }),
+      );
+    } else {
+      const pool = SHOP_GEAR_LIST.filter((g) => g.tier <= tier);
+      const gCfg = pool[Math.floor(Math.random() * pool.length)] ?? SHOP_GEAR_LIST[0];
+      const affixes = rollAffixesForTier(gCfg.tier, quality);
+      this.lootDrops.push(
+        new LootDrop3D(this.scene, x, y, {
+          kind: 'gear',
+          gearId: gCfg.id,
+          roll: { quality, affixes },
+        }),
+      );
+    }
+    this.playDropSfxForQuality(quality);
+  }
+
+  private updateTowerLoop(deltaMs: number): void {
+    if (!this.towerRun.active || !this.player) return;
+
+    if (this.towerRun.clearingCountdownMs !== null) {
+      this.towerRun.clearingCountdownMs -= deltaMs;
+      if (this.towerRun.clearingCountdownMs <= 0) {
+        // 進下一層或結束前自動幫玩家吸取場上尚未拾取的所有光柱戰利品
+        for (const drop of this.lootDrops) {
+          if (!drop.collected) {
+            this.collectLootDrop(drop, false);
+            drop.dispose();
+          }
+        }
+        this.lootDrops = [];
+
+        if (this.towerRun.floor >= 50) {
+          this.retreatFromTower('victory');
+        } else {
+          this.spawnTowerFloor(this.towerRun.floor + 1);
+          this.emitToast(`⚔ 進入無盡魔塔第 ${this.towerRun.floor} 層！`, '#c084fc');
+          this.emitHudSnapshot();
+        }
+      }
+      return;
+    }
+
+    this.towerRun.remainingMs -= deltaMs;
+    if (this.towerRun.remainingMs <= 0) {
+      this.towerRun.remainingMs = 0;
+      this.retreatFromTower('timeout');
+    }
+  }
+
+  private retreatFromTower(reason: 'retreat' | 'death' | 'timeout' | 'victory'): void {
+    if (!this.player) return;
+    // 自動回收場上殘留戰利品，確保玩家不虧損
+    for (const drop of this.lootDrops) {
+      if (!drop.collected) {
+        this.collectLootDrop(drop, true);
+        drop.dispose();
+      }
+    }
+    this.lootDrops = [];
+
+    const cleared = this.towerRun.sessionClearedFloors;
+    const drops = this.towerRun.sessionDropsCount;
+    const reachedFloor = this.towerRun.floor;
+    this.towerRun.active = false;
+    this.towerRun.clearingCountdownMs = null;
+
+    this.player.fullHeal();
+    this.teleportToMap('dawn_town', true);
+    this.syncCombatPowerLeaderboard();
+
+    if (reason === 'victory') {
+      this.emitToast(
+        `👑 凱旋歸來！征服無盡魔塔 50 層（本次通關 ${cleared} 層、獲得 ${drops} 件裝備）！`,
+        '#fde047',
+      );
+    } else if (reason === 'death') {
+      this.emitToast(
+        `🛡 於魔塔第 ${reachedFloor} 層力竭（不扣經驗），已帶回 ${drops} 件戰利品安全返回晨光鎮！`,
+        '#fca5a5',
+      );
+    } else if (reason === 'timeout') {
+      this.emitToast(
+        `⌛ 魔塔第 ${reachedFloor} 層限時已到（不扣經驗），已結算 ${drops} 件戰利品返回晨光鎮！`,
+        '#fbbf24',
+      );
+    } else {
+      this.emitToast(
+        `🏆 已安全撤離無盡魔塔（本次通關 ${cleared} 層、帶回 ${drops} 件裝備）！`,
+        '#4ade80',
+      );
     }
     this.emitHudSnapshot();
   }
@@ -1354,6 +2209,12 @@ export class GameEngine3D {
       } else if (this.nearbyNpc.id === 'merchant') {
         this.player.stopMovement();
         EventBus.emit(GAME_EVENTS.OPEN_SHOP);
+      } else if (this.nearbyNpc.id === 'glory_monument') {
+        this.player.stopMovement();
+        EventBus.emit(GAME_EVENTS.OPEN_LEADERBOARD);
+      } else if (this.nearbyNpc.id === 'shared_stash') {
+        this.player.stopMovement();
+        EventBus.emit(GAME_EVENTS.OPEN_SHARED_STASH);
       }
       return;
     }
@@ -1361,7 +2222,11 @@ export class GameEngine3D {
     if (this.nearbyPortal) {
       this.player.stopMovement();
       this.audio.playSfx('portal');
-      EventBus.emit(GAME_EVENTS.OPEN_PORTAL);
+      if (this.nearbyPortal.placement.theme === 'tower') {
+        EventBus.emit(GAME_EVENTS.OPEN_TOWER_ENTRY);
+      } else {
+        EventBus.emit(GAME_EVENTS.OPEN_PORTAL);
+      }
       return;
     }
 
@@ -1478,7 +2343,11 @@ export class GameEngine3D {
         this.emitHudSnapshot();
       }
 
-      if (this.multiplayer.isHost()) {
+      if (this.towerRun.active) {
+        this.updateTowerLoop(deltaMs);
+      }
+
+      if (this.multiplayer.isHost() || this.towerRun.active) {
         for (const m of this.monsters) {
           const wasCasting = Boolean(m.castingLabel);
           m.update(
@@ -1510,11 +2379,15 @@ export class GameEngine3D {
               }
               if (hit.died) {
                 this.miningSystem.cancel();
-                this.player.respawnInTown();
-                if (this.currentMapId !== 'dawn_town') {
-                  this.teleportToMap('dawn_town', true);
+                if (this.towerRun.active) {
+                  this.retreatFromTower('death');
+                } else {
+                  this.player.respawnInTown();
+                  if (this.currentMapId !== 'dawn_town') {
+                    this.teleportToMap('dawn_town', true);
+                  }
+                  this.emitToast('你已力竭倒下，已送回晨光鎮廣場復活！', '#f87171');
                 }
-                this.emitToast('你已力竭倒下，已送回晨光鎮廣場復活！', '#f87171');
               }
               if (hit.tookDamage) this.emitHudSnapshot();
             },
@@ -1525,7 +2398,7 @@ export class GameEngine3D {
           }
         }
 
-        if (this.multiplayer.isOnline()) {
+        if (this.multiplayer.isOnline() && !this.towerRun.active) {
           this.multiplayer.syncHostMonsters(
             this.monsters.map((m) => m.toNetworkState()),
             nowMs,
@@ -1553,27 +2426,7 @@ export class GameEngine3D {
         const drop = this.lootDrops[i];
         const picked = drop.update(deltaMs, this.player.x, this.player.y);
         if (picked) {
-          this.player.addItem(drop.itemId, drop.quantity);
-          this.audio.playSfx('coin');
-          const itemCfg = ITEM_CONFIGS[drop.itemId];
-          const colorHex =
-            drop.itemId === 'dragon_crystal'
-              ? '#fb7185'
-              : drop.itemId === 'mithril_ore'
-                ? '#7dd3fc'
-                : drop.itemId === 'iron_ore'
-                  ? '#93c5fd'
-                  : drop.itemId === 'mp_potion' || drop.itemId === 'mp_potion_lg'
-                    ? '#60a5fa'
-                    : '#fca5a5';
-          this.vfx.spawnFloatingText(
-            this.player.x,
-            this.player.y,
-            `+${drop.quantity} ${itemCfg.name}`,
-            colorHex,
-            15,
-            2.9,
-          );
+          this.collectLootDrop(drop, false);
           this.lootDrops.splice(i, 1);
           this.emitHudSnapshot();
         } else if (drop.collected) {
@@ -1749,7 +2602,10 @@ export class GameEngine3D {
     if (this.nearbyNpc) {
       nearbyPrompt = `[F] ${this.nearbyNpc.getPromptLabel()}`;
     } else if (this.nearbyPortal) {
-      nearbyPrompt = `[F] 開啟「世界傳送門」（傳送至雪原／熔岩深淵）`;
+      nearbyPrompt =
+        this.nearbyPortal.placement.theme === 'tower'
+          ? `[F] 開啟「試煉之塔傳送門」（無盡魔塔 1–50 層・掉落神話紅裝）`
+          : `[F] 開啟「世界傳送門」（傳送至雪原／熔岩深淵／無盡魔塔）`;
     } else if (this.nearbyNode && this.nearbyNode.isAvailable()) {
       nearbyPrompt = `[F] 採集${this.nearbyNode.label}（挖礦 Lv.${this.player.state.professions.mining.level}）`;
     }
@@ -1760,6 +2616,33 @@ export class GameEngine3D {
       x: rp.x,
       y: rp.y,
     }));
+
+    const combatPower = computeCombatPower(
+      this.player.state.level,
+      this.player.derived,
+      this.player.getEquippedWeapon(),
+      this.player.state.equippedGear,
+      this.player.state.gearRolls,
+    );
+
+    const towerSnap: TowerHudSnapshot | null = this.towerRun.active
+      ? {
+          active: true,
+          floor: this.towerRun.floor,
+          maxFloor: 50,
+          isBossFloor: this.towerRun.floor % 5 === 0,
+          remainingMs: Math.max(0, Math.round(this.towerRun.remainingMs)),
+          totalMs: 90000,
+          monstersRemaining: this.monsters.filter((m) => m.isAlive()).length,
+          monstersTotal: this.towerRun.monstersTotal,
+          clearingCountdownMs:
+            this.towerRun.clearingCountdownMs !== null
+              ? Math.max(0, Math.round(this.towerRun.clearingCountdownMs))
+              : null,
+          sessionClearedFloors: this.towerRun.sessionClearedFloors,
+          sessionDropsCount: this.towerRun.sessionDropsCount,
+        }
+      : null;
 
     const snapshot: HudSnapshot = {
       slotId: this.player.state.slotId,
@@ -1782,14 +2665,33 @@ export class GameEngine3D {
       statPoints: this.player.state.statPoints,
       skillPoints: this.player.state.skillPoints,
       stats: { ...this.player.state.stats },
-      derived: { ...this.player.derived },
-      equippedWeapon: { ...this.player.getEquippedWeapon() },
+      derived: {
+        ...this.player.derived,
+        affixTotals: {
+          ...this.player.derived.affixTotals,
+          activePerks: [...this.player.derived.affixTotals.activePerks],
+        },
+      },
+      combatPower,
+      highestTowerFloor: this.player.state.highestTowerFloor,
+      bestBossClearMs: this.player.state.bestBossClearMs,
+      tower: towerSnap,
+      stashCount: SharedStashSystem.getCount(),
+      equippedWeapon: {
+        ...this.player.getEquippedWeapon(),
+        affixes: [...(this.player.getEquippedWeapon().affixes ?? [])],
+      },
       equippedGear: { ...this.player.state.equippedGear },
       ownedGear: [...this.player.state.ownedGear],
+      gearRolls: JSON.parse(JSON.stringify(this.player.state.gearRolls)),
+      pendingReforge: this.pendingReforge ? JSON.parse(JSON.stringify(this.pendingReforge)) : null,
       quests: JSON.parse(JSON.stringify(this.player.state.quests)),
       inventory: {
         items: { ...this.player.state.inventory.items },
-        weapons: this.player.state.inventory.weapons.map((w) => ({ ...w })),
+        weapons: this.player.state.inventory.weapons.map((w) => ({
+          ...w,
+          affixes: [...(w.affixes ?? [])],
+        })),
       },
       professions: {
         mining: { ...this.player.state.professions.mining },

@@ -2387,3 +2387,350 @@ body {
   }
 }
 
+/* ==================== Phase 5A: Quality, Affixes & Reforge ==================== */
+.quality-pill {
+  display: inline-flex;
+  align-items: center;
+  padding: 1px 6px;
+  border-radius: 6px;
+  border: 1.5px solid currentColor;
+  font-size: 10.5px;
+  font-weight: 900;
+  line-height: 1.3;
+  white-space: nowrap;
+  flex-shrink: 0;
+}
+
+.affix-list {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 5px;
+  margin-top: 2px;
+}
+
+.affix-chip {
+  display: inline-flex;
+  align-items: center;
+  padding: 2px 7px;
+  border-radius: 6px;
+  background: rgba(124, 58, 237, 0.1);
+  border: 1px solid rgba(124, 58, 237, 0.35);
+  color: #4c1d95;
+  font-size: 11px;
+  font-weight: 800;
+  line-height: 1.3;
+}
+
+.affix-empty {
+  font-size: 11px;
+  color: #78593c;
+  font-style: italic;
+}
+
+.affix-summary-box {
+  margin-top: 6px;
+  padding: 7px 10px;
+  border-radius: 9px;
+  background: linear-gradient(180deg, rgba(254, 243, 199, 0.85), rgba(246, 226, 168, 0.72));
+  border: 1.5px solid #c28e3c;
+}
+
+.affix-summary-title {
+  font-size: 12.5px;
+  font-weight: 900;
+  color: #8f1d16;
+  margin-bottom: 4px;
+}
+
+.affix-summary-grid {
+  display: grid;
+  grid-template-columns: repeat(2, minmax(0, 1fr));
+  gap: 3px 10px;
+  font-size: 11.5px;
+  font-weight: 700;
+  color: #3b1e0f;
+}
+
+.reforge-target-grid {
+  display: grid;
+  grid-template-columns: repeat(auto-fill, minmax(190px, 1fr));
+  gap: 6px;
+  max-height: 168px;
+  overflow-y: auto;
+  padding: 2px;
+}
+
+.reforge-target-btn {
+  display: flex;
+  flex-direction: column;
+  align-items: flex-start;
+  gap: 4px;
+  padding: 7px 9px;
+  border-radius: 9px;
+  border: 2px solid #b58d52;
+  background: linear-gradient(180deg, #fffaf0, #f3e0b8);
+  cursor: pointer;
+  text-align: left;
+  transition: border-color 0.12s ease, transform 0.08s ease;
+}
+
+.reforge-target-btn:hover:not(:disabled) {
+  border-color: #9e2219;
+}
+
+.reforge-target-btn.selected {
+  border-color: #9e2219;
+  background: linear-gradient(180deg, #fff5d6, #f5cf84);
+  box-shadow: 0 0 0 2px rgba(158, 34, 25, 0.25);
+}
+
+.reforge-target-btn:disabled {
+  opacity: 0.6;
+  cursor: not-allowed;
+}
+
+.reforge-action-box {
+  display: flex;
+  flex-direction: column;
+  gap: 7px;
+  padding: 10px 12px;
+  border-radius: 10px;
+  background: rgba(255, 251, 240, 0.9);
+  border: 2px solid #b88b4a;
+}
+
+.reforge-compare-panel {
+  display: flex;
+  flex-direction: column;
+  gap: 8px;
+  padding: 10px 12px;
+  border-radius: 10px;
+  background: linear-gradient(180deg, #fff9e6, #f8e4b0);
+  border: 2.5px solid #d97706;
+  box-shadow: 0 4px 14px rgba(180, 83, 9, 0.18);
+}
+
+.reforge-compare-header {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  flex-wrap: wrap;
+  gap: 6px;
+  font-size: 13.5px;
+  color: #7c2d12;
+}
+
+.reforge-upgrade-badge {
+  padding: 2px 8px;
+  border-radius: 999px;
+  background: linear-gradient(90deg, #d97706, #9333ea);
+  color: #fff;
+  font-size: 11.5px;
+  font-weight: 900;
+}
+
+.reforge-compare-grid {
+  display: grid;
+  grid-template-columns: repeat(2, minmax(0, 1fr));
+  gap: 10px;
+}
+
+.reforge-col {
+  padding: 8px 10px;
+  border-radius: 8px;
+  border: 1.5px solid #bfa06b;
+  background: rgba(255, 253, 245, 0.85);
+}
+
+.reforge-col.new {
+  border-color: #1e7d5d;
+  background: rgba(236, 253, 245, 0.88);
+}
+
+.reforge-col-title {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 6px;
+  font-size: 12.5px;
+  font-weight: 900;
+  color: #381e10;
+  margin-bottom: 5px;
+}
+
+.reforge-decision-row {
+  display: flex;
+  align-items: center;
+  justify-content: center;
+  flex-wrap: wrap;
+  gap: 10px;
+}
+
+@media (max-width: 640px) {
+  .reforge-compare-grid {
+    grid-template-columns: 1fr;
+  }
+  .affix-summary-grid {
+    grid-template-columns: 1fr;
+  }
+}
+
+/* ==================== Phase 5B: Endless Tower, Mythic Perks, Stash & Leaderboards ==================== */
+.tower-hud-banner {
+  position: absolute;
+  left: 50%;
+  top: max(10px, env(safe-area-inset-top));
+  transform: translateX(-50%);
+  display: flex;
+  align-items: center;
+  gap: 10px;
+  padding: 6px 12px;
+  border-radius: 12px;
+  background: linear-gradient(180deg, rgba(88, 28, 135, 0.94), rgba(46, 16, 101, 0.95));
+  border: 2px solid #c084fc;
+  box-shadow: 0 6px 20px rgba(0, 0, 0, 0.55);
+  color: #f5d0fe;
+  pointer-events: auto;
+  z-index: 32;
+  max-width: min(520px, 86vw);
+}
+
+.tower-hud-info {
+  display: flex;
+  flex-direction: column;
+  gap: 2px;
+}
+
+.tower-hud-title {
+  font-size: 13px;
+  font-weight: 900;
+  color: #fde047;
+  text-shadow: 0 1px 3px #1e0a3c;
+}
+
+.tower-hud-meta {
+  font-size: 11.5px;
+  font-weight: 800;
+  color: #f3e8ff;
+}
+
+.mythic-perk-pill {
+  display: inline-flex;
+  align-items: center;
+  padding: 3px 8px;
+  border-radius: 7px;
+  background: linear-gradient(90deg, rgba(220, 38, 38, 0.14), rgba(234, 88, 12, 0.14));
+  border: 1px solid rgba(220, 38, 38, 0.45);
+  color: #b91c1c;
+  font-size: 11px;
+  font-weight: 900;
+  line-height: 1.35;
+}
+
+.class-req-tag {
+  display: inline-flex;
+  align-items: center;
+  padding: 1px 6px;
+  border-radius: 5px;
+  background: #e0f2fe;
+  border: 1px solid #0284c7;
+  color: #0369a1;
+  font-size: 10.5px;
+  font-weight: 900;
+}
+
+.class-req-tag.mismatch {
+  background: #fee2e2;
+  border-color: #dc2626;
+  color: #b91c1c;
+}
+
+.char-quick-bar {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  flex-wrap: wrap;
+  gap: 8px;
+  padding: 7px 10px;
+  border-radius: 10px;
+  background: rgba(255, 249, 232, 0.92);
+  border: 1.5px solid #c28e3c;
+  font-size: 12.5px;
+  font-weight: 800;
+  color: #4a230b;
+}
+
+.gear-sub-row {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 6px;
+  flex-wrap: wrap;
+  padding: 4px 6px;
+  border-radius: 7px;
+  background: rgba(255, 252, 242, 0.72);
+  border: 1px dashed #bfa06b;
+}
+
+.lb-table {
+  display: flex;
+  flex-direction: column;
+  gap: 5px;
+  margin-top: 6px;
+}
+
+.lb-row {
+  display: grid;
+  grid-template-columns: 44px 1fr auto;
+  align-items: center;
+  gap: 8px;
+  padding: 7px 10px;
+  border-radius: 8px;
+  background: rgba(255, 252, 242, 0.85);
+  border: 1.5px solid #c8a871;
+  font-size: 13px;
+}
+
+.lb-row.top3 {
+  background: linear-gradient(90deg, rgba(254, 243, 199, 0.95), rgba(255, 251, 235, 0.9));
+  border-color: #d97706;
+}
+
+.lb-rank {
+  font-weight: 900;
+  font-size: 14px;
+  text-align: center;
+  color: #9e2219;
+}
+
+.lb-name {
+  color: #2c1608;
+}
+
+.lb-name small {
+  color: #6b4b32;
+  font-weight: 700;
+  margin-left: 4px;
+}
+
+.lb-score {
+  font-weight: 900;
+  color: #1e7d5d;
+  white-space: nowrap;
+}
+
+@media (max-height: 540px) {
+  .tower-hud-banner {
+    padding: 4px 9px;
+    gap: 6px;
+  }
+  .tower-hud-title {
+    font-size: 11px;
+  }
+  .tower-hud-meta {
+    font-size: 10px;
+  }
+}
+
+
+

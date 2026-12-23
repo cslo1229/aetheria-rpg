@@ -41,6 +41,10 @@ export class HudOverlay {
   private bossHpTxt!: HTMLDivElement;
   private bossWarn!: HTMLDivElement;
 
+  private towerWrap!: HTMLDivElement;
+  private towerTitle!: HTMLDivElement;
+  private towerMeta!: HTMLDivElement;
+
   private questBadge!: HTMLSpanElement;
   private spBadge!: HTMLSpanElement;
   private statBadge!: HTMLSpanElement;
@@ -155,6 +159,16 @@ export class HudOverlay {
       <div class="hud-buffs" id="hud-buffs"></div>
       <div class="combo-badge" id="hud-combo" style="display:none">2 COMBO!</div>
 
+      <div class="tower-hud-banner" id="tower-hud" style="display:none">
+        <div class="tower-hud-info">
+          <div class="tower-hud-title" id="tower-hud-title">🗼 無盡魔塔 第 1 層</div>
+          <div class="tower-hud-meta" id="tower-hud-meta">剩餘魔物 4/4 ｜ ⏱ 90s</div>
+        </div>
+        <button class="btn-classic btn-gold" id="btn-tower-retreat" style="padding:4px 10px;font-size:11.5px;white-space:nowrap">
+          🏆 領獎撤退
+        </button>
+      </div>
+
       <div class="boss-hud-wrap" id="boss-hud" style="display:none">
         <div class="boss-hud-title" id="boss-title">Lv.10 古墓骸骨魔王 [BOSS]</div>
         <div class="boss-hp-track">
@@ -166,6 +180,7 @@ export class HudOverlay {
 
       <div class="hud-right-stack">
         <div class="hud-top-right">
+          <button class="btn-classic btn-gold" id="btn-hud-rank" title="查看全服排行榜">🏆 排行</button>
           <div class="hud-btn-wrap">
             <button class="btn-classic btn-jade" id="btn-hud-quests">委託 (L)</button>
             <span class="hud-badge sp" id="badge-quest" style="display:none">!</span>
@@ -285,6 +300,10 @@ export class HudOverlay {
     this.bossHpTxt = this.container.querySelector('#boss-hp-txt') as HTMLDivElement;
     this.bossWarn = this.container.querySelector('#boss-warn') as HTMLDivElement;
 
+    this.towerWrap = this.container.querySelector('#tower-hud') as HTMLDivElement;
+    this.towerTitle = this.container.querySelector('#tower-hud-title') as HTMLDivElement;
+    this.towerMeta = this.container.querySelector('#tower-hud-meta') as HTMLDivElement;
+
     this.questBadge = this.container.querySelector('#badge-quest') as HTMLSpanElement;
     this.spBadge = this.container.querySelector('#badge-sp') as HTMLSpanElement;
     this.statBadge = this.container.querySelector('#badge-stat') as HTMLSpanElement;
@@ -332,6 +351,12 @@ export class HudOverlay {
       EventBus.emit(GAME_EVENTS.ACTION_USE_MP_POTION);
     });
 
+    this.container.querySelector('#btn-tower-retreat')?.addEventListener('click', () => {
+      EventBus.emit(GAME_EVENTS.ACTION_RETREAT_TOWER);
+    });
+    this.container.querySelector('#btn-hud-rank')?.addEventListener('click', () => {
+      EventBus.emit(GAME_EVENTS.OPEN_LEADERBOARD);
+    });
     this.container.querySelector('#btn-hud-quests')?.addEventListener('click', () => {
       EventBus.emit(GAME_EVENTS.TOGGLE_QUEST_PANEL);
     });
@@ -535,7 +560,17 @@ export class HudOverlay {
     const mapCfg = MAP_CONFIGS[m.mapId];
     const safeW = mapCfg.safeZoneRightX * sx;
 
-    if (m.mapId === 'frost_plains') {
+    if (m.mapId === 'endless_tower') {
+      ctx.fillStyle = '#140b24';
+      ctx.fillRect(0, 0, w, h);
+      ctx.fillStyle = '#3b2c5c';
+      ctx.strokeStyle = '#a855f7';
+      ctx.lineWidth = 2;
+      ctx.beginPath();
+      ctx.arc(1600 * sx, 900 * sy, 430 * sy, 0, Math.PI * 2);
+      ctx.fill();
+      ctx.stroke();
+    } else if (m.mapId === 'frost_plains') {
       ctx.fillStyle = '#bae6fd';
       ctx.fillRect(0, 0, safeW, h);
       ctx.fillStyle = '#dbeafe';
@@ -593,12 +628,13 @@ export class HudOverlay {
       ctx.fillRect(o.x * sx - 1.5, o.y * sy - 1.5, 3, 3);
     }
 
-    // 世界傳送陣（青色菱形）
+    // 世界傳送陣（青色菱形）／試煉之塔傳送門（紫色菱形）
     for (const p of m.portals) {
       const px = p.x * sx;
       const py = p.y * sy;
-      ctx.fillStyle = '#22d3ee';
-      ctx.strokeStyle = '#083344';
+      const isTower = p.id === 'portal_endless_tower';
+      ctx.fillStyle = isTower ? '#c084fc' : '#22d3ee';
+      ctx.strokeStyle = isTower ? '#3b0764' : '#083344';
       ctx.lineWidth = 1;
       ctx.beginPath();
       ctx.moveTo(px, py - 4);
@@ -706,10 +742,17 @@ export class HudOverlay {
     this.dayBtn.textContent = `${dayIcon}${s.dayTimeLabel}`;
     this.audioBtn.textContent = s.audioMuted ? '🔇' : '🔊';
 
-    const nextRecallState = s.recallCooldownMs > 0 ? `cd_${Math.ceil(s.recallCooldownMs / 1000)}` : 'ready';
+    const nextRecallState = s.tower?.active
+      ? 'tower_retreat'
+      : s.recallCooldownMs > 0
+        ? `cd_${Math.ceil(s.recallCooldownMs / 1000)}`
+        : 'ready';
     if (this.recallBtn.dataset.state !== nextRecallState) {
       this.recallBtn.dataset.state = nextRecallState;
-      if (s.recallCooldownMs > 0) {
+      if (s.tower?.active) {
+        this.recallBtn.disabled = false;
+        this.recallBtn.innerHTML = `🏆 撤退<br/><span>(T)</span>`;
+      } else if (s.recallCooldownMs > 0) {
         const sec = Math.ceil(s.recallCooldownMs / 1000);
         this.recallBtn.disabled = true;
         this.recallBtn.innerHTML = `🌀 冷卻<br/><span>${sec}s</span>`;
@@ -717,6 +760,24 @@ export class HudOverlay {
         this.recallBtn.disabled = false;
         this.recallBtn.innerHTML = `🌀 回城<br/><span>(T)</span>`;
       }
+    }
+
+    if (s.tower?.active) {
+      this.towerWrap.style.display = 'flex';
+      const bossTag = s.tower.isBossFloor ? '【頭目層・必掉專屬神裝】' : '';
+      this.towerTitle.textContent = `🗼 無盡魔塔 第 ${s.tower.floor} / ${s.tower.maxFloor} 層 ${bossTag}`;
+      if (s.tower.clearingCountdownMs !== null) {
+        const nextSec = Math.max(1, Math.ceil(s.tower.clearingCountdownMs / 1000));
+        this.towerMeta.textContent =
+          s.tower.floor >= s.tower.maxFloor
+            ? `👑 50 層通關！${nextSec} 秒後凱旋回城`
+            : `✨ 通關！${nextSec} 秒後進第 ${s.tower.floor + 1} 層 ｜ 戰利品 ${s.tower.sessionDropsCount} 件`;
+      } else {
+        const remSec = Math.ceil(s.tower.remainingMs / 1000);
+        this.towerMeta.textContent = `剩餘魔物 ${s.tower.monstersRemaining}/${s.tower.monstersTotal} ｜ ⏱ ${remSec}s ｜ 已掉裝備 ${s.tower.sessionDropsCount} 件`;
+      }
+    } else {
+      this.towerWrap.style.display = 'none';
     }
 
     if (s.comboCount >= 2) {
