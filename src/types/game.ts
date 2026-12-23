@@ -378,6 +378,7 @@ export interface SaveData {
   };
   highestTowerFloor: number;
   bestBossClearMs?: number;
+  trialBestStars?: Record<string, number>;
   guildId?: string | null;
   guildTag?: string | null;
   guildColor?: string | null;
@@ -525,6 +526,9 @@ export interface HudSnapshot {
   highestTowerFloor: number;
   bestBossClearMs?: number;
   tower: TowerHudSnapshot | null;
+  trial: TrialHudSnapshot | null;
+  trialBestStars: Record<string, number>;
+  trialResult: TrialResultSummary | null;
   stashCount: number;
   equippedWeapon: OwnedWeapon;
   equippedGear: Record<GearSlot, GearId | null>;
@@ -936,4 +940,57 @@ export interface MarketListing {
   buyerUid?: string | null;
   createdAt: string;
   updatedAt: string;
+}
+// ==================== Phase 10: 5-Tier Trial Stages (Lv.10-50) & 3-Star Ratings ====================
+
+export type TrialId = 'trial_10' | 'trial_20' | 'trial_30' | 'trial_40' | 'trial_50';
+
+export interface TrialSpawnEntry {
+  monsterId: MonsterId;
+  count: number;
+  hpMult: number;
+  atkMult: number;
+  isBoss?: boolean;
+}
+
+export interface TrialStageConfig {
+  id: TrialId;
+  name: string;
+  recommendedLevel: number;
+  subtitle: string;
+  themeColor: string;
+  timeLimitMs: number;
+  spawns: TrialSpawnEntry[];
+  rewardGold: number;
+  rewardOreId: OreItemId;
+  rewardOreQty: number;
+  equipTier: 3 | 4 | 5;
+  rewardEquipSummary: string;
+  minQuality: EquipQuality;
+  maxQuality: EquipQuality;
+  mythicChance: number;
+}
+
+export interface TrialHudSnapshot {
+  active: boolean;
+  trialId: TrialId;
+  name: string;
+  remainingMs: number;
+  totalMs: number;
+  monstersRemaining: number;
+  monstersTotal: number;
+}
+
+export interface TrialResultSummary {
+  trialId: TrialId;
+  stageName: string;
+  victory: boolean;
+  failReason?: string;
+  stars: number;
+  clearTimeSec: number;
+  isFirstThreeStar: boolean;
+  rewardGold: number;
+  rewardOreId: OreItemId;
+  rewardOreQty: number;
+  rewardEquip: MarketAttachment | null;
 }

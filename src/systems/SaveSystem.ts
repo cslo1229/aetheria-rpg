@@ -178,6 +178,7 @@ export class SaveSystem {
         y: PLAYER_SPAWN.y,
       },
       highestTowerFloor: 0,
+      trialBestStars: {},
       savedAt: new Date().toISOString(),
     };
   }
@@ -343,6 +344,16 @@ export class SaveSystem {
         ? Math.floor(parsed.bestBossClearMs)
         : undefined;
 
+    const trialBestStars: Record<string, number> = {};
+    if (parsed.trialBestStars && typeof parsed.trialBestStars === 'object') {
+      for (const [tid, st] of Object.entries(parsed.trialBestStars)) {
+        const n = Math.floor(Number(st) || 0);
+        if (n >= 1 && n <= 3) {
+          trialBestStars[tid] = n;
+        }
+      }
+    }
+
     const normalized: SaveData = {
       version: SAVE_VERSION,
       slotId,
@@ -403,6 +414,7 @@ export class SaveSystem {
             : mapDefaultSpawn.y,
       },
       highestTowerFloor,
+      trialBestStars,
       ...(bestBossClearMs !== undefined ? { bestBossClearMs } : {}),
       ...(typeof parsed.guildId === 'string' && parsed.guildId.length > 0
         ? { guildId: parsed.guildId }

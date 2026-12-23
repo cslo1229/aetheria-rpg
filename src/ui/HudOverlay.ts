@@ -1073,14 +1073,15 @@ export class HudOverlay {
     this.dayBtn.textContent = `${dayIcon}${s.dayTimeLabel}`;
     this.audioBtn.textContent = s.audioMuted ? '🔇' : '🔊';
 
-    const nextRecallState = s.tower?.active
+    const inArenaInstance = Boolean(s.tower?.active || s.trial?.active);
+    const nextRecallState = inArenaInstance
       ? 'tower_retreat'
       : s.recallCooldownMs > 0
         ? `cd_${Math.ceil(s.recallCooldownMs / 1000)}`
         : 'ready';
     if (this.recallBtn.dataset.state !== nextRecallState) {
       this.recallBtn.dataset.state = nextRecallState;
-      if (s.tower?.active) {
+      if (inArenaInstance) {
         this.recallBtn.disabled = false;
         this.recallBtn.innerHTML = `🏆 撤退<br/><span>(T)</span>`;
       } else if (s.recallCooldownMs > 0) {
@@ -1108,6 +1109,13 @@ export class HudOverlay {
         const remSec = Math.ceil(s.tower.remainingMs / 1000);
         this.towerMeta.textContent = `剩餘魔物 ${s.tower.monstersRemaining}/${s.tower.monstersTotal} ｜ ⏱ ${remSec}s ｜ 已掉裝備 ${s.tower.sessionDropsCount} 件`;
       }
+    } else if (s.trial?.active) {
+      this.towerWrap.style.display = 'flex';
+      const remSec = Math.ceil(s.trial.remainingMs / 1000);
+      const elapsedSec = Math.max(0, Math.round((s.trial.totalMs - s.trial.remainingMs) / 1000));
+      const curStarHint = elapsedSec <= 45 ? '★★★' : elapsedSec <= 75 ? '★★☆' : '★☆☆';
+      this.towerTitle.textContent = `⚔ 試煉關卡：${s.trial.name}`;
+      this.towerMeta.textContent = `剩餘目標 ${s.trial.monstersRemaining}/${s.trial.monstersTotal} ｜ ⏱ 剩餘 ${remSec}s ｜ 預期評價 ${curStarHint}`;
     } else {
       this.towerWrap.style.display = 'none';
     }

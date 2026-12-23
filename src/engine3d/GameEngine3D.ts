@@ -23,6 +23,11 @@ import { ITEM_CONFIGS } from '../config/items';
 import { isInsideSafeZone, MAP_CONFIGS, TOWER_ARENA_CENTER } from '../config/mapConfig';
 import { MONSTER_CONFIGS } from '../config/monsters';
 import {
+  computeTrialStars,
+  rollTrialEquipmentReward,
+  TRIAL_STAGE_MAP,
+} from '../config/trials';
+import {
   getClassWeaponForTier,
   getRandomTowerExclusiveWeapon,
   WEAPON_CONFIGS,
@@ -74,6 +79,9 @@ import {
   SaveData,
   StatKey,
   TowerHudSnapshot,
+  TrialHudSnapshot,
+  TrialId,
+  TrialResultSummary,
   WeaponId,
   ZoneId,
 } from '../types/game';
@@ -152,6 +160,22 @@ export class GameEngine3D {
     sessionNonce: null,
     lastClearedNonce: null,
   };
+  private trialRun: {
+    active: boolean;
+    trialId: TrialId | null;
+    remainingMs: number;
+    startMs: number;
+    monstersTotal: number;
+    completed: boolean;
+  } = {
+    active: false,
+    trialId: null,
+    remainingMs: 120000,
+    startMs: 0,
+    monstersTotal: 0,
+    completed: false,
+  };
+  private lastTrialResult: TrialResultSummary | null = null;
 
   private miningSystem = new MiningSystem();
   private skillSystem = new SkillSystem();
@@ -402,6 +426,10 @@ export class GameEngine3D {
     this.towerRun.partyId = null;
     this.towerRun.sessionNonce = null;
     this.towerRun.lastClearedNonce = null;
+    this.trialRun.active = false;
+    this.trialRun.trialId = null;
+    this.trialRun.completed = false;
+    this.lastTrialResult = null;
 
     const targetMap: MapId =
       saveData.mapId && saveData.mapId !== 'endless_tower' ? saveData.mapId : 'dawn_town';
@@ -533,6 +561,10 @@ export class GameEngine3D {
     this.isChatFocused = false;
     this.towerRun.active = false;
     this.towerRun.clearingCountdownMs = null;
+    this.trialRun.active = false;
+    this.trialRun.trialId = null;
+    this.trialRun.completed = false;
+    this.lastTrialResult = null;
     this.towerRun.isPartyCoop = false;
     this.towerRun.partyId = null;
     this.towerRun.sessionNonce = null;
@@ -1380,8 +1412,27 @@ export class GameEngine3D {
     });
 
     EventBus.on(GAME_EVENTS.ACTION_RETREAT_TOWER, () => {
-      if (!this.player || !this.towerRun.active) return;
+      if (!this.player) return;
+      if (this.trialRun.active) {
+        this.exitTrialToTown('retreat');
+        return;
+      }
+      if (!this.towerRun.active) return;
       this.retreatFromTower('retreat');
+    });
+
+    EventBus.on(GAME_EVENTS.ACTION_START_TRIAL, (payload: unknown) => {
+      if (!this.player) return;
+      const { trialId } = (payload as { trialId?: TrialId }) ?? {};
+      if (!trialId || !(trialId in TRIAL_STAGE_MAP)) return;
+      EventBus.emit(GAME_EVENTS.CLOSE_MODALS);
+      this.startTrialStage(trialId);
+    });
+
+    EventBus.on(GAME_EVENTS.ACTION_EXIT_TRIAL, () => {
+      if (!this.player) return;
+      EventBus.emit(GAME_EVENTS.CLOSE_MODALS);
+      this.exitTrialToTown('retreat');
     });
 
     EventBus.on(GAME_EVENTS.ACTION_PARTY_CREATE, () => {
@@ -2214,13 +2265,19 @@ export class GameEngine3D {
       bossDamageBonus: affixTotals?.bossDamageBonus ?? 0,
     };
 
-    if (!this.towerRun.active && monster.config.id === 'boss_flame_dragon' && this.flameDragonFightStartMs === null) {
+    if (
+      !this.towerRun.active &&
+      !this.trialRun.active &&
+      monster.config.id === 'boss_flame_dragon' &&
+      this.flameDragonFightStartMs === null
+    ) {
       this.flameDragonFightStartMs = performance.now();
     }
 
     const isLocalSimulated =
       !this.multiplayer.isOnline() ||
       this.multiplayer.isHost() ||
+      this.trialRun.active ||
       (this.towerRun.active && !this.towerRun.isPartyCoop);
 
     if (isLocalSimulated) {
@@ -2452,6 +2509,10 @@ export class GameEngine3D {
 
   private handleRecallTown(): void {
     if (!this.player || this.isModalOpen) return;
+    if (this.trialRun.active) {
+      this.exitTrialToTown('retreat');
+      return;
+    }
     if (this.towerRun.active) {
       this.retreatFromTower('retreat');
       return;
@@ -2704,6 +2765,28 @@ export class GameEngine3D {
   private handleMonsterKilled(monster: Monster3D): void {
     if (!this.player) return;
     const myUid = this.multiplayer.getMyUid();
+
+    if (this.trialRun.active) {
+      const stage = this.trialRun.trialId ? TRIAL_STAGE_MAP[this.trialRun.trialId] : null;
+      const expGain = Math.round(
+        (stage ? stage.recommendedLevel * 12 : 120) * (monster.config.isBoss ? 2.8 : 1),
+      );
+      const leveledUp = this.player.addExp(expGain);
+      this.vfx.spawnFloatingText(monster.x, monster.y, `+${expGain} EXP`, '#fde68a', monster.config.isBoss ? 18 : 14, 2.5);
+      if (leveledUp) {
+        this.audio.playSfx('levelUp');
+        this.emitToast(
+          `升級至 Lv.${this.player.state.level}！獲得 5 屬性點 (C) 與 1 技能點 SP (K)`,
+          '#fde047',
+        );
+      }
+      const anyAlive = this.monsters.some((m) => m.isAlive());
+      if (!anyAlive && !this.trialRun.completed) {
+        this.handleTrialVictory();
+      }
+      this.emitHudSnapshot();
+      return;
+    }
 
     if (this.towerRun.active) {
       if (this.towerRun.isPartyCoop && this.multiplayer.isOnline()) {
@@ -3561,6 +3644,220 @@ export class GameEngine3D {
     this.emitHudSnapshot();
   }
 
+  // ==================== 第 10 階段：5 階試煉關卡副本（Lv.10–50・三星評價） ====================
+
+  private startTrialStage(trialId: TrialId): void {
+    if (!this.player) return;
+    const stage = TRIAL_STAGE_MAP[trialId];
+    if (!stage) return;
+
+    this.miningSystem.cancel();
+    this.skillSystem.reset();
+    this.vfx.clear();
+    this.onClearOverlay?.();
+    this.unloadAllMapEntities(false);
+
+    // 結束殘留魔塔狀態（若有）
+    this.towerRun.active = false;
+    this.towerRun.clearingCountdownMs = null;
+    this.towerRun.isPartyCoop = false;
+    this.towerRun.partyId = null;
+
+    // 單人試煉重用無盡魔塔圓形 3D 競技場，離開多人房間避免干擾
+    this.multiplayer.disconnectAll(true);
+
+    this.currentMapId = 'endless_tower';
+    setActiveMap('endless_tower');
+    this.worldBuilder.loadMap('endless_tower');
+    this.audio.setMap('endless_tower');
+    this.audio.setZone('wilderness');
+    this.currentZone = 'wilderness';
+
+    const cx = TOWER_ARENA_CENTER.x;
+    const cy = TOWER_ARENA_CENTER.y;
+
+    this.player.state.mapId = 'endless_tower';
+    this.player.setPosition(cx, cy + 180);
+    this.player.stopMovement();
+    this.player.fullHeal();
+    this.player.model.syncTransform(this.player.x, this.player.y, -Math.PI / 2, 16);
+    this.cameraController.snapToTarget(
+      this.player.x * WORLD_SCALE,
+      getTerrainHeight(this.player.x, this.player.y, 'endless_tower'),
+      this.player.y * WORLD_SCALE,
+    );
+
+    // 依試煉配置生成小怪（前排弧線）與頭目（中後方排開，避免多王重疊）
+    const bosses: Array<{ monsterId: MonsterId; hpMult: number; atkMult: number }> = [];
+    const mobs: Array<{ monsterId: MonsterId; hpMult: number; atkMult: number }> = [];
+    for (const sp of stage.spawns) {
+      for (let i = 0; i < sp.count; i++) {
+        if (sp.isBoss || MONSTER_CONFIGS[sp.monsterId].isBoss) {
+          bosses.push({ monsterId: sp.monsterId, hpMult: sp.hpMult, atkMult: sp.atkMult });
+        } else {
+          mobs.push({ monsterId: sp.monsterId, hpMult: sp.hpMult, atkMult: sp.atkMult });
+        }
+      }
+    }
+
+    let spawnIdx = 0;
+    bosses.forEach((b, i) => {
+      const spread = bosses.length === 1 ? 0 : (i - (bosses.length - 1) / 2) * 165;
+      const bx = cx + spread;
+      const by = cy - 115 - (bosses.length > 1 && i === 1 ? 35 : 0);
+      this.monsters.push(
+        new Monster3D(`trial_${stage.id}_boss_${spawnIdx++}`, this.scene, this.vfx, b.monsterId, bx, by, {
+          level: stage.recommendedLevel,
+          hpMult: b.hpMult,
+          atkMult: b.atkMult,
+          defMult: Math.max(1, b.hpMult * 0.72),
+          namePrefix: `[試煉] `,
+          noRespawn: true,
+        }),
+      );
+      this.vfx.spawnHolyPillar(bx, by, 80, 0xef4444, 720);
+    });
+
+    mobs.forEach((m, i) => {
+      const ang = -Math.PI * 0.85 + ((i + 0.5) / Math.max(1, mobs.length)) * Math.PI * 0.7;
+      const r = 145 + (i % 2) * 45;
+      const mx = cx + Math.cos(ang) * r;
+      const my = cy + Math.sin(ang) * r + 30;
+      this.monsters.push(
+        new Monster3D(`trial_${stage.id}_mob_${spawnIdx++}`, this.scene, this.vfx, m.monsterId, mx, my, {
+          level: stage.recommendedLevel,
+          hpMult: m.hpMult,
+          atkMult: m.atkMult,
+          defMult: Math.max(1, m.hpMult * 0.75),
+          namePrefix: `[試煉] `,
+          noRespawn: true,
+        }),
+      );
+    });
+
+    this.trialRun = {
+      active: true,
+      trialId: stage.id,
+      remainingMs: stage.timeLimitMs,
+      startMs: performance.now(),
+      monstersTotal: this.monsters.length,
+      completed: false,
+    };
+    this.lastTrialResult = null;
+
+    this.audio.playSfx('bossWarn');
+    this.vfx.spawnRingWave(this.player.x, this.player.y, 130, 0xfbbf24, 500);
+    this.emitToast(
+      `⚔ 開始【${stage.name}】！限時 ${Math.round(stage.timeLimitMs / 1000)} 秒清光目標（≤45s 奪 3★ 首次雙倍礦石）`,
+      '#fde047',
+    );
+    this.emitHudSnapshot();
+  }
+
+  private updateTrialLoop(deltaMs: number): void {
+    if (!this.trialRun.active || this.trialRun.completed) return;
+    this.trialRun.remainingMs -= deltaMs;
+    if (this.trialRun.remainingMs <= 0) {
+      this.trialRun.remainingMs = 0;
+      this.exitTrialToTown('timeout');
+    }
+  }
+
+  private handleTrialVictory(): void {
+    if (!this.player || !this.trialRun.trialId) return;
+    const stage = TRIAL_STAGE_MAP[this.trialRun.trialId];
+    if (!stage) return;
+
+    this.trialRun.completed = true;
+    const elapsedMs = Math.max(1000, performance.now() - this.trialRun.startMs);
+    const clearTimeSec = Math.round((elapsedMs / 1000) * 10) / 10;
+    const stars = computeTrialStars(elapsedMs);
+
+    if (!this.player.state.trialBestStars) {
+      this.player.state.trialBestStars = {};
+    }
+    const prevBest = this.player.state.trialBestStars[stage.id] ?? 0;
+    const isFirstThreeStar = stars === 3 && prevBest < 3;
+    if (stars > prevBest) {
+      this.player.state.trialBestStars[stage.id] = stars;
+    }
+
+    const oreQty = stage.rewardOreQty * (isFirstThreeStar ? 2 : 1);
+    this.player.addGold(stage.rewardGold);
+    this.player.addItem(stage.rewardOreId, oreQty);
+
+    // 擲出並直接發放保底裝備至行囊
+    const rewardEquip = rollTrialEquipmentReward(stage, this.player.state.classId);
+    let isMythicReward = false;
+    if (rewardEquip.kind === 'weapon') {
+      isMythicReward = rewardEquip.weapon.quality === 'mythic';
+      this.player.state.inventory.weapons.push(rewardEquip.weapon);
+    } else if (rewardEquip.kind === 'gear') {
+      isMythicReward = rewardEquip.roll.quality === 'mythic';
+      const gCfg = GEAR_CONFIGS[rewardEquip.gearId];
+      if (!this.player.state.ownedGear.includes(rewardEquip.gearId)) {
+        this.player.state.ownedGear.push(rewardEquip.gearId);
+        this.player.state.gearRolls[rewardEquip.gearId] = rewardEquip.roll;
+      } else {
+        const prev = this.player.state.gearRolls[rewardEquip.gearId];
+        const prevIdx = prev ? EQUIP_QUALITY_ORDER.indexOf(prev.quality) : 0;
+        const nextIdx = EQUIP_QUALITY_ORDER.indexOf(rewardEquip.roll.quality);
+        if (nextIdx > prevIdx) {
+          this.player.state.gearRolls[rewardEquip.gearId] = rewardEquip.roll;
+          this.player.recalculateDerivedStats();
+        } else if (gCfg) {
+          const salvage = getSalvageReward(gCfg.tier, rewardEquip.roll.quality);
+          this.player.addGold(salvage.gold);
+          this.player.addItem(salvage.oreId, salvage.oreQty);
+        }
+      }
+    }
+
+    this.lastTrialResult = {
+      trialId: stage.id,
+      stageName: stage.name,
+      victory: true,
+      stars,
+      clearTimeSec,
+      isFirstThreeStar,
+      rewardGold: stage.rewardGold,
+      rewardOreId: stage.rewardOreId,
+      rewardOreQty: oreQty,
+      rewardEquip,
+    };
+
+    this.audio.playSfx(isMythicReward ? 'dropMythic' : 'levelUp');
+    this.vfx.spawnHolyPillar(this.player.x, this.player.y, 90, isMythicReward ? 0xef4444 : 0xfbbf24, 900);
+    this.saveProgressSilent(true);
+    this.syncCombatPowerLeaderboard();
+    this.emitHudSnapshot();
+    EventBus.emit(GAME_EVENTS.OPEN_TRIAL_RESULT);
+  }
+
+  private exitTrialToTown(reason: 'retreat' | 'death' | 'timeout' | 'victory'): void {
+    if (!this.player) return;
+    const stageName = this.trialRun.trialId ? TRIAL_STAGE_MAP[this.trialRun.trialId]?.name ?? '試煉關卡' : '試煉關卡';
+
+    this.trialRun.active = false;
+    this.trialRun.trialId = null;
+    this.trialRun.completed = false;
+    this.lastTrialResult = null;
+
+    this.onClearOverlay?.();
+    this.player.fullHeal();
+    this.teleportToMap('dawn_town', true);
+    this.syncCombatPowerLeaderboard();
+
+    if (reason === 'death') {
+      this.emitToast(`🛡 於【${stageName}】力竭敗北（不扣經驗），已滿血返回晨光鎮！`, '#fca5a5');
+    } else if (reason === 'timeout') {
+      this.emitToast(`⌛ 【${stageName}】限時 120 秒已到（不扣經驗），已返回晨光鎮！`, '#fbbf24');
+    } else if (reason === 'retreat') {
+      this.emitToast(`🏘 已撤離【${stageName}】並返回晨光鎮。`, '#5eead4');
+    }
+    this.emitHudSnapshot();
+  }
+
   private triggerInteractWithNpc(npc: Npc3D): void {
     if (!this.player) return;
     if (npc.id === 'healer') {
@@ -3834,9 +4131,14 @@ export class GameEngine3D {
       if (this.towerRun.active) {
         this.updateTowerLoop(deltaMs);
       }
+      if (this.trialRun.active) {
+        this.updateTrialLoop(deltaMs);
+      }
 
       const shouldSimulateMonsters =
-        this.multiplayer.isHost() || (this.towerRun.active && !this.towerRun.isPartyCoop);
+        this.multiplayer.isHost() ||
+        (this.towerRun.active && !this.towerRun.isPartyCoop) ||
+        this.trialRun.active;
 
       if (shouldSimulateMonsters) {
         for (const m of this.monsters) {
@@ -3872,6 +4174,8 @@ export class GameEngine3D {
                 this.miningSystem.cancel();
                 if (this.towerRun.active) {
                   this.retreatFromTower('death');
+                } else if (this.trialRun.active) {
+                  this.exitTrialToTown('death');
                 } else {
                   this.player.respawnInTown();
                   if (this.currentMapId !== 'dawn_town') {
@@ -3889,7 +4193,11 @@ export class GameEngine3D {
           }
         }
 
-        if (this.multiplayer.isOnline() && (!this.towerRun.active || this.towerRun.isPartyCoop)) {
+        if (
+          this.multiplayer.isOnline() &&
+          !this.trialRun.active &&
+          (!this.towerRun.active || this.towerRun.isPartyCoop)
+        ) {
           this.multiplayer.syncHostMonsters(
             this.monsters.map((m) => m.toNetworkState()),
             nowMs,
@@ -4089,6 +4397,8 @@ export class GameEngine3D {
   private emitHudSnapshot(): void {
     if (!this.player) return;
     const mapCfg = MAP_CONFIGS[this.currentMapId];
+    const activeTrialStage =
+      this.trialRun.active && this.trialRun.trialId ? TRIAL_STAGE_MAP[this.trialRun.trialId] : null;
     const gMeta = GuildSystem.getMyGuildMeta();
     this.multiplayer.syncLocalPresence({
       name: this.player.state.characterName,
@@ -4097,7 +4407,7 @@ export class GameEngine3D {
       classId: this.player.state.classId,
       level: this.player.state.level,
       mapId: this.currentMapId,
-      mapName: mapCfg.shortName,
+      mapName: activeTrialStage ? activeTrialStage.name : mapCfg.shortName,
       towerFloor: this.towerRun.active ? this.towerRun.floor : null,
     });
     let nearbyPrompt: string | null = null;
@@ -4106,7 +4416,7 @@ export class GameEngine3D {
     } else if (this.nearbyPortal) {
       nearbyPrompt =
         this.nearbyPortal.placement.theme === 'tower'
-          ? `[F] 開啟「試煉之塔傳送門」（無盡魔塔 1–50 層・掉落神話紅裝）`
+          ? `[F] 開啟「試煉之塔傳送門」（無盡魔塔／Lv.10–50 試煉關卡）`
           : `[F] 開啟「世界傳送門」（傳送至雪原／熔岩深淵／無盡魔塔）`;
     } else if (this.nearbyNode && this.nearbyNode.isAvailable()) {
       nearbyPrompt = `[F] 採集${this.nearbyNode.label}（挖礦 Lv.${this.player.state.professions.mining.level}）`;
@@ -4157,11 +4467,24 @@ export class GameEngine3D {
         }
       : null;
 
+    const trialSnap: TrialHudSnapshot | null =
+      this.trialRun.active && activeTrialStage
+        ? {
+            active: true,
+            trialId: activeTrialStage.id,
+            name: activeTrialStage.name,
+            remainingMs: Math.max(0, Math.round(this.trialRun.remainingMs)),
+            totalMs: activeTrialStage.timeLimitMs,
+            monstersRemaining: this.monsters.filter((m) => m.isAlive()).length,
+            monstersTotal: this.trialRun.monstersTotal,
+          }
+        : null;
+
     const snapshot: HudSnapshot = {
       slotId: this.player.state.slotId,
       characterName: this.player.state.characterName,
       mapId: this.currentMapId,
-      mapName: mapCfg.shortName,
+      mapName: activeTrialStage ? activeTrialStage.name : mapCfg.shortName,
       classId: this.player.state.classId,
       gender: this.player.state.gender,
       className: this.player.classConfig.name,
@@ -4189,6 +4512,9 @@ export class GameEngine3D {
       highestTowerFloor: this.player.state.highestTowerFloor,
       bestBossClearMs: this.player.state.bestBossClearMs,
       tower: towerSnap,
+      trial: trialSnap,
+      trialBestStars: { ...(this.player.state.trialBestStars ?? {}) },
+      trialResult: this.lastTrialResult,
       stashCount: SharedStashSystem.getCount(),
       equippedWeapon: {
         ...this.player.getEquippedWeapon(),

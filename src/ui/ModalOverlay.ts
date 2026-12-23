@@ -14,6 +14,7 @@ import { ITEM_CONFIGS } from '../config/items';
 import { MAP_CONFIGS, MAP_LIST } from '../config/mapConfig';
 import { QUEST_LIST } from '../config/quests';
 import { getSkillsForClass, getSkillUnlockCheck, MAX_SKILL_LEVEL } from '../config/skills';
+import { formatStarDisplay, getTrialOreLabel, TRIAL_STAGES } from '../config/trials';
 import {
   computeWeaponTotalAttack,
   getCraftableWeaponsForClass,
@@ -65,6 +66,7 @@ import {
   OreItemId,
   SaveData,
   StatKey,
+  TrialId,
   WeaponId,
 } from '../types/game';
 
@@ -77,6 +79,7 @@ type ActiveModal =
   | 'quests'
   | 'portal'
   | 'towerEntry'
+  | 'trialResult'
   | 'sharedStash'
   | 'leaderboard'
   | 'saveManager'
@@ -84,6 +87,7 @@ type ActiveModal =
   | 'guild'
   | 'marketMail'
   | 'onlinePlayers';
+type TowerEntryTab = 'tower' | 'trials';
 type BlacksmithTab = 'enhance' | 'craft' | 'reforge';
 type ShopTab = 'potions' | 'gear';
 type GuildTab = 'overview' | 'members' | 'vault';
@@ -106,7 +110,7 @@ const RARITY_BADGE: Record<string, { label: string; color: string }> = {
  * 3. 鐵匠巴隆的鑄劍坊（T1–T5 武器強化、秘銀／龍晶鍛造、裝備詞條洗鍊／重鑄）
  * 4. 雜貨防具商瑪莎（普／高級藥水與 15 件防具飾品）
  * 5. 晨光鎮委託佈告欄（9 大成長委託進度與領獎）
- * 6. 世界傳送門 & 無盡魔塔入口（單人／4 人組隊全隊挑戰 1–50 層）
+ * 6. 世界傳送門 & 無盡魔塔／5 階試煉關卡入口（單人／4 人組隊、三星評價）
  * 7. 24 格帳號共用倉庫（跨角色槽位互通裝備）
  * 8. Firestore 全服三榜排行榜（魔塔層數／綜合戰力／深淵炎龍速刷）
  * 9. 4 人即時小隊管理視窗（4 碼組隊碼、同圖邀請、轉移隊長、踢出與一鍵集合）
@@ -117,6 +121,7 @@ const RARITY_BADGE: Record<string, { label: string; color: string }> = {
 export class ModalOverlay {
   private snapshot: HudSnapshot | null = null;
   private activeModal: ActiveModal = 'none';
+  private towerEntryTab: TowerEntryTab = 'tower';
   private blacksmithTab: BlacksmithTab = 'enhance';
   private shopTab: ShopTab = 'potions';
   private guildTab: GuildTab = 'overview';
@@ -231,6 +236,7 @@ export class ModalOverlay {
     EventBus.on(GAME_EVENTS.OPEN_SHOP, () => this.open('shop'));
     EventBus.on(GAME_EVENTS.OPEN_PORTAL, () => this.open('portal'));
     EventBus.on(GAME_EVENTS.OPEN_TOWER_ENTRY, () => this.open('towerEntry'));
+    EventBus.on(GAME_EVENTS.OPEN_TRIAL_RESULT, () => this.open('trialResult'));
     EventBus.on(GAME_EVENTS.OPEN_SHARED_STASH, () => this.open('sharedStash'));
     EventBus.on(GAME_EVENTS.OPEN_LEADERBOARD, () => {
       this.open('leaderboard');
@@ -423,6 +429,7 @@ export class ModalOverlay {
                 })
               : JSON.stringify({
             modal: this.activeModal,
+            tTab: this.towerEntryTab,
             bTab: this.blacksmithTab,
             sTab: this.shopTab,
             lbTab: this.leaderboardTab,
@@ -441,6 +448,10 @@ export class ModalOverlay {
             gold: s.gold,
             combatPower: s.combatPower,
             highestTowerFloor: s.highestTowerFloor,
+            trialBestStars: s.trialBestStars,
+            trialResultKey: s.trialResult
+              ? `${s.trialResult.trialId}_${s.trialResult.clearTimeSec}_${s.trialResult.stars}`
+              : '',
             stashCount: s.stashCount,
             statPoints: s.statPoints,
             skillPoints: s.skillPoints,
@@ -475,6 +486,7 @@ export class ModalOverlay {
     else if (this.activeModal === 'quests') this.renderQuests(s);
     else if (this.activeModal === 'portal') this.renderPortal(s);
     else if (this.activeModal === 'towerEntry') this.renderTowerEntry(s);
+    else if (this.activeModal === 'trialResult') this.renderTrialResult(s);
     else if (this.activeModal === 'sharedStash') this.renderSharedStash(s);
     else if (this.activeModal === 'leaderboard') this.renderLeaderboard(s);
     else if (this.activeModal === 'saveManager') this.renderSaveManager(s);
@@ -540,18 +552,23 @@ export class ModalOverlay {
               <div class="craft-row portal-card-row" style="border-left:5px solid #9333ea;background:linear-gradient(90deg,rgba(147,51,234,0.12),rgba(255,250,235,0.92))">
                 <div style="flex:1">
                   <div style="display:flex;align-items:center;gap:8px;flex-wrap:wrap">
-                    <strong style="font-size:16px;color:#6b21a8">🗼 無盡魔塔（1–50 層試煉副本）</strong>
+                    <strong style="font-size:16px;color:#6b21a8">🗼 無盡魔塔（1–50 層）＆ ⚔ 試煉關卡（Lv.10–50）</strong>
                     <span style="background:#9333ea;color:#fff;font-size:11px;padding:1px 7px;border-radius:6px;font-weight:900">
                       最高紀錄：第 ${s.highestTowerFloor} 層
                     </span>
                   </div>
                   <div style="font-size:12.5px;color:#381e10;margin-top:4px">
-                    單人圓形 3D 遺跡擂台！每 5 層頭目 100% 必掉全職業專屬神裝，15 層起開放<strong>神話（紅裝）</strong>掉落！
+                    單人／組隊圓形 3D 遺跡擂台！支援 1–50 層爬塔與 5 階限時三星試煉關卡（Lv.50 終焉三王 <strong>100% 保底神話紅裝</strong>）。
                   </div>
                 </div>
-                <button class="btn-classic btn-crimson" id="btn-portal-open-tower">
-                  選擇層數進入
-                </button>
+                <div style="display:flex;gap:6px;flex-wrap:wrap">
+                  <button class="btn-classic btn-crimson" id="btn-portal-open-tower">
+                    🗼 無盡魔塔
+                  </button>
+                  <button class="btn-classic btn-gold" id="btn-portal-open-trials">
+                    ⚔ 試煉關卡
+                  </button>
+                </div>
               </div>
             </div>
           </div>
@@ -561,6 +578,11 @@ export class ModalOverlay {
 
     this.bindCommonClose();
     this.container.querySelector('#btn-portal-open-tower')?.addEventListener('click', () => {
+      this.towerEntryTab = 'tower';
+      this.open('towerEntry');
+    });
+    this.container.querySelector('#btn-portal-open-trials')?.addEventListener('click', () => {
+      this.towerEntryTab = 'trials';
       this.open('towerEntry');
     });
     this.container.querySelectorAll<HTMLButtonElement>('[data-tp-map]').forEach((btn) => {
@@ -1602,97 +1624,185 @@ export class ModalOverlay {
 
   private renderTowerEntry(s: HudSnapshot): void {
     const highest = s.highestTowerFloor;
-    const checkpoints: number[] = [1];
-    for (let cp = 6; cp <= 46; cp += 5) {
-      if (highest >= cp - 1) {
-        checkpoints.push(cp);
+    const totalTrialStars = TRIAL_STAGES.reduce(
+      (sum, st) => sum + Math.max(0, Math.min(3, s.trialBestStars?.[st.id] ?? 0)),
+      0,
+    );
+
+    let tabBodyHtml = '';
+    if (this.towerEntryTab === 'tower') {
+      const checkpoints: number[] = [1];
+      for (let cp = 6; cp <= 46; cp += 5) {
+        if (highest >= cp - 1) {
+          checkpoints.push(cp);
+        }
       }
-    }
 
-    const cpButtonsHtml = checkpoints
-      .map(
-        (fl) => `
-        <button class="btn-classic ${fl === 1 ? 'btn-jade' : 'btn-gold'}" data-start-tower="${fl}" style="min-width:128px;height:40px;font-size:13px">
-          ⚔ 單人第 ${fl} 層
-        </button>`,
-      )
-      .join('');
+      const cpButtonsHtml = checkpoints
+        .map(
+          (fl) => `
+          <button class="btn-classic ${fl === 1 ? 'btn-jade' : 'btn-gold'}" data-start-tower="${fl}" style="min-width:128px;height:40px;font-size:13px">
+            ⚔ 單人第 ${fl} 層
+          </button>`,
+        )
+        .join('');
 
-    const party = s.party;
-    let partyTowerSection = '';
-    if (party) {
-      const partySize = party.members.length;
-      const hpBonusPct = Math.max(0, partySize - 1) * 45;
-      if (party.isLeader) {
-        const partyCpButtons = checkpoints
-          .map(
-            (fl) => `
-            <button class="btn-classic btn-crimson" data-start-party-tower="${fl}" style="min-width:136px;height:40px;font-size:13px">
-              🛡 全隊挑戰 ${fl}F
-            </button>`,
-          )
-          .join('');
-        partyTowerSection = `
-          <div class="parchment-box" style="border-color:#059669;background:rgba(209,250,229,0.58)">
-            <div style="display:flex;justify-content:space-between;align-items:center;flex-wrap:wrap;gap:6px">
-              <strong style="font-size:14.5px;color:#065f46">👑 組隊共闖無盡魔塔（目前 ${partySize} 人小隊 [${party.code}]）</strong>
-              <span style="font-size:12px;font-weight:800;color:#047857">怪物 HP +${hpBonusPct}% ｜ 各隊員獨立掉寶＋更新個人紀錄</span>
+      const party = s.party;
+      let partyTowerSection = '';
+      if (party) {
+        const partySize = party.members.length;
+        const hpBonusPct = Math.max(0, partySize - 1) * 45;
+        if (party.isLeader) {
+          const partyCpButtons = checkpoints
+            .map(
+              (fl) => `
+              <button class="btn-classic btn-crimson" data-start-party-tower="${fl}" style="min-width:136px;height:40px;font-size:13px">
+                🛡 全隊挑戰 ${fl}F
+              </button>`,
+            )
+            .join('');
+          partyTowerSection = `
+            <div class="parchment-box" style="border-color:#059669;background:rgba(209,250,229,0.58)">
+              <div style="display:flex;justify-content:space-between;align-items:center;flex-wrap:wrap;gap:6px">
+                <strong style="font-size:14.5px;color:#065f46">👑 組隊共闖無盡魔塔（目前 ${partySize} 人小隊 [${party.code}]）</strong>
+                <span style="font-size:12px;font-weight:800;color:#047857">怪物 HP +${hpBonusPct}% ｜ 各隊員獨立掉寶＋更新個人紀錄</span>
+              </div>
+              <div style="font-size:12px;color:#064e3b;margin-top:2px">
+                點擊下方任一檢查點，將向所有在線隊友發送「進入魔塔副本」通知，全隊同步傳送至專屬共鬥房間！
+              </div>
+              <div style="display:flex;flex-wrap:wrap;gap:8px;margin-top:6px">
+                ${partyCpButtons}
+              </div>
             </div>
-            <div style="font-size:12px;color:#064e3b;margin-top:2px">
-              點擊下方任一檢查點，將向所有在線隊友發送「進入魔塔副本」通知，全隊同步傳送至專屬共鬥房間！
+          `;
+        } else {
+          partyTowerSection = `
+            <div class="parchment-box" style="border-color:#059669;background:rgba(209,250,229,0.48)">
+              <strong style="font-size:14px;color:#065f46">🛡 你目前身處 ${partySize} 人小隊 [${party.code}]</strong>
+              <div style="font-size:12.5px;color:#064e3b;margin-top:2px">
+                由<strong>隊長</strong>在此點擊「全隊挑戰」後，全隊將自動同步傳送進專屬共鬥魔塔房間；你也可以直接於下方自行單人挑戰。
+              </div>
             </div>
-            <div style="display:flex;flex-wrap:wrap;gap:8px;margin-top:6px">
-              ${partyCpButtons}
+          `;
+        }
+      }
+
+      tabBodyHtml = `
+        <div class="parchment-box">
+          <div style="display:flex;justify-content:space-between;align-items:center;flex-wrap:wrap;gap:8px">
+            <strong style="font-size:16px;color:#6b21a8">歷史最高通關：第 ${highest} / 50 層</strong>
+            <span style="font-size:12.5px;font-weight:800;color:#1e7d5d">目前戰力：${s.combatPower}（Lv.${s.level}）</span>
+          </div>
+          <div style="font-size:12.5px;line-height:1.75;color:#381e10">
+            • <strong>限時通關</strong>：每層限時 90 秒，清光魔物自動回復 30% HP/MP 並 3 秒後進下一層。<br/>
+            • <strong>安全保障</strong>：死亡或超時<strong>不扣經驗</strong>，自動結算已掉落戰利品回城；途中隨時可點「🏆 領獎撤退」。<br/>
+            • <strong>全職業掉寶階梯</strong>：普通層 35%–60% 掉落隨機職業裝備（26 層起開放神話紅裝）。<br/>
+            • <strong>每 5 層強化頭目保底</strong>：<strong>100% 必掉全職業魔塔專屬裝備</strong>；15 層起可出<strong style="color:#dc2626">神話（紅裝）</strong>；30／40／50 層保底<strong style="color:#b45309">傳說（金）</strong>以上！
+          </div>
+        </div>
+
+        ${partyTowerSection}
+
+        <div class="parchment-box">
+          <strong style="font-size:14px;color:#9e2219">單人出發檢查點（每通關 5 層永久解鎖新起點）：</strong>
+          <div style="display:flex;flex-wrap:wrap;gap:8px;margin-top:4px">
+            ${cpButtonsHtml}
+          </div>
+        </div>
+      `;
+    } else {
+      const stageCardsHtml = TRIAL_STAGES.map((st) => {
+        const bestStars = s.trialBestStars?.[st.id] ?? 0;
+        const underLevel = s.level < st.recommendedLevel;
+        const oreLabel = getTrialOreLabel(st.rewardOreId);
+        return `
+          <div class="craft-row portal-card-row" style="border-left:5px solid ${st.themeColor};align-items:center">
+            <div style="flex:1;min-width:220px">
+              <div style="display:flex;align-items:center;gap:7px;flex-wrap:wrap">
+                <strong style="font-size:15.5px;color:#381e10">${st.name}</strong>
+                <span style="background:${st.themeColor};color:#fff;font-size:11px;padding:1px 7px;border-radius:6px;font-weight:900">
+                  建議 Lv.${st.recommendedLevel}
+                </span>
+                ${
+                  underLevel
+                    ? `<span class="portal-warn-pill">⚠ 高難度</span>`
+                    : ''
+                }
+                <span style="font-size:14px;font-weight:900;letter-spacing:1px;color:${bestStars > 0 ? '#d97706' : '#8c735a'}">
+                  ${formatStarDisplay(bestStars)}
+                </span>
+                ${
+                  bestStars >= 3
+                    ? `<span style="font-size:10.5px;font-weight:900;color:#059669;background:rgba(16,185,129,0.14);padding:1px 6px;border-radius:5px">✓ 已領首3★雙倍</span>`
+                    : `<span style="font-size:10.5px;font-weight:800;color:#b45309;background:rgba(245,158,11,0.15);padding:1px 6px;border-radius:5px">🌟 首3★雙倍礦</span>`
+                }
+              </div>
+              <div style="font-size:12.5px;color:#5c422c;margin-top:4px">
+                <strong>目標：</strong>${st.subtitle}
+              </div>
+              <div style="font-size:12px;color:#1f4b87;font-weight:800;margin-top:3px">
+                🎁 獎勵：${st.rewardGold.toLocaleString()}G ＋ ${oreLabel} ×${st.rewardOreQty} ＋ <span style="color:${st.mythicChance >= 1 ? '#dc2626' : '#9333ea'}">${st.rewardEquipSummary}</span>
+              </div>
             </div>
+            <button
+              class="btn-classic ${underLevel ? 'btn-crimson' : 'btn-jade'}"
+              data-start-trial="${st.id}"
+              style="min-width:106px;height:40px;font-size:13px"
+            >
+              ⚔ 開始試煉
+            </button>
           </div>
         `;
-      } else {
-        partyTowerSection = `
-          <div class="parchment-box" style="border-color:#059669;background:rgba(209,250,229,0.48)">
-            <strong style="font-size:14px;color:#065f46">🛡 你目前身處 ${partySize} 人小隊 [${party.code}]</strong>
-            <div style="font-size:12.5px;color:#064e3b;margin-top:2px">
-              由<strong>隊長</strong>在此點擊「全隊挑戰」後，全隊將自動同步傳送進專屬共鬥魔塔房間；你也可以直接於下方自行單人挑戰。
-            </div>
+      }).join('');
+
+      tabBodyHtml = `
+        <div class="parchment-box">
+          <div style="display:flex;justify-content:space-between;align-items:center;flex-wrap:wrap;gap:8px">
+            <strong style="font-size:15.5px;color:#9e2219">⚔ 分階試煉關卡（Lv.10–50 限時三星挑戰）</strong>
+            <span style="font-size:13px;font-weight:900;color:#d97706">累計星數：${totalTrialStars} / 15 ★ ｜ 目前 Lv.${s.level}（戰力 ${s.combatPower}）</span>
           </div>
-        `;
-      }
+          <div style="font-size:12.5px;line-height:1.7;color:#381e10">
+            • <strong>限時 120 秒三星評價</strong>：<code>≤45秒</code> 奪 <strong>★★★</strong>、<code>≤75秒</code> 奪 <strong>★★☆</strong>、<code>≤120秒</code> 奪 <strong>★☆☆</strong>。<br/>
+            • <strong>首次 3★ 額外加碼</strong>：每關首次達成 3★ 立即加贈 <strong>雙倍礦石獎勵</strong>（死亡或超時<strong>不扣經驗</strong>，滿血返回晨光鎮）。
+          </div>
+        </div>
+        <div style="display:flex;flex-direction:column;gap:8px">
+          ${stageCardsHtml}
+        </div>
+      `;
     }
 
     this.container.innerHTML = `
       <div class="modal-backdrop" id="modal-bg">
-        <div class="scroll-modal" id="modal-card" style="max-width:760px">
+        <div class="scroll-modal" id="modal-card" style="max-width:780px">
           <div class="scroll-modal-header" style="background:linear-gradient(180deg,#6b21a8,#3b0764)">
-            <h2>🗼 無盡魔塔（1–50 層單人／4 人組隊試煉擂台）</h2>
+            <h2>🗼 試煉之塔傳送門（無盡魔塔 ／ 5 階試煉關卡）</h2>
             <button class="btn-classic btn-crimson" id="btn-modal-close">關閉</button>
           </div>
           <div class="scroll-modal-body">
-            <div class="parchment-box">
-              <div style="display:flex;justify-content:space-between;align-items:center;flex-wrap:wrap;gap:8px">
-                <strong style="font-size:16px;color:#6b21a8">歷史最高通關：第 ${highest} / 50 層</strong>
-                <span style="font-size:12.5px;font-weight:800;color:#1e7d5d">目前戰力：${s.combatPower}（Lv.${s.level}）</span>
-              </div>
-              <div style="font-size:12.5px;line-height:1.75;color:#381e10">
-                • <strong>限時通關</strong>：每層限時 90 秒，清光魔物自動回復 30% HP/MP 並 3 秒後進下一層。<br/>
-                • <strong>安全保障</strong>：死亡或超時<strong>不扣經驗</strong>，自動結算已掉落戰利品回城；途中隨時可點「🏆 領獎撤退」。<br/>
-                • <strong>全職業掉寶階梯</strong>：普通層 35%–60% 掉落隨機職業裝備（26 層起開放神話紅裝）。<br/>
-                • <strong>每 5 層強化頭目保底</strong>：<strong>100% 必掉全職業魔塔專屬裝備</strong>；15 層起可出<strong style="color:#dc2626">神話（紅裝）</strong>；30／40／50 層保底<strong style="color:#b45309">傳說（金）</strong>以上！
-              </div>
+            <div class="tab-row">
+              <button class="btn-classic ${this.towerEntryTab === 'tower' ? 'btn-crimson' : 'btn-wood'}" id="tab-tower-mode">
+                🗼 無盡魔塔（1–50 層）
+              </button>
+              <button class="btn-classic ${this.towerEntryTab === 'trials' ? 'btn-crimson' : 'btn-wood'}" id="tab-trials-mode">
+                ⚔ 試煉關卡（Lv.10–50 · ${totalTrialStars}/15★）
+              </button>
             </div>
-
-            ${partyTowerSection}
-
-            <div class="parchment-box">
-              <strong style="font-size:14px;color:#9e2219">單人出發檢查點（每通關 5 層永久解鎖新起點）：</strong>
-              <div style="display:flex;flex-wrap:wrap;gap:8px;margin-top:4px">
-                ${cpButtonsHtml}
-              </div>
-            </div>
+            ${tabBodyHtml}
           </div>
         </div>
       </div>
     `;
 
     this.bindCommonClose();
+    this.container.querySelector('#tab-tower-mode')?.addEventListener('click', () => {
+      this.towerEntryTab = 'tower';
+      this.render(true);
+    });
+    this.container.querySelector('#tab-trials-mode')?.addEventListener('click', () => {
+      this.towerEntryTab = 'trials';
+      this.render(true);
+    });
     this.container.querySelectorAll<HTMLButtonElement>('[data-start-tower]').forEach((btn) => {
       btn.addEventListener('click', () => {
         const startFloor = Number(btn.dataset.startTower ?? 1);
@@ -1704,6 +1814,88 @@ export class ModalOverlay {
         const startFloor = Number(btn.dataset.startPartyTower ?? 1);
         EventBus.emit(GAME_EVENTS.ACTION_START_PARTY_TOWER, { startFloor });
       });
+    });
+    this.container.querySelectorAll<HTMLButtonElement>('[data-start-trial]').forEach((btn) => {
+      btn.addEventListener('click', () => {
+        const trialId = btn.dataset.startTrial as TrialId;
+        if (trialId) {
+          EventBus.emit(GAME_EVENTS.ACTION_START_TRIAL, { trialId });
+        }
+      });
+    });
+  }
+
+  private renderTrialResult(s: HudSnapshot): void {
+    const res = s.trialResult;
+    if (!res) {
+      this.close();
+      return;
+    }
+
+    const oreLabel = getTrialOreLabel(res.rewardOreId);
+    const equipHtml = this.renderAttachmentDetailHtml(res.rewardEquip);
+
+    this.container.innerHTML = `
+      <div class="modal-backdrop" id="modal-bg">
+        <div class="scroll-modal" id="modal-card" style="max-width:620px">
+          <div class="scroll-modal-header" style="background:linear-gradient(180deg,#b45309,#78350f)">
+            <h2>🏆 試煉通關結算 · ${this.escapeHtml(res.stageName)}</h2>
+            <button class="btn-classic btn-crimson" id="btn-trial-close-exit">返回晨光鎮</button>
+          </div>
+          <div class="scroll-modal-body">
+            <div class="parchment-box" style="text-align:center;padding:18px 14px">
+              <div style="font-size:34px;letter-spacing:6px;color:#d97706;text-shadow:0 2px 6px rgba(180,83,9,0.35)">
+                ${formatStarDisplay(res.stars)}
+              </div>
+              <div style="font-size:16px;font-weight:900;color:#381e10;margin-top:4px">
+                通關耗時：<span style="color:#9e2219">${res.clearTimeSec.toFixed(1)} 秒</span>（${res.stars === 3 ? '完美三星評價！' : res.stars === 2 ? '優秀二星評價（≤45s 奪 3★）' : '完成試煉（≤75s 奪 2★／≤45s 奪 3★）'}）
+              </div>
+              ${
+                res.isFirstThreeStar
+                  ? `<div style="margin-top:8px;display:inline-block;padding:4px 12px;border-radius:999px;background:#fef3c7;border:1.5px solid #d97706;color:#92400e;font-size:12.5px;font-weight:900">
+                      🌟 首次達成 ★★★！額外發放雙倍礦石獎勵！
+                    </div>`
+                  : ''
+              }
+            </div>
+
+            <div class="parchment-box">
+              <strong style="font-size:14px;color:#9e2219">🎁 本次試煉戰利品（已直接收入行囊）：</strong>
+              <div style="display:flex;gap:14px;flex-wrap:wrap;font-size:13.5px;font-weight:900;color:#381e10;margin-top:6px">
+                <span style="color:#b45309">💰 銀兩 +${res.rewardGold.toLocaleString()} G</span>
+                <span style="color:#1f4b87">⛏ ${oreLabel} ×${res.rewardOreQty}${res.isFirstThreeStar ? '（含首 3★ 雙倍）' : ''}</span>
+              </div>
+              <div style="margin-top:8px;padding:10px;border-radius:8px;background:rgba(255,250,238,0.85);border:1px solid #caa064">
+                <div style="font-size:11.5px;color:#6b4b32;font-weight:800;margin-bottom:4px">保底裝備獎勵：</div>
+                ${equipHtml}
+              </div>
+            </div>
+
+            <div style="display:flex;justify-content:center;gap:12px;flex-wrap:wrap;padding-top:4px">
+              <button class="btn-classic btn-gold" id="btn-trial-retry" style="min-width:140px;height:42px;font-size:14px">
+                ⚔ 再戰一次
+              </button>
+              <button class="btn-classic btn-jade" id="btn-trial-exit" style="min-width:140px;height:42px;font-size:14px">
+                🏘 返回晨光鎮
+              </button>
+            </div>
+          </div>
+        </div>
+      </div>
+    `;
+
+    const exitToTown = () => {
+      this.close();
+      EventBus.emit(GAME_EVENTS.ACTION_EXIT_TRIAL);
+    };
+    this.container.querySelector('#btn-trial-close-exit')?.addEventListener('click', exitToTown);
+    this.container.querySelector('#btn-trial-exit')?.addEventListener('click', exitToTown);
+    this.container.querySelector('#modal-bg')?.addEventListener('click', (e) => {
+      if (e.target === e.currentTarget) exitToTown();
+    });
+    this.container.querySelector('#btn-trial-retry')?.addEventListener('click', () => {
+      this.close();
+      EventBus.emit(GAME_EVENTS.ACTION_START_TRIAL, { trialId: res.trialId });
     });
   }
 
