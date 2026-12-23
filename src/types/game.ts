@@ -433,10 +433,24 @@ export interface MinimapSnapshot {
   remotePlayers: Array<{ uid: string; name: string; x: number; y: number; isPartyMember?: boolean }>;
 }
 
+export interface OnlinePresencePlayer {
+  uid: string;
+  name: string;
+  guildTag?: string | null;
+  guildColor?: string | null;
+  classId: ClassId;
+  level: number;
+  mapId: MapId;
+  mapName: string;
+  towerFloor?: number | null;
+  updatedAt: number;
+}
+
 export interface MultiplayerStatusSnapshot {
   online: boolean;
   isHost: boolean;
   playerCount: number;
+  globalOnlineCount: number;
   modeLabel: string;
 }
 
@@ -536,6 +550,7 @@ export interface HudSnapshot {
   myUid: string;
   unreadMailCount: number;
   sameMapPlayers: SameMapPlayerInfo[];
+  onlinePlayers: OnlinePresencePlayer[];
   incomingInvite: PartyInvite | null;
   multiplayer: MultiplayerStatusSnapshot;
   minimap: MinimapSnapshot;

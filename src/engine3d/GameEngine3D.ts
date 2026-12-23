@@ -4089,6 +4089,17 @@ export class GameEngine3D {
   private emitHudSnapshot(): void {
     if (!this.player) return;
     const mapCfg = MAP_CONFIGS[this.currentMapId];
+    const gMeta = GuildSystem.getMyGuildMeta();
+    this.multiplayer.syncLocalPresence({
+      name: this.player.state.characterName,
+      guildTag: gMeta.guildTag,
+      guildColor: gMeta.guildColor,
+      classId: this.player.state.classId,
+      level: this.player.state.level,
+      mapId: this.currentMapId,
+      mapName: mapCfg.shortName,
+      towerFloor: this.towerRun.active ? this.towerRun.floor : null,
+    });
     let nearbyPrompt: string | null = null;
     if (this.nearbyNpc) {
       nearbyPrompt = `[F] ${this.nearbyNpc.getPromptLabel()}`;
@@ -4215,6 +4226,7 @@ export class GameEngine3D {
       myUid: AuthSystem.getUser()?.uid ?? '',
       unreadMailCount: MarketMailSystem.getUnreadCount(),
       sameMapPlayers,
+      onlinePlayers: this.multiplayer.getOnlinePlayers(),
       incomingInvite: this.partySystem.getIncomingInvite(),
       multiplayer: this.multiplayer.getStatusSnapshot(),
       minimap: {

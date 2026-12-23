@@ -82,7 +82,8 @@ type ActiveModal =
   | 'saveManager'
   | 'party'
   | 'guild'
-  | 'marketMail';
+  | 'marketMail'
+  | 'onlinePlayers';
 type BlacksmithTab = 'enhance' | 'craft' | 'reforge';
 type ShopTab = 'potions' | 'gear';
 type GuildTab = 'overview' | 'members' | 'vault';
@@ -225,6 +226,7 @@ export class ModalOverlay {
         void this.loadMarketListings(false);
       }
     });
+    EventBus.on(GAME_EVENTS.OPEN_ONLINE_PLAYERS, () => this.toggle('onlinePlayers'));
     EventBus.on(GAME_EVENTS.OPEN_BLACKSMITH, () => this.open('blacksmith'));
     EventBus.on(GAME_EVENTS.OPEN_SHOP, () => this.open('shop'));
     EventBus.on(GAME_EVENTS.OPEN_PORTAL, () => this.open('portal'));
@@ -401,7 +403,25 @@ export class ModalOverlay {
                 ownedGearLen: s.ownedGear.length,
                 eqGear: s.equippedGear,
               })
-            : JSON.stringify({
+            : this.activeModal === 'onlinePlayers'
+              ? JSON.stringify({
+                  modal: 'onlinePlayers',
+                  online: s.multiplayer.online,
+                  globalCount: s.multiplayer.globalOnlineCount,
+                  roomCount: s.multiplayer.playerCount,
+                  party: s.party
+                    ? { id: s.party.id, members: s.party.members.map((m) => m.uid), max: s.party.maxMembers }
+                    : null,
+                  list: s.onlinePlayers.map((p) => [
+                    p.uid,
+                    p.name,
+                    p.guildTag ?? '',
+                    p.level,
+                    p.mapId,
+                    p.towerFloor ?? 0,
+                  ]),
+                })
+              : JSON.stringify({
             modal: this.activeModal,
             bTab: this.blacksmithTab,
             sTab: this.shopTab,
@@ -461,6 +481,7 @@ export class ModalOverlay {
     else if (this.activeModal === 'party') this.renderParty(s);
     else if (this.activeModal === 'guild') this.renderGuild(s);
     else if (this.activeModal === 'marketMail') this.renderMarketMail(s);
+    else if (this.activeModal === 'onlinePlayers') this.renderOnlinePlayers(s);
 
     if (prevScrollTop > 0) {
       const nextBody = this.container.querySelector('.scroll-modal-body') as HTMLElement | null;
@@ -2966,6 +2987,11 @@ export class ModalOverlay {
       const cls = CLASS_CONFIGS[p.classId]?.name ?? '';
       map.set(p.uid, `[同圖] ${p.name} (Lv.${p.level} ${cls})`);
     }
+    for (const op of s.onlinePlayers) {
+      if (!op.uid || op.uid === myUid || map.has(op.uid)) continue;
+      const cls = CLASS_CONFIGS[op.classId]?.name ?? '';
+      map.set(op.uid, `[在線] ${op.name} (Lv.${op.level} ${cls} · ${op.mapName})`);
+    }
     if (s.party) {
       for (const m of s.party.members) {
         if (!m.uid || m.uid === myUid || map.has(m.uid)) continue;
@@ -3486,6 +3512,116 @@ export class ModalOverlay {
               void this.loadMarketListings(true);
             }
           }, 650);
+        }
+      });
+    });
+  }
+
+  // ==================== 第 9 階段：全服即時在線玩家名單彈窗 ====================
+
+  private renderOnlinePlayers(s: HudSnapshot): void {
+    const isOnline = s.multiplayer.online;
+    const partyUids = new Set((s.party?.members ?? []).map((m) => m.uid));
+    const partyFull = Boolean(s.party && s.party.members.length >= s.party.maxMembers);
+    const canInvite = isOnline && (!s.party || !partyFull);
+    const list = s.onlinePlayers;
+
+    let bodyHtml = '';
+    if (!isOnline) {
+      bodyHtml = `
+        <div class="parchment-box" style="text-align:center;padding:22px;line-height:1.85">
+          <div style="font-size:26px;margin-bottom:4px">🛰</div>
+          <strong style="font-size:15.5px;color:#9e2219">目前為離線模式（1 人）</strong>
+          <div style="font-size:13px;color:#5c422c;margin-top:6px">
+            返回主選單登入 Firebase 帳號後，即可即時查看全服在線玩家所在分流／魔塔層數，並一鍵邀請好友組隊集合！
+          </div>
+        </div>
+      `;
+    } else if (list.length === 0) {
+      bodyHtml = `
+        <div class="parchment-box" style="text-align:center;padding:20px;color:#6b4b32;font-weight:700">
+          ⏳ 正在同步全服在線玩家名單...
+        </div>
+      `;
+    } else {
+      const rowsHtml = list
+        .map((p) => {
+          const isMe = p.uid === s.myUid;
+          const isMate = !isMe && partyUids.has(p.uid);
+          const sameMap = p.mapId === s.mapId;
+          const clsName = CLASS_CONFIGS[p.classId]?.name ?? p.classId;
+          const gTagHtml = p.guildTag
+            ? `<span class="inline-guild-tag" style="color:${p.guildColor || '#d97706'};border-color:${p.guildColor || '#d97706'}">[${this.escapeHtml(p.guildTag)}]</span>`
+            : '';
+          const locText =
+            p.mapId === 'endless_tower' && p.towerFloor
+              ? `🗼 無盡魔塔 第 ${p.towerFloor} 層`
+              : `📍 ${this.escapeHtml(p.mapName || MAP_CONFIGS[p.mapId]?.shortName || p.mapId)}`;
+
+          let actionHtml = '';
+          if (isMe) {
+            actionHtml = `<span style="font-size:11.5px;font-weight:900;color:#1e7d5d">（你自己）</span>`;
+          } else if (isMate) {
+            actionHtml = `<span class="guild-mode-pill open">🛡 同隊隊友</span>`;
+          } else if (canInvite) {
+            actionHtml = `<button class="btn-classic btn-jade" data-online-invite="${this.escapeHtml(p.uid)}" data-online-name="${this.escapeHtml(p.name)}" style="padding:4px 10px;font-size:12px">📨 邀請組隊</button>`;
+          } else if (partyFull) {
+            actionHtml = `<span style="font-size:11px;color:#6b4b32">小隊已滿 (4/4)</span>`;
+          }
+
+          return `
+            <div class="craft-row" style="border-left:4px solid ${isMe ? '#f59e0b' : isMate ? '#10b981' : sameMap ? '#0ea5e9' : '#94a3b8'};padding:8px 10px">
+              <div style="flex:1;min-width:190px">
+                <div style="display:flex;align-items:center;gap:6px;flex-wrap:wrap">
+                  ${gTagHtml}
+                  <strong style="font-size:14.5px;color:#381e10">${this.escapeHtml(p.name)}</strong>
+                  <span style="font-size:12px;font-weight:800;color:#1f4b87">Lv.${p.level} ${clsName}</span>
+                  ${sameMap && !isMe ? `<span class="guild-mode-pill approval">同圖</span>` : ''}
+                </div>
+                <div style="font-size:12px;color:#5c422c;margin-top:3px">${locText}</div>
+              </div>
+              <div style="flex-shrink:0">${actionHtml}</div>
+            </div>
+          `;
+        })
+        .join('');
+
+      bodyHtml = `
+        <div class="parchment-box">
+          <div style="display:flex;justify-content:space-between;align-items:center;flex-wrap:wrap;gap:6px">
+            <strong style="color:#065f46;font-size:14px">
+              🟢 全服在線：${s.multiplayer.globalOnlineCount} 人 ｜ 本圖（${this.escapeHtml(s.mapName)}）：${s.multiplayer.playerCount} 人
+            </strong>
+            <span style="font-size:11.5px;color:#6b4b32">即時增量同步・斷線自動清除</span>
+          </div>
+          <div style="display:flex;flex-direction:column;gap:6px;margin-top:8px">
+            ${rowsHtml}
+          </div>
+        </div>
+      `;
+    }
+
+    this.container.innerHTML = `
+      <div class="modal-backdrop" id="modal-bg">
+        <div class="scroll-modal" id="modal-card" style="max-width:680px">
+          <div class="scroll-modal-header" style="background:linear-gradient(180deg,#0f766e,#115e59)">
+            <h2>🟢 全服即時在線玩家名單</h2>
+            <button class="btn-classic btn-crimson" id="btn-modal-close">關閉</button>
+          </div>
+          <div class="scroll-modal-body">
+            ${bodyHtml}
+          </div>
+        </div>
+      </div>
+    `;
+
+    this.bindCommonClose();
+    this.container.querySelectorAll<HTMLButtonElement>('[data-online-invite]').forEach((btn) => {
+      btn.addEventListener('click', () => {
+        const targetUid = btn.dataset.onlineInvite;
+        const targetName = btn.dataset.onlineName ?? '玩家';
+        if (targetUid) {
+          EventBus.emit(GAME_EVENTS.ACTION_PARTY_INVITE, { targetUid, targetName });
         }
       });
     });

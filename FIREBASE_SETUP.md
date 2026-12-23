@@ -42,8 +42,8 @@
    ```text
    https://<your-project-id>-default-rtdb.asia-southeast1.firebasedatabase.app
    ```
-4. 切換至 Realtime Database 的 **Rules（規則）** 分頁，將專案根目錄的 **`database.rules.json`** 內容完整貼上並點擊 **Publish（發布）**（**⚠ 第 7 階段已新增 `guild_chats/$guildId` 公會持久聊天頻道規則，若先前已發佈過舊規則，請務必重新貼上發佈最新版 `database.rules.json`！**）：
-   - 僅允許已登入玩家（`auth != null`）存取 `rooms/`（含野外地圖與 `rooms/tower_{partyId}` 組隊魔塔）、`parties/`（隊伍與隊伍聊天室）、`party_codes/`（4 碼組隊碼查詢）與 `guild_chats/`（公會跨地圖持久聊天頻道，保留最新 40 則）。
+4. 切換至 Realtime Database 的 **Rules（規則）** 分頁，將專案根目錄的 **`database.rules.json`** 內容完整貼上並點擊 **Publish（發布）**（**⚠ 已新增 `presence` 全服即時在線名單與 `guild_chats/$guildId` 公會持久聊天規則，若先前已發佈過舊規則，請務必重新貼上發佈最新版 `database.rules.json`！**）：
+   - 僅允許已登入玩家（`auth != null`）存取 `rooms/`（含野外地圖與 `rooms/tower_{partyId}` 組隊魔塔）、`parties/`、`party_codes/`、`guild_chats/`（公會聊天室，保留最新 40 則）與 `presence/`（全服與同圖即時在線人數名單，`$uid` 僅本人可寫入並綁定斷線自動移除）。
    - `rooms/$mapId/players/$uid` 嚴格限定僅玩家本人（`auth.uid == $uid`）可寫入自己的角色座標與外觀。
    - `party_invites/$targetUid` 僅受邀本人可讀取與清除，且僅已登入玩家可發送邀請。
 

@@ -75,7 +75,7 @@ export class HudOverlay {
   private minimapCanvas!: HTMLCanvasElement;
   private minimapCtx!: CanvasRenderingContext2D;
   private recallBtn!: HTMLButtonElement;
-  private mpBadge!: HTMLDivElement;
+  private mpBadge!: HTMLButtonElement;
   private autoSaveEl!: HTMLDivElement;
   private chatOverlay!: ChatOverlay;
 
@@ -304,7 +304,11 @@ export class HudOverlay {
           </div>
         </div>
         <div class="mp-status-row">
-          <div class="mp-status-pill" id="hud-mp-badge">🛰 單機模式</div>
+          <button type="button" class="mp-status-pill online-pill-btn" id="hud-mp-badge" data-tooltip="點擊查看全服在線玩家名單並快速邀請組隊">
+            <span class="pulse-dot"></span>
+            <span class="mp-pill-full" id="hud-mp-full">離線模式（1 人）</span>
+            <span class="mp-pill-short" id="hud-mp-short">1</span>
+          </button>
           <div class="autosave-pill" id="hud-autosave">💾 已存檔</div>
         </div>
 
@@ -438,7 +442,10 @@ export class HudOverlay {
     this.minimapCanvas = this.container.querySelector('#hud-minimap') as HTMLCanvasElement;
     this.minimapCtx = this.minimapCanvas.getContext('2d')!;
     this.recallBtn = this.container.querySelector('#btn-recall') as HTMLButtonElement;
-    this.mpBadge = this.container.querySelector('#hud-mp-badge') as HTMLDivElement;
+    this.mpBadge = this.container.querySelector('#hud-mp-badge') as HTMLButtonElement;
+    this.mpBadge.addEventListener('click', () => {
+      EventBus.emit(GAME_EVENTS.OPEN_ONLINE_PLAYERS);
+    });
     this.autoSaveEl = this.container.querySelector('#hud-autosave') as HTMLDivElement;
     const chatMount = this.container.querySelector('#chat-mount') as HTMLElement;
     this.chatOverlay = new ChatOverlay(chatMount, this.touchEnabled);
@@ -1128,9 +1135,23 @@ export class HudOverlay {
       this.bossWrap.style.display = 'none';
     }
 
-    this.mpBadge.textContent = s.multiplayer.online
-      ? `👥 ${s.multiplayer.modeLabel}`
-      : `🛰 ${s.multiplayer.modeLabel}`;
+    const mpFull = this.mpBadge.querySelector('#hud-mp-full') as HTMLSpanElement | null;
+    const mpShort = this.mpBadge.querySelector('#hud-mp-short') as HTMLSpanElement | null;
+    if (s.multiplayer.online) {
+      if (mpFull) {
+        mpFull.textContent = `在線 ${s.multiplayer.globalOnlineCount}（本圖 ${s.multiplayer.playerCount}）`;
+      }
+      if (mpShort) {
+        mpShort.textContent = `${s.multiplayer.globalOnlineCount}`;
+      }
+    } else {
+      if (mpFull) {
+        mpFull.textContent = s.multiplayer.modeLabel;
+      }
+      if (mpShort) {
+        mpShort.textContent = '1';
+      }
+    }
     this.mpBadge.classList.toggle('online', s.multiplayer.online);
     this.chatOverlay.setOnlineMode(s.multiplayer.online);
     this.chatOverlay.setInParty(Boolean(s.party));

@@ -15,6 +15,7 @@ export const GAME_EVENTS = {
   TOGGLE_PARTY_PANEL: 'ui:toggle_party_panel',
   TOGGLE_GUILD_PANEL: 'ui:toggle_guild_panel',
   TOGGLE_MARKET_MAIL: 'ui:toggle_market_mail',
+  OPEN_ONLINE_PLAYERS: 'ui:open_online_players',
   TOGGLE_PC_GUIDE: 'ui:toggle_pc_guide',
   CLOSE_MODALS: 'ui:close_modals',
   UI_MODAL_STATE: 'ui:modal_state',

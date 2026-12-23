@@ -2,6 +2,8 @@ import {
   DataSnapshot,
   limitToLast,
   onChildAdded,
+  onChildChanged,
+  onChildRemoved,
   onDisconnect,
   onValue,
   push,
@@ -15,6 +17,7 @@ import {
 import { isRealtimeDbAvailable, rtdb } from '../config/firebase';
 import {
   ChatMessage,
+  ClassId,
   MapId,
   MultiplayerStatusSnapshot,
   NetworkDamageEvent,
@@ -23,6 +26,7 @@ import {
   NetworkPlayerState,
   NetworkSupportEvent,
   NetworkVfxEvent,
+  OnlinePresencePlayer,
 } from '../types/game';
 import { AuthSystem } from './AuthSystem';
 
@@ -44,6 +48,7 @@ const MONSTER_SYNC_INTERVAL_MS = 150;
 /**
  * Firebase Realtime Database 即時多人同圖與共鬥系統（MultiplayerSystem）：
  * - 自動分圖入房：`rooms/{mapId}/players/{uid}`，支援 `onDisconnect().remove()` 防斷線殘影
+ * - 全服輕量在線名單：`presence/{uid}`（僅以 child_added/changed/removed 增量同步，零輪詢）
  * - 100ms 玩家節流同步（含髒值比對）＋ 150ms 房主怪物狀態節流同步（保護 Spark 免費額度）
  * - 自動最小 uid 房主選舉（Host Election），原 Host 離開時無縫接管不重置 Boss 血量
  * - 優雅降級：未設定 Firebase、訪客離線或網路斷線時自動以單機模式零報錯運行
@@ -52,6 +57,7 @@ export class MultiplayerSystem {
   private currentRoomKey: string | null = null;
   private forcedHostUid: string | null = null;
   private roomUnsubs: Unsubscribe[] = [];
+  private presenceUnsubs: Unsubscribe[] = [];
   private connUnsub: Unsubscribe | null = null;
   private chatUnsub: Unsubscribe | null = null;
   private authUnsub: (() => void) | null = null;
@@ -60,6 +66,10 @@ export class MultiplayerSystem {
   private hostUid: string | null = null;
   private onlineCount = 1;
   private joinTimestamp = 0;
+
+  private onlinePlayersMap = new Map<string, OnlinePresencePlayer>();
+  private latestPresence: Omit<OnlinePresencePlayer, 'uid' | 'updatedAt'> | null = null;
+  private lastPresenceHash = '';
 
   private lastPlayerSyncMs = 0;
   private lastPlayerPayload: NetworkPlayerState | null = null;
@@ -118,13 +128,60 @@ export class MultiplayerSystem {
     return !this.hostUid || this.hostUid === this.getMyUid();
   }
 
+  getGlobalOnlineCount(): number {
+    if (!this.canGoOnline() || !this.connectedToRtdb) return 1;
+    return Math.max(1, this.onlineCount, this.onlinePlayersMap.size);
+  }
+
+  getOnlinePlayers(): OnlinePresencePlayer[] {
+    if (!this.canGoOnline() || !this.connectedToRtdb) {
+      if (!this.latestPresence) return [];
+      return [
+        {
+          ...this.latestPresence,
+          uid: this.getMyUid(),
+          updatedAt: Date.now(),
+        },
+      ];
+    }
+    const myUid = this.getMyUid();
+    return Array.from(this.onlinePlayersMap.values()).sort((a, b) => {
+      if (a.uid === myUid) return -1;
+      if (b.uid === myUid) return 1;
+      if (b.level !== a.level) return b.level - a.level;
+      return a.name.localeCompare(b.name);
+    });
+  }
+
+  /** 僅於名稱／公會／職業／等級／地圖／魔塔層數變更時寫入 presence/{uid}，節省免費額度 */
+  syncLocalPresence(info: Omit<OnlinePresencePlayer, 'uid' | 'updatedAt'>, force = false): void {
+    this.latestPresence = { ...info };
+    const hash = `${info.name}|${info.guildTag ?? ''}|${info.guildColor ?? ''}|${info.classId}|${info.level}|${info.mapId}|${info.mapName}|${info.towerFloor ?? ''}`;
+    if (!force && hash === this.lastPresenceHash) return;
+    this.lastPresenceHash = hash;
+
+    if (!this.canGoOnline() || !this.connectedToRtdb || !rtdb) return;
+    const myUid = this.getMyUid();
+    const payload: OnlinePresencePlayer = {
+      ...info,
+      uid: myUid,
+      guildTag: info.guildTag ?? null,
+      guildColor: info.guildColor ?? null,
+      towerFloor: info.towerFloor ?? null,
+      updatedAt: Date.now(),
+    };
+    this.onlinePlayersMap.set(myUid, payload);
+    void set(ref(rtdb, `presence/${myUid}`), payload).catch(() => {});
+  }
+
   getStatusSnapshot(): MultiplayerStatusSnapshot {
     if (!this.canGoOnline()) {
       return {
         online: false,
         isHost: true,
         playerCount: 1,
-        modeLabel: '單機模式',
+        globalOnlineCount: 1,
+        modeLabel: '離線模式（1 人）',
       };
     }
     if (!this.connectedToRtdb) {
@@ -132,18 +189,21 @@ export class MultiplayerSystem {
         online: false,
         isHost: true,
         playerCount: 1,
+        globalOnlineCount: 1,
         modeLabel: '連線中...',
       };
     }
     const isTowerRoom = Boolean(this.currentRoomKey?.startsWith('tower_'));
     const prefix = isTowerRoom ? '魔塔共鬥' : '同圖';
+    const roomCount = Math.max(1, this.onlineCount);
     return {
       online: true,
       isHost: this.isHost(),
-      playerCount: Math.max(1, this.onlineCount),
+      playerCount: roomCount,
+      globalOnlineCount: this.getGlobalOnlineCount(),
       modeLabel: this.isHost()
-        ? `${prefix} ${Math.max(1, this.onlineCount)} 人 · 房主`
-        : `${prefix} ${Math.max(1, this.onlineCount)} 人 · 連線`,
+        ? `${prefix} ${roomCount} 人 · 房主`
+        : `${prefix} ${roomCount} 人 · 連線`,
     };
   }
 
@@ -174,6 +234,48 @@ export class MultiplayerSystem {
     this.connectRoom(roomKey, this.latestLocalState);
   }
 
+  private parsePresenceSnap(snap: DataSnapshot): OnlinePresencePlayer | null {
+    const raw = snap.val() as Partial<OnlinePresencePlayer> | null;
+    const uid = snap.key ?? raw?.uid;
+    if (!raw || !uid || typeof raw.name !== 'string') return null;
+    return {
+      uid,
+      name: raw.name.slice(0, 18) || '冒險者',
+      guildTag: typeof raw.guildTag === 'string' && raw.guildTag.trim() ? raw.guildTag.trim().slice(0, 4) : null,
+      guildColor: typeof raw.guildColor === 'string' ? raw.guildColor : null,
+      classId: (raw.classId as ClassId) ?? 'warrior',
+      level: Math.max(1, Math.floor(Number(raw.level) || 1)),
+      mapId: (raw.mapId as MapId) ?? 'dawn_town',
+      mapName: typeof raw.mapName === 'string' && raw.mapName.trim() ? raw.mapName : '晨光鎮',
+      towerFloor: typeof raw.towerFloor === 'number' && raw.towerFloor > 0 ? Math.floor(raw.towerFloor) : null,
+      updatedAt: Number(raw.updatedAt) || 0,
+    };
+  }
+
+  private ensurePresenceSubscription(): void {
+    if (this.presenceUnsubs.length > 0 || !rtdb || !AuthSystem.isSignedIn()) return;
+    const presRef = ref(rtdb, 'presence');
+
+    const handleUpsert = (snap: DataSnapshot) => {
+      const parsed = this.parsePresenceSnap(snap);
+      if (!parsed) return;
+      this.onlinePlayersMap.set(parsed.uid, parsed);
+      this.emitStatus();
+    };
+    const handleRemove = (snap: DataSnapshot) => {
+      if (!snap.key) return;
+      if (this.onlinePlayersMap.delete(snap.key)) {
+        this.emitStatus();
+      }
+    };
+
+    this.presenceUnsubs.push(
+      onChildAdded(presRef, handleUpsert, () => {}),
+      onChildChanged(presRef, handleUpsert, () => {}),
+      onChildRemoved(presRef, handleRemove, () => {}),
+    );
+  }
+
   private connectRoom(roomKey: string, localState: NetworkPlayerState): void {
     if (!rtdb || !AuthSystem.isSignedIn()) return;
 
@@ -182,8 +284,9 @@ export class MultiplayerSystem {
     this.joinTimestamp = Date.now() - 1200;
     this.latestLocalState = { ...localState, uid: myUid };
 
-    // 監聽全域聊天室（跨地圖常駐，僅訂閱一次）
+    // 監聽全域聊天室與全服在線名單（跨地圖常駐，僅訂閱一次）
     this.ensureChatSubscription();
+    this.ensurePresenceSubscription();
 
     // 監聽 RTDB 連線狀態並於每次連線／重連時自動註冊 onDisconnect().remove()
     const connRef = ref(rtdb, '.info/connected');
@@ -192,8 +295,10 @@ export class MultiplayerSystem {
       this.connectedToRtdb = isConn;
       if (isConn && this.currentRoomKey === roomKey && rtdb) {
         const playerRef = ref(rtdb, `rooms/${roomKey}/players/${myUid}`);
+        const presRef = ref(rtdb, `presence/${myUid}`);
         try {
           void onDisconnect(playerRef).remove();
+          void onDisconnect(presRef).remove();
           const payload: NetworkPlayerState = {
             ...(this.latestLocalState ?? localState),
             uid: myUid,
@@ -201,6 +306,9 @@ export class MultiplayerSystem {
           };
           void set(playerRef, payload);
           this.lastPlayerPayload = payload;
+          if (this.latestPresence) {
+            this.syncLocalPresence(this.latestPresence, true);
+          }
         } catch {
           // ignore transient offline write failure
         }
@@ -583,12 +691,22 @@ export class MultiplayerSystem {
       this.chatUnsub();
       this.chatUnsub = null;
     }
+    for (const unsub of this.presenceUnsubs) {
+      unsub();
+    }
+    this.presenceUnsubs = [];
+    if (rtdb && AuthSystem.isSignedIn()) {
+      void remove(ref(rtdb, `presence/${this.getMyUid()}`)).catch(() => {});
+    }
+    this.onlinePlayersMap.clear();
+    this.lastPresenceHash = '';
     this.connectedToRtdb = false;
     this.chatInitialized = false;
     if (clearMap) {
       this.currentRoomKey = null;
       this.forcedHostUid = null;
       this.latestLocalState = null;
+      this.latestPresence = null;
     }
     this.callbacks.onRemotePlayersChange({});
     this.emitStatus();
