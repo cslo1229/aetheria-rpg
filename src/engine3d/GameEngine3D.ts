@@ -3270,8 +3270,8 @@ export class GameEngine3D {
         );
       }
     } else {
-      // 單人魔塔離開多人房間避免干擾
-      this.multiplayer.disconnectAll(true);
+      // 單人魔塔離開野外同圖房間避免干擾，但保留全服在線名單與聊天連線
+      this.multiplayer.leaveRoomKeepPresence();
     }
 
     this.towerRun = {
@@ -3663,8 +3663,8 @@ export class GameEngine3D {
     this.towerRun.isPartyCoop = false;
     this.towerRun.partyId = null;
 
-    // 單人試煉重用無盡魔塔圓形 3D 競技場，離開多人房間避免干擾
-    this.multiplayer.disconnectAll(true);
+    // 單人試煉重用無盡魔塔圓形 3D 競技場，離開野外同圖房間但保留全服在線名單與聊天連線
+    this.multiplayer.leaveRoomKeepPresence();
 
     this.currentMapId = 'endless_tower';
     setActiveMap('endless_tower');

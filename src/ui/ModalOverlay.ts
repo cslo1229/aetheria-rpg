@@ -3740,7 +3740,7 @@ export class ModalOverlay {
         .map((p) => {
           const isMe = p.uid === s.myUid;
           const isMate = !isMe && partyUids.has(p.uid);
-          const sameMap = p.mapId === s.mapId;
+          const sameMap = p.mapId === s.mapId && (p.mapId !== 'endless_tower' || isMate);
           const clsName = CLASS_CONFIGS[p.classId]?.name ?? p.classId;
           const gTagHtml = p.guildTag
             ? `<span class="inline-guild-tag" style="color:${p.guildColor || '#d97706'};border-color:${p.guildColor || '#d97706'}">[${this.escapeHtml(p.guildTag)}]</span>`
@@ -3748,7 +3748,9 @@ export class ModalOverlay {
           const locText =
             p.mapId === 'endless_tower' && p.towerFloor
               ? `🗼 無盡魔塔 第 ${p.towerFloor} 層`
-              : `📍 ${this.escapeHtml(p.mapName || MAP_CONFIGS[p.mapId]?.shortName || p.mapId)}`;
+              : p.mapId === 'endless_tower'
+                ? `⚔ 試煉關卡：${this.escapeHtml(p.mapName || '試煉擂台')}`
+                : `📍 ${this.escapeHtml(p.mapName || MAP_CONFIGS[p.mapId]?.shortName || p.mapId)}`;
 
           let actionHtml = '';
           if (isMe) {

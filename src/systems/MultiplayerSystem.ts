@@ -685,6 +685,39 @@ export class MultiplayerSystem {
     this.lastMonsterHash.clear();
   }
 
+  /** 離開野外同圖房間（用於單人魔塔／試煉關卡），但保留全服在線節點 presence/{uid} 與聊天訂閱 */
+  leaveRoomKeepPresence(): void {
+    this.leaveRoomOnly();
+    this.currentRoomKey = null;
+    this.forcedHostUid = null;
+    this.latestLocalState = null;
+    this.callbacks.onRemotePlayersChange({});
+
+    if (this.canGoOnline() && rtdb) {
+      this.ensureChatSubscription();
+      this.ensurePresenceSubscription();
+      const myUid = this.getMyUid();
+      const connRef = ref(rtdb, '.info/connected');
+      this.connUnsub = onValue(connRef, (snap) => {
+        const isConn = Boolean(snap.val());
+        this.connectedToRtdb = isConn;
+        if (isConn && this.currentRoomKey === null && rtdb) {
+          const presRef = ref(rtdb, `presence/${myUid}`);
+          try {
+            void onDisconnect(presRef).remove();
+            if (this.latestPresence) {
+              this.syncLocalPresence(this.latestPresence, true);
+            }
+          } catch {
+            // ignore transient offline write failure
+          }
+        }
+        this.emitStatus();
+      });
+    }
+    this.emitStatus();
+  }
+
   disconnectAll(clearMap = true): void {
     this.leaveRoomOnly();
     if (this.chatUnsub) {
