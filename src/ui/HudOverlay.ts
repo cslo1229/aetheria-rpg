@@ -297,19 +297,19 @@ export class HudOverlay {
         </div>
 
         <div class="minimap-row">
+          <div class="minimap-side-col">
+            <button type="button" class="mp-status-pill online-pill-btn" id="hud-mp-badge" data-tooltip="點擊查看全服在線玩家名單並快速邀請組隊">
+              <span class="pulse-dot"></span>
+              <span class="mp-pill-full" id="hud-mp-full">離線模式（1 人）</span>
+              <span class="mp-pill-short" id="hud-mp-short">離線 1</span>
+            </button>
+            <div class="autosave-pill" id="hud-autosave">💾 已存檔</div>
+          </div>
           <button class="btn-recall" id="btn-recall" data-tooltip="回城捲軸・立即返回晨光鎮（冷卻 15 秒）｜快捷鍵 T">🌀 回城<br/><span>(T)</span></button>
           <div class="minimap-wrap" id="minimap-wrap" data-tooltip="即時小地圖（金:自己 / 亮綠:隊友 / 青藍:玩家 / 青菱:傳送陣 / 紅:怪物 / 紫星:魔王）">
             <div class="minimap-title" id="minimap-title">🗺 晨光鎮</div>
             <canvas id="hud-minimap" width="136" height="72"></canvas>
           </div>
-        </div>
-        <div class="mp-status-row">
-          <button type="button" class="mp-status-pill online-pill-btn" id="hud-mp-badge" data-tooltip="點擊查看全服在線玩家名單並快速邀請組隊">
-            <span class="pulse-dot"></span>
-            <span class="mp-pill-full" id="hud-mp-full">離線模式（1 人）</span>
-            <span class="mp-pill-short" id="hud-mp-short">1</span>
-          </button>
-          <div class="autosave-pill" id="hud-autosave">💾 已存檔</div>
         </div>
 
         <div class="pc-guide-card" id="pc-guide-card" style="display:none">
@@ -1150,14 +1150,14 @@ export class HudOverlay {
         mpFull.textContent = `在線 ${s.multiplayer.globalOnlineCount}（本圖 ${s.multiplayer.playerCount}）`;
       }
       if (mpShort) {
-        mpShort.textContent = `${s.multiplayer.globalOnlineCount}`;
+        mpShort.textContent = `在線 ${s.multiplayer.globalOnlineCount}`;
       }
     } else {
       if (mpFull) {
         mpFull.textContent = s.multiplayer.modeLabel;
       }
       if (mpShort) {
-        mpShort.textContent = '1';
+        mpShort.textContent = '離線 1';
       }
     }
     this.mpBadge.classList.toggle('online', s.multiplayer.online);

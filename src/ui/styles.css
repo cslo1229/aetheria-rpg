@@ -728,6 +728,7 @@ body {
   position: absolute;
   top: max(10px, env(safe-area-inset-top));
   right: max(10px, env(safe-area-inset-right));
+  z-index: 15;
   display: flex;
   flex-direction: column;
   align-items: flex-end;
@@ -1828,6 +1829,13 @@ body {
   align-items: flex-start;
   gap: 6px;
   pointer-events: auto;
+}
+
+.minimap-side-col {
+  display: flex;
+  flex-direction: column;
+  align-items: flex-end;
+  gap: 4px;
 }
 
 .btn-recall {
