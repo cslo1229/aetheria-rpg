@@ -1,5 +1,17 @@
 export type ClassId = 'warrior' | 'thief' | 'archer' | 'wizard' | 'priest';
 
+export type AdvancedClassId =
+  | 'paladin'
+  | 'berserker'
+  | 'venom_master'
+  | 'shadow_assassin'
+  | 'storm_ranger'
+  | 'sharpshooter'
+  | 'summoner'
+  | 'archmage'
+  | 'high_priest'
+  | 'inquisitor';
+
 export type Gender = 'male' | 'female';
 
 export type StatKey = 'str' | 'dex' | 'int' | 'con';
@@ -12,7 +24,13 @@ export type MapId = 'dawn_town' | 'frost_plains' | 'molten_abyss' | 'endless_tow
 
 export type SlotId = 1 | 2 | 3;
 
-export type NpcId = 'healer' | 'blacksmith' | 'merchant' | 'glory_monument' | 'shared_stash';
+export type NpcId =
+  | 'healer'
+  | 'blacksmith'
+  | 'merchant'
+  | 'glory_monument'
+  | 'shared_stash'
+  | 'class_mentor';
 
 export type MonsterRace = 'beast' | 'humanoid' | 'undead' | 'dragon' | 'elemental';
 
@@ -28,6 +46,8 @@ export type PlayerBuffType =
   | 'holyBlessing'
   | 'critHaste'
   | 'sanctuaryShield'
+  | 'paladinShield'
+  | 'overhealShield'
   | 'chilled'
   | 'burning';
 
@@ -379,6 +399,7 @@ export interface SaveData {
   highestTowerFloor: number;
   bestBossClearMs?: number;
   trialBestStars?: Record<string, number>;
+  advancedClassId?: AdvancedClassId | null;
   guildId?: string | null;
   guildTag?: string | null;
   guildColor?: string | null;
@@ -403,6 +424,37 @@ export interface SkillSlotSnapshot {
   cooldownRemainingMs: number;
   cooldownTotalMs: number;
   unlocked: boolean;
+}
+
+export interface UltimateSlotSnapshot {
+  unlocked: boolean;
+  advancedClassId: AdvancedClassId | null;
+  name: string;
+  shortName: string;
+  description: string;
+  iconColor: number;
+  mpCost: number;
+  cooldownRemainingMs: number;
+  cooldownTotalMs: number;
+}
+
+export interface AdvancedClassConfig {
+  id: AdvancedClassId;
+  baseClassId: ClassId;
+  name: string;
+  englishName: string;
+  roleLabel: string;
+  accentColor: number;
+  accentHex: string;
+  passiveTitle: string;
+  passiveDesc: string;
+  ultimateId: string;
+  ultimateName: string;
+  ultimateShortName: string;
+  ultimateDesc: string;
+  ultimateMpCost: number;
+  ultimateCooldownMs: number;
+  visualSummary: string;
 }
 
 export interface ActiveBuffSnapshot {
@@ -440,6 +492,7 @@ export interface OnlinePresencePlayer {
   guildTag?: string | null;
   guildColor?: string | null;
   classId: ClassId;
+  advancedClassId?: AdvancedClassId | null;
   level: number;
   mapId: MapId;
   mapName: string;
@@ -492,6 +545,7 @@ export interface LeaderboardEntry {
   uid: string;
   characterName: string;
   classId: ClassId;
+  advancedClassId?: AdvancedClassId | null;
   level: number;
   score: number;
   clearTimeMs?: number;
@@ -506,6 +560,7 @@ export interface HudSnapshot {
   mapId: MapId;
   mapName: string;
   classId: ClassId;
+  advancedClassId: AdvancedClassId | null;
   gender: Gender;
   className: string;
   level: number;
@@ -540,6 +595,7 @@ export interface HudSnapshot {
   professions: Record<ProfessionKey, ProfessionProgress>;
   skillLevels: Record<string, number>;
   skillSlots: SkillSlotSnapshot[];
+  ultimateSlot: UltimateSlotSnapshot;
   activeBuffs: ActiveBuffSnapshot[];
   activeBoss: BossHudSnapshot | null;
   comboCount: number;
@@ -575,6 +631,7 @@ export interface NetworkPlayerState {
   uid: string;
   name: string;
   classId: ClassId;
+  advancedClassId?: AdvancedClassId | null;
   gender: Gender;
   level: number;
   x: number;
@@ -658,11 +715,11 @@ export interface NetworkVfxEvent {
 export interface NetworkSupportEvent {
   uid: string;
   casterName: string;
-  kind: 'heal' | 'blessing' | 'warCry';
+  kind: 'heal' | 'blessing' | 'warCry' | 'paladinShield' | 'holyMiracle';
   x: number;
   y: number;
   radius: number;
-  amount: number; // heal amount or buff level
+  amount: number; // heal amount, shield amount, or buff level
   durationMs?: number;
   timestamp: number;
 }

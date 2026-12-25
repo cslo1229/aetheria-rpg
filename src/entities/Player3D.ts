@@ -15,6 +15,7 @@ import { VfxManager3D } from '../engine3d/VfxManager3D';
 import { CombatSystem } from '../systems/CombatSystem';
 import {
   ActiveBuffSnapshot,
+  AdvancedClassId,
   ClassConfig,
   DerivedStats,
   ItemId,
@@ -55,6 +56,7 @@ export class Player3D {
   private aimArrow: THREE.Mesh;
 
   private buffs = new Map<PlayerBuffType, ActivePlayerBuff>();
+  private shieldPool = 0;
   private walkPhase = 0;
   private isMoving = false;
   private swingTimerMs = 0;
@@ -85,6 +87,7 @@ export class Player3D {
       type: 'player',
       classId: this.state.classId,
       gender: this.state.gender,
+      advancedClassId: this.state.advancedClassId ?? null,
     });
 
     // 武器強化腳底靈光環
@@ -120,7 +123,7 @@ export class Player3D {
     this.buffAuraRing.visible = false;
     this.model.group.add(this.buffAuraRing);
 
-    // 法師 T4 魔力護盾：半透明發光 3D 球體
+    // 法師 T4 魔力護盾／聖殿騎士聖盾領域／大主教護盾：半透明發光 3D 球體
     this.shieldSphere = new THREE.Mesh(
       new THREE.SphereGeometry(1.55, 20, 14),
       new THREE.MeshStandardMaterial({
@@ -161,6 +164,38 @@ export class Player3D {
     this.scene.add(this.model.group);
     this.redrawWeaponVisual();
     this.refreshGearVisuals();
+  }
+
+  getAdvancedClass(): AdvancedClassId | null {
+    return this.state.advancedClassId ?? null;
+  }
+
+  setAdvancedClass(advId: AdvancedClassId | null): void {
+    this.state.advancedClassId = advId;
+    this.model.applyAdvancedClassVisuals(advId);
+    this.recalculateDerivedStats();
+    if (advId) {
+      this.vfx.spawnHolyPillar(this.x, this.y, 58, 0xfacc15, 850);
+      this.vfx.spawnRingWave(this.x, this.y, 130, 0xfde047, 520);
+      this.vfx.spawnBurstParticles(this.x, this.y, 0xfacc15, 24, 140, 1.3);
+    }
+  }
+
+  grantShield(
+    amount: number,
+    type: 'paladinShield' | 'overhealShield',
+    label: string,
+    color: string,
+    durationMs: number,
+  ): void {
+    const cap = Math.round(this.derived.maxHp * 0.65);
+    this.shieldPool = Math.min(cap, Math.max(this.shieldPool, Math.round(amount)));
+    this.applyBuff(type, label, color, durationMs, 1);
+  }
+
+  clearNegativeBuffs(): void {
+    this.buffs.delete('chilled');
+    this.buffs.delete('burning');
   }
 
   refreshGearVisuals(): void {
@@ -211,8 +246,8 @@ export class Player3D {
     return this.derived;
   }
 
-  applyLifesteal(damageDealt: number): number {
-    const pct = this.derived.affixTotals.lifestealPct;
+  applyLifesteal(damageDealt: number, extraPct = 0): number {
+    const pct = this.derived.affixTotals.lifestealPct + extraPct;
     if (pct <= 0 || damageDealt <= 0 || this.state.hp >= this.derived.maxHp) return 0;
     const gain = Math.max(1, Math.round(damageDealt * pct));
     const before = this.state.hp;
@@ -257,12 +292,19 @@ export class Player3D {
     return this.buffs.has('stealth');
   }
 
+  private getBerserkerRageRatio(): number {
+    if (this.state.advancedClassId !== 'berserker') return 0;
+    const missing = Math.max(0, 1 - this.state.hp / Math.max(1, this.derived.maxHp));
+    return Math.min(0.35, missing * 0.42);
+  }
+
   getEffectivePhysicalAttack(): number {
     let mult = 1;
     const wc = this.getBuffLevel('warCry');
     if (wc > 0) mult += 0.22 + wc * 0.06;
     const hb = this.getBuffLevel('holyBlessing');
     if (hb > 0) mult += 0.18 + hb * 0.05;
+    mult += this.getBerserkerRageRatio();
     return Math.round(this.derived.physicalAttack * mult);
   }
 
@@ -284,17 +326,39 @@ export class Player3D {
     return this.derived.affixTotals.activePerks.includes(perkId);
   }
 
+  getEffectiveAttackRange(): number {
+    const base = this.classConfig.attackRange;
+    return this.state.advancedClassId === 'sharpshooter' ? Math.round(base * 1.2) : base;
+  }
+
+  getEffectiveCritChance(): number {
+    const bonus = this.state.advancedClassId === 'sharpshooter' ? 0.12 : 0;
+    return Math.min(0.85, this.derived.critChance + bonus);
+  }
+
+  getEffectiveCritDamageBonus(): number {
+    return (
+      this.derived.affixTotals.critDamageBonus +
+      (this.state.advancedClassId === 'shadow_assassin' ? 0.35 : 0)
+    );
+  }
+
   getEffectiveAttackIntervalMs(): number {
     const wc = this.getBuffLevel('warCry');
     let speedFactor = wc > 0 ? Math.max(0.55, 1 - (0.18 + wc * 0.04)) : 1;
     if (this.hasBuff('critHaste')) {
       speedFactor *= 0.8;
     }
-    return Math.max(140, Math.round(this.derived.attackIntervalMs * speedFactor));
+    const rage = this.getBerserkerRageRatio();
+    if (rage > 0) {
+      speedFactor *= Math.max(0.65, 1 - rage);
+    }
+    return Math.max(130, Math.round(this.derived.attackIntervalMs * speedFactor));
   }
 
   getEffectiveMoveSpeed(): number {
     let mult = 1;
+    if (this.state.advancedClassId === 'storm_ranger') mult += 0.15;
     if (this.hasBuff('stealth')) mult += 0.28;
     if (this.hasBuff('bladeDance')) mult += 0.18;
     if (this.hasBuff('critHaste')) mult += 0.2;
@@ -403,17 +467,34 @@ export class Player3D {
 
     this.model.setOpacity(this.hasBuff('stealth') ? 0.42 : 1);
 
-    this.shieldSphere.visible = this.hasBuff('manaShield') || this.hasBuff('sanctuaryShield');
+    const hasAbsorbShield = this.hasBuff('paladinShield') || this.hasBuff('overhealShield');
+    if (!hasAbsorbShield) {
+      this.shieldPool = 0;
+    }
+
+    this.shieldSphere.visible =
+      this.hasBuff('manaShield') || this.hasBuff('sanctuaryShield') || hasAbsorbShield;
     if (this.shieldSphere.visible) {
+      const shieldMat = this.shieldSphere.material as THREE.MeshStandardMaterial;
+      if (this.hasBuff('paladinShield') || this.hasBuff('overhealShield')) {
+        shieldMat.color.setHex(0xfde047);
+        shieldMat.emissive.setHex(0xf59e0b);
+      } else {
+        shieldMat.color.setHex(0x60a5fa);
+        shieldMat.emissive.setHex(0x3b82f6);
+      }
       this.shieldSphere.rotation.y += dt * 1.4;
       this.shieldSphere.rotation.x += dt * 0.5;
     }
 
     const buffMat = this.buffAuraRing.material as THREE.MeshBasicMaterial;
-    if (this.hasBuff('warCry')) {
+    if (this.hasBuff('paladinShield')) {
+      this.buffAuraRing.visible = true;
+      buffMat.color.setHex(0xfde047);
+    } else if (this.hasBuff('warCry')) {
       this.buffAuraRing.visible = true;
       buffMat.color.setHex(0xef4444);
-    } else if (this.hasBuff('sanctuaryShield')) {
+    } else if (this.hasBuff('sanctuaryShield') || this.hasBuff('overhealShield')) {
       this.buffAuraRing.visible = true;
       buffMat.color.setHex(0xfb7185);
     } else if (this.hasBuff('holyBlessing')) {
@@ -514,17 +595,37 @@ export class Player3D {
 
     let damage = CombatSystem.rollMonsterDamage(rawAttack, this.getEffectiveDefense());
 
+    // 聖殿騎士被動：受到傷害 -20%
+    if (this.state.advancedClassId === 'paladin') {
+      damage = Math.max(1, Math.round(damage * 0.8));
+    }
+
     const wc = this.getBuffLevel('warCry');
     if (wc > 0) {
       damage = Math.max(1, Math.round(damage * (1 - (0.2 + wc * 0.04))));
+    }
+
+    if (this.hasBuff('paladinShield')) {
+      damage = Math.max(1, Math.round(damage * 0.65));
     }
 
     if (this.hasBuff('sanctuaryShield')) {
       damage = Math.max(1, Math.round(damage * 0.75));
     }
 
+    // 聖殿騎士聖盾領域／大主教溢出治療護盾吸收
+    if (this.shieldPool > 0 && damage > 0) {
+      const absorbed = Math.min(this.shieldPool, damage);
+      this.shieldPool -= absorbed;
+      damage -= absorbed;
+      this.vfx.spawnFloatingText(this.x, this.y, `🛡️吸收 ${absorbed}`, '#fde047', 14, 2.95);
+      if (this.shieldPool <= 0) {
+        this.buffs.delete('overhealShield');
+      }
+    }
+
     const ms = this.getBuffLevel('manaShield');
-    if (ms > 0 && this.state.mp > 0) {
+    if (ms > 0 && this.state.mp > 0 && damage > 0) {
       const dmgPerMp = 1.8 + (ms - 1) * 0.35;
       const desiredAbsorb = Math.round(damage * 0.8);
       const mpNeeded = Math.ceil(desiredAbsorb / dmgPerMp);
@@ -558,17 +659,28 @@ export class Player3D {
     return { tookDamage: damage > 0, died: false, damage };
   }
 
-  healHp(amount: number, showText = true): number {
-    const actual = Math.min(this.derived.maxHp - Math.floor(this.state.hp), Math.round(amount));
-    this.state.hp = Math.min(this.derived.maxHp, this.state.hp + amount);
+  healHp(amount: number, showText = true, allowOverhealShield = false): number {
+    const isHighPriest = this.state.advancedClassId === 'high_priest';
+    const effectiveAmount = isHighPriest ? Math.round(amount * 1.4) : Math.round(amount);
+    const missing = Math.max(0, this.derived.maxHp - Math.floor(this.state.hp));
+    const actual = Math.min(missing, effectiveAmount);
+    const overflow = Math.max(0, effectiveAmount - missing);
+    this.state.hp = Math.min(this.derived.maxHp, this.state.hp + effectiveAmount);
     if (showText && actual > 0) {
       this.vfx.spawnFloatingText(this.x, this.y, `+${actual} HP`, '#4ade80', 18, 2.8);
+    }
+    if (isHighPriest && allowOverhealShield && overflow > 0) {
+      this.grantShield(overflow, 'overhealShield', '溢出護盾', '#fde047', 4000);
+      if (showText) {
+        this.vfx.spawnFloatingText(this.x, this.y, `+${overflow} 護盾`, '#fde047', 14, 3.05);
+      }
     }
     return actual;
   }
 
   respawnInTown(): void {
     this.buffs.clear();
+    this.shieldPool = 0;
     this.recalculateDerivedStats();
     this.state.mapId = 'dawn_town';
     this.state.hp = this.derived.maxHp;

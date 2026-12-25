@@ -1,5 +1,12 @@
 import * as THREE from 'three';
-import { CLASS_CONFIGS } from '../config/classes';
+import {
+  ADVANCED_CLASS_CONFIGS,
+  ADVANCED_PROMOTE_LEVEL,
+  ADVANCED_RESET_COST,
+  CLASS_CONFIGS,
+  getDisplayClassName,
+  isAdvancedClassForBase,
+} from '../config/classes';
 import {
   computeCombatPower,
   ENABLE_DEBUG_TOOLS,
@@ -855,6 +862,7 @@ export class GameEngine3D {
         return;
       }
       if (code === 'KeyJ') this.performBasicAttack(this.getAutoAimAngle());
+      else if (code === 'KeyR') this.castUltimate(this.getAutoAimAngle());
       else if (code === 'Digit1') this.castSkillSlot(0, this.getAutoAimAngle());
       else if (code === 'Digit2') this.castSkillSlot(1, this.getAutoAimAngle());
       else if (code === 'Digit3') this.castSkillSlot(2, this.getAutoAimAngle());
@@ -1094,6 +1102,67 @@ export class GameEngine3D {
 
     EventBus.on(GAME_EVENTS.ACTION_USE_HP_POTION, () => this.handleUseHpPotion());
     EventBus.on(GAME_EVENTS.ACTION_USE_MP_POTION, () => this.handleUseMpPotion());
+    EventBus.on(GAME_EVENTS.ACTION_CAST_ULTIMATE, () => {
+      if (!this.isPlaying || !this.player || this.isModalOpen) return;
+      this.castUltimate(this.getAutoAimAngle());
+    });
+
+    EventBus.on(GAME_EVENTS.ACTION_PROMOTE_CLASS, (payload: unknown) => {
+      if (!this.player) return;
+      const { advancedClassId } = (payload ?? {}) as { advancedClassId?: string };
+      if (!isAdvancedClassForBase(this.player.state.classId, advancedClassId)) {
+        this.emitToast('無效的進階職業分支！', '#fca5a5');
+        return;
+      }
+      if (this.player.state.level < ADVANCED_PROMOTE_LEVEL) {
+        this.emitToast(`需要達 Lv.${ADVANCED_PROMOTE_LEVEL} 才能進行二轉！`, '#fca5a5');
+        return;
+      }
+      if (this.player.state.advancedClassId === advancedClassId) {
+        this.emitToast('你已經是該進階職業了！', '#fde68a');
+        return;
+      }
+      const isSwitching = Boolean(this.player.state.advancedClassId);
+      if (isSwitching) {
+        if (this.player.state.gold < ADVANCED_RESET_COST) {
+          this.emitToast(`切換分支需要 ${ADVANCED_RESET_COST.toLocaleString()}G！`, '#fca5a5');
+          return;
+        }
+        this.player.state.gold -= ADVANCED_RESET_COST;
+      }
+      this.skillSystem.clearSummons();
+      this.player.setAdvancedClass(advancedClassId);
+      this.audio.playSfx('levelUp');
+      const cfg = ADVANCED_CLASS_CONFIGS[advancedClassId];
+      this.emitToast(
+        isSwitching
+          ? `✨ 已消耗 ${ADVANCED_RESET_COST.toLocaleString()}G 轉職為【${cfg.name}】！解鎖奧義「${cfg.ultimateName}」(R)`
+          : `🎉 恭喜晉升為【${cfg.name}】！解鎖第 6 格二轉奧義「${cfg.ultimateName}」(R)`,
+        '#fde047',
+      );
+      this.saveProgressSilent(true);
+      this.syncCombatPowerLeaderboard();
+      this.emitHudSnapshot();
+    });
+
+    EventBus.on(GAME_EVENTS.ACTION_RESET_ADVANCED_CLASS, () => {
+      if (!this.player) return;
+      if (!this.player.state.advancedClassId) {
+        this.emitToast('你目前尚未二轉，無需重置分支。', '#fde68a');
+        return;
+      }
+      if (this.player.state.gold < ADVANCED_RESET_COST) {
+        this.emitToast(`重置分支需要 ${ADVANCED_RESET_COST.toLocaleString()}G！`, '#fca5a5');
+        return;
+      }
+      this.player.state.gold -= ADVANCED_RESET_COST;
+      this.skillSystem.clearSummons();
+      this.player.setAdvancedClass(null);
+      this.audio.playSfx('coin');
+      this.emitToast(`已消耗 ${ADVANCED_RESET_COST.toLocaleString()}G 重置二轉分支，現在可重新選擇！`, '#93c5fd');
+      this.saveProgressSilent(true);
+      this.emitHudSnapshot();
+    });
 
     EventBus.on(GAME_EVENTS.ACTION_EQUIP_WEAPON, (payload: unknown) => {
       if (!this.player) return;
@@ -2110,6 +2179,7 @@ export class GameEngine3D {
     return {
       name: this.player.state.characterName,
       classId: this.player.state.classId,
+      advancedClassId: this.player.state.advancedClassId ?? null,
       gender: this.player.state.gender,
       level: this.player.state.level,
       x: Math.round(this.player.x),
@@ -2261,7 +2331,7 @@ export class GameEngine3D {
     const affixTotals = this.player?.derived.affixTotals;
     const enrichedOptions = {
       ...payload.options,
-      critDamageBonus: affixTotals?.critDamageBonus ?? 0,
+      critDamageBonus: this.player?.getEffectiveCritDamageBonus() ?? affixTotals?.critDamageBonus ?? 0,
       bossDamageBonus: affixTotals?.bossDamageBonus ?? 0,
     };
 
@@ -2454,6 +2524,35 @@ export class GameEngine3D {
       );
       this.emitToast(`⚔ 獲得小隊戰士「${evt.casterName}」的戰吼狂暴增益（物攻／攻速／減傷）！`, '#fca5a5');
       this.emitHudSnapshot();
+    } else if (evt.kind === 'paladinShield' && isPartyMate) {
+      const durMs = evt.durationMs ?? 5000;
+      const shieldAmt = Math.max(60, Math.round(evt.amount));
+      this.player.grantShield(shieldAmt, 'paladinShield', '聖盾領域', '#fde047', durMs);
+      this.audio.playSfx('heal');
+      this.vfx.spawnHolyPillar(this.player.x, this.player.y, 54, 0xfacc15, 580);
+      this.vfx.spawnRingWave(this.player.x, this.player.y, 110, 0xfde047, 400);
+      this.vfx.spawnFloatingText(this.player.x, this.player.y, `🛡️ 聖盾領域護盾！`, '#fde047', 18, 3.0);
+      this.emitToast(`🛡️ 獲得小隊聖殿騎士「${evt.casterName}」的聖盾領域保護！`, '#fde047');
+      this.emitHudSnapshot();
+    } else if (evt.kind === 'holyMiracle' && isPartyMate) {
+      this.player.clearNegativeBuffs();
+      const hpHeal = Math.round(this.player.derived.maxHp * 0.7);
+      const mpGain = Math.round(this.player.derived.maxMp * 0.4);
+      this.player.healHp(hpHeal, false);
+      this.player.state.mp = Math.min(this.player.derived.maxMp, this.player.state.mp + mpGain);
+      this.audio.playSfx('heal');
+      this.vfx.spawnHolyPillar(this.player.x, this.player.y, 60, 0xfef08a, 660);
+      this.vfx.spawnRingWave(this.player.x, this.player.y, 120, 0xffffff, 420);
+      this.vfx.spawnFloatingText(
+        this.player.x,
+        this.player.y,
+        `✨ 聖光奇蹟 +${hpHeal}HP +${mpGain}MP`,
+        '#fef08a',
+        18,
+        3.1,
+      );
+      this.emitToast(`✨ 小隊大主教「${evt.casterName}」施放聖光奇蹟，回復 70% HP 與 40% MP！`, '#fef08a');
+      this.emitHudSnapshot();
     }
   }
 
@@ -2593,6 +2692,49 @@ export class GameEngine3D {
     this.emitHudSnapshot();
   }
 
+  private castUltimate(aimAngle: number): void {
+    if (!this.player) return;
+    if (this.miningSystem.isMining()) this.miningSystem.cancel();
+
+    const res = this.skillSystem.castUltimate({
+      scene: this.scene,
+      vfx: this.vfx,
+      player: this.player,
+      monsters: this.monsters,
+      projectiles: this.projectiles,
+      aimAngle,
+      cameraYaw: this.cameraController.yaw,
+      onMonsterKilled: (m) => this.handleMonsterKilled(m),
+      onApplyDamage: (m, payload) => {
+        const hitRes = this.applyLocalDamageToMonster(m, payload);
+        if (hitRes.damage > 0) this.registerComboHit(hitRes.isCrit);
+        return hitRes;
+      },
+      onBroadcastVfx: (evt) => {
+        this.multiplayer.broadcastVfxEvent(evt);
+      },
+      onPriestSupport: (evt) => {
+        if (!this.player) return;
+        this.multiplayer.broadcastSupportEvent({
+          casterName: this.player.state.characterName,
+          ...evt,
+        });
+      },
+    });
+
+    if (res.cast) {
+      const adv = this.player.getAdvancedClass();
+      if (adv === 'archmage' || adv === 'summoner') this.audio.playSfx('meteor');
+      else if (adv === 'high_priest' || adv === 'paladin') this.audio.playSfx('heal');
+      else if (adv === 'inquisitor') this.audio.playSfx('thunder');
+      else this.audio.playSfx('levelUp');
+      if (res.message) this.emitToast(res.message, '#fde047');
+    } else if (res.message) {
+      this.emitToast(res.message, res.reason === 'low_mp' ? '#60a5fa' : '#fca5a5');
+    }
+    this.emitHudSnapshot();
+  }
+
   private performBasicAttack(angle: number): void {
     if (!this.player || this.player.basicAttackCooldownMs > 0) return;
     if (this.miningSystem.isMining()) this.miningSystem.cancel();
@@ -2603,6 +2745,9 @@ export class GameEngine3D {
     this.player.triggerWeaponSwing();
 
     const cls = this.player.classConfig;
+    const adv = this.player.getAdvancedClass();
+    const effRange = this.player.getEffectiveAttackRange();
+    const critChance = this.player.getEffectiveCritChance();
     const attackPower =
       cls.primaryAttackType === 'magic'
         ? this.player.getEffectiveMagicAttack()
@@ -2620,13 +2765,16 @@ export class GameEngine3D {
       this.applyLocalDamageToMonster(m, {
         rawAttack: req.rawAttack,
         critChance: req.critChance,
-        multiplier: req.multiplier,
+        multiplier: adv === 'inquisitor' && req.holyBonus ? req.multiplier * 1.35 : req.multiplier,
         sourceX: req.sourceX,
         sourceY: req.sourceY,
         options: {
           knockbackForce: req.knockbackForce,
           forceCrit: req.forceCrit,
-          ignoreDefenseRatio: req.ignoreDefenseRatio,
+          ignoreDefenseRatio:
+            adv === 'sharpshooter'
+              ? Math.max(req.ignoreDefenseRatio ?? 0, 0.2)
+              : req.ignoreDefenseRatio,
           holyBonus: req.holyBonus,
         },
         statusEffect: req.statusEffect,
@@ -2649,18 +2797,30 @@ export class GameEngine3D {
         const dx = m.x - this.player.x;
         const dy = m.y - this.player.y;
         const dist = Math.hypot(dx, dy);
-        if (dist > cls.attackRange + m.config.bodyRadius) continue;
+        if (dist > effRange + m.config.bodyRadius) continue;
 
         const angleDiff = Math.abs(wrapAngle(Math.atan2(dy, dx) - angle));
         if (angleDiff <= 1.25 || dist <= 48) {
+          const venomStatus =
+            adv === 'venom_master' && Math.random() < 0.45
+              ? {
+                  type: 'poison' as const,
+                  durationMs: 4500,
+                  tickDamage: Math.max(10, Math.round(attackPower * 0.24)),
+                }
+              : undefined;
           const res = this.applyLocalDamageToMonster(m, {
             rawAttack: attackPower,
-            critChance: this.player.derived.critChance,
+            critChance,
             multiplier: 1.0,
             sourceX: this.player.x,
             sourceY: this.player.y,
             options: { knockbackForce: isThief ? 130 : 210, forceCrit },
+            statusEffect: venomStatus,
           });
+          if (res.damage > 0 && adv === 'berserker') {
+            this.player.applyLifesteal(res.damage, 0.06);
+          }
           this.registerComboHit(res.isCrit);
           if (res.killed) this.handleMonsterKilled(m);
         }
@@ -2673,10 +2833,10 @@ export class GameEngine3D {
           y: this.player.y + Math.sin(angle) * 22,
           angle,
           speed: 580,
-          maxRange: cls.attackRange,
+          maxRange: effRange,
           visualKind: 'arrow',
           attackPower,
-          critChance: this.player.derived.critChance,
+          critChance,
           damageMultiplier: 1.0,
           forceCrit,
           knockbackForce: 140,
@@ -2691,10 +2851,10 @@ export class GameEngine3D {
           y: this.player.y + Math.sin(angle) * 24,
           angle,
           speed: 490,
-          maxRange: cls.attackRange,
+          maxRange: effRange,
           visualKind: 'arcane',
           attackPower,
-          critChance: this.player.derived.critChance,
+          critChance,
           damageMultiplier: 0.95,
           forceCrit,
           knockbackForce: 120,
@@ -2709,10 +2869,10 @@ export class GameEngine3D {
           y: this.player.y + Math.sin(angle) * 24,
           angle,
           speed: 510,
-          maxRange: cls.attackRange,
+          maxRange: effRange,
           visualKind: 'holy',
           attackPower,
-          critChance: this.player.derived.critChance,
+          critChance,
           damageMultiplier: 0.95,
           holyBonus: true,
           forceCrit,
@@ -2765,6 +2925,36 @@ export class GameEngine3D {
   private handleMonsterKilled(monster: Monster3D): void {
     if (!this.player) return;
     const myUid = this.multiplayer.getMyUid();
+
+    // 劇毒大師被動：中毒怪物死亡時觸發範圍毒爆
+    if (this.player.getAdvancedClass() === 'venom_master' && monster.hasStatus('poison')) {
+      const blastR = 145;
+      const pAtk = this.player.getEffectivePhysicalAttack();
+      this.vfx.spawnRingWave(monster.x, monster.y, blastR, 0x22c55e, 340);
+      this.vfx.spawnBurstParticles(monster.x, monster.y, 0x4ade80, 14, 120, 1.15);
+      this.vfx.spawnFloatingText(monster.x, monster.y, '☠️ 劇毒爆裂！', '#4ade80', 16, 2.9);
+      for (const other of this.monsters) {
+        if (other === monster || !other.isAlive()) continue;
+        if (Math.hypot(other.x - monster.x, other.y - monster.y) <= blastR + other.config.bodyRadius) {
+          const blastRes = this.applyLocalDamageToMonster(other, {
+            rawAttack: pAtk,
+            critChance: this.player.getEffectiveCritChance(),
+            multiplier: 1.15,
+            sourceX: monster.x,
+            sourceY: monster.y,
+            options: { knockbackForce: 95 },
+            statusEffect: {
+              type: 'poison',
+              durationMs: 4000,
+              tickDamage: Math.max(12, Math.round(pAtk * 0.25)),
+            },
+          });
+          if (blastRes.killed) {
+            this.handleMonsterKilled(other);
+          }
+        }
+      }
+    }
 
     if (this.trialRun.active) {
       const stage = this.trialRun.trialId ? TRIAL_STAGE_MAP[this.trialRun.trialId] : null;
@@ -3878,6 +4068,9 @@ export class GameEngine3D {
     } else if (npc.id === 'shared_stash') {
       this.player.stopMovement();
       EventBus.emit(GAME_EVENTS.OPEN_SHARED_STASH);
+    } else if (npc.id === 'class_mentor') {
+      this.player.stopMovement();
+      EventBus.emit(GAME_EVENTS.OPEN_CLASS_PROMOTION);
     }
   }
 
@@ -4090,6 +4283,17 @@ export class GameEngine3D {
 
       this.player.update(deltaMs, this.cameraController.yaw);
       this.skillSystem.update(deltaMs);
+      this.skillSystem.updateSummons(deltaMs, {
+        scene: this.scene,
+        vfx: this.vfx,
+        player: this.player,
+        monsters: this.monsters,
+        projectiles: this.projectiles,
+        aimAngle: this.player.facingAngle,
+        cameraYaw: this.cameraController.yaw,
+        onMonsterKilled: (m) => this.handleMonsterKilled(m),
+        onApplyDamage: (m, payload) => this.applyLocalDamageToMonster(m, payload),
+      });
 
       for (const rp of this.remotePlayersMap.values()) {
         rp.update(deltaMs);
@@ -4405,6 +4609,7 @@ export class GameEngine3D {
       guildTag: gMeta.guildTag,
       guildColor: gMeta.guildColor,
       classId: this.player.state.classId,
+      advancedClassId: this.player.state.advancedClassId ?? null,
       level: this.player.state.level,
       mapId: this.currentMapId,
       mapName: activeTrialStage ? activeTrialStage.name : mapCfg.shortName,
@@ -4486,8 +4691,9 @@ export class GameEngine3D {
       mapId: this.currentMapId,
       mapName: activeTrialStage ? activeTrialStage.name : mapCfg.shortName,
       classId: this.player.state.classId,
+      advancedClassId: this.player.state.advancedClassId ?? null,
       gender: this.player.state.gender,
-      className: this.player.classConfig.name,
+      className: getDisplayClassName(this.player.state.classId, this.player.state.advancedClassId),
       level: this.player.state.level,
       exp: Math.floor(this.player.state.exp),
       expToNext: getExpToNextLevel(this.player.state.level),
@@ -4538,6 +4744,7 @@ export class GameEngine3D {
       },
       skillLevels: { ...this.player.state.skillLevels },
       skillSlots: this.skillSystem.buildSkillSlotSnapshots(this.player),
+      ultimateSlot: this.skillSystem.buildUltimateSlotSnapshot(this.player),
       activeBuffs: this.player.getActiveBuffSnapshots(),
       activeBoss: this.getActiveBossSnapshot(),
       comboCount: this.comboCount,

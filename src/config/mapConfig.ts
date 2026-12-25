@@ -106,6 +106,13 @@ export const NPC_PLACEMENTS: NpcPlacement[] = [
     x: 410,
     y: 960,
   },
+  {
+    id: 'class_mentor',
+    name: '轉職導師 瑟蘭',
+    title: 'Lv.20 二轉職業晉升殿堂',
+    x: 575,
+    y: 1030,
+  },
 ];
 
 export const MONSTER_SPAWNS: MonsterSpawnPoint[] = [

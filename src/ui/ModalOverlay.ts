@@ -1,4 +1,12 @@
-import { CLASS_CONFIGS, getGenderLabel } from '../config/classes';
+import {
+  ADVANCED_CLASS_CONFIGS,
+  ADVANCED_CLASSES_BY_BASE,
+  ADVANCED_PROMOTE_LEVEL,
+  ADVANCED_RESET_COST,
+  CLASS_CONFIGS,
+  getDisplayClassName,
+  getGenderLabel,
+} from '../config/classes';
 import { ENABLE_DEBUG_TOOLS, getProfessionExpToNext } from '../config/gameConfig';
 import {
   EQUIP_QUALITY_META,
@@ -86,7 +94,8 @@ type ActiveModal =
   | 'party'
   | 'guild'
   | 'marketMail'
-  | 'onlinePlayers';
+  | 'onlinePlayers'
+  | 'classPromotion';
 type TowerEntryTab = 'tower' | 'trials';
 type BlacksmithTab = 'enhance' | 'craft' | 'reforge';
 type ShopTab = 'potions' | 'gear';
@@ -238,6 +247,7 @@ export class ModalOverlay {
     EventBus.on(GAME_EVENTS.OPEN_TOWER_ENTRY, () => this.open('towerEntry'));
     EventBus.on(GAME_EVENTS.OPEN_TRIAL_RESULT, () => this.open('trialResult'));
     EventBus.on(GAME_EVENTS.OPEN_SHARED_STASH, () => this.open('sharedStash'));
+    EventBus.on(GAME_EVENTS.OPEN_CLASS_PROMOTION, () => this.open('classPromotion'));
     EventBus.on(GAME_EVENTS.OPEN_LEADERBOARD, () => {
       this.open('leaderboard');
       void this.loadLeaderboardTab(this.leaderboardTab, false);
@@ -471,6 +481,7 @@ export class ModalOverlay {
             isPartyLeader: Boolean(s.party?.isLeader),
             partySize: s.party?.members.length ?? 0,
             guildSummary: s.guild ? `${s.guild.id}:${s.guild.level}:${s.guild.tag}` : '',
+            advClass: s.advancedClassId ?? '',
           });
     if (!force && hash === this.lastHash) return;
     this.lastHash = hash;
@@ -494,6 +505,7 @@ export class ModalOverlay {
     else if (this.activeModal === 'guild') this.renderGuild(s);
     else if (this.activeModal === 'marketMail') this.renderMarketMail(s);
     else if (this.activeModal === 'onlinePlayers') this.renderOnlinePlayers(s);
+    else if (this.activeModal === 'classPromotion') this.renderClassPromotion(s);
 
     if (prevScrollTop > 0) {
       const nextBody = this.container.querySelector('.scroll-modal-body') as HTMLElement | null;
@@ -3741,7 +3753,7 @@ export class ModalOverlay {
           const isMe = p.uid === s.myUid;
           const isMate = !isMe && partyUids.has(p.uid);
           const sameMap = p.mapId === s.mapId && (p.mapId !== 'endless_tower' || isMate);
-          const clsName = CLASS_CONFIGS[p.classId]?.name ?? p.classId;
+          const clsName = getDisplayClassName(p.classId, p.advancedClassId);
           const gTagHtml = p.guildTag
             ? `<span class="inline-guild-tag" style="color:${p.guildColor || '#d97706'};border-color:${p.guildColor || '#d97706'}">[${this.escapeHtml(p.guildTag)}]</span>`
             : '';
@@ -3818,6 +3830,125 @@ export class ModalOverlay {
           EventBus.emit(GAME_EVENTS.ACTION_PARTY_INVITE, { targetUid, targetName });
         }
       });
+    });
+  }
+
+  // ==================== 第 12 階段：Lv.20 二轉職業晉升殿堂 ====================
+
+  private renderClassPromotion(s: HudSnapshot): void {
+    const baseCls = CLASS_CONFIGS[s.classId];
+    const branches = ADVANCED_CLASSES_BY_BASE[s.classId];
+    const currentAdv = s.advancedClassId ? ADVANCED_CLASS_CONFIGS[s.advancedClassId] : null;
+    const reachedLv = s.level >= ADVANCED_PROMOTE_LEVEL;
+
+    const cardsHtml = branches
+      .map((b, idx) => {
+        const isCurrent = s.advancedClassId === b.id;
+        const canAffordSwitch = s.gold >= ADVANCED_RESET_COST;
+        const cdSec = Math.round(b.ultimateCooldownMs / 1000);
+
+        let btnHtml = '';
+        if (!reachedLv) {
+          btnHtml = `<button class="btn-classic" disabled style="width:100%;opacity:0.55;cursor:not-allowed">🔒 需達 Lv.${ADVANCED_PROMOTE_LEVEL} 解鎖（目前 Lv.${s.level}）</button>`;
+        } else if (isCurrent) {
+          btnHtml = `<button class="btn-classic btn-jade" disabled style="width:100%">✅ 目前進階職業</button>`;
+        } else if (currentAdv) {
+          btnHtml = `<button class="btn-classic btn-gold" data-promote-id="${b.id}" ${canAffordSwitch ? '' : 'disabled'} style="width:100%;${canAffordSwitch ? '' : 'opacity:0.55'}">🔄 切換為【${b.name}】（${ADVANCED_RESET_COST.toLocaleString()}G）</button>`;
+        } else {
+          btnHtml = `<button class="btn-classic btn-gold" data-promote-id="${b.id}" style="width:100%">✨ 立即晉升【${b.name}】</button>`;
+        }
+
+        return `
+          <div class="parchment-box" style="flex:1;min-width:255px;border:2px solid ${isCurrent ? '#f59e0b' : b.accentHex};display:flex;flex-direction:column;gap:8px;position:relative">
+            <div style="display:flex;align-items:center;justify-content:space-between;gap:6px">
+              <div>
+                <div style="font-size:11px;font-weight:800;color:${b.accentHex}">分支 ${idx === 0 ? 'A' : 'B'} · ${b.roleLabel}</div>
+                <div style="font-size:18px;font-weight:900;color:#381e10">${b.name}</div>
+              </div>
+              ${isCurrent ? `<span class="guild-mode-pill open">使用中</span>` : ''}
+            </div>
+
+            <div style="background:rgba(56,30,16,0.06);border-radius:8px;padding:7px 9px;font-size:12.5px;line-height:1.55">
+              <div style="font-weight:900;color:#92400e">🌟 專屬被動：${b.passiveTitle}</div>
+              <div style="color:#4b3320;margin-top:2px">${b.passiveDesc}</div>
+            </div>
+
+            <div style="background:rgba(245,158,11,0.12);border:1px solid rgba(217,119,6,0.35);border-radius:8px;padding:7px 9px;font-size:12.5px;line-height:1.55">
+              <div style="font-weight:900;color:#b45309">⚡ 二轉奧義 [R]：${b.ultimateName}</div>
+              <div style="font-size:11px;color:#78350f;margin:2px 0">耗魔 ${b.ultimateMpCost} MP ｜ 冷卻 ${cdSec} 秒</div>
+              <div style="color:#4b3320">${b.ultimateDesc}</div>
+            </div>
+
+            <div style="font-size:12px;color:#5c422c;line-height:1.5">
+              <strong style="color:#381e10">👑 3D 專屬換裝：</strong>${b.visualSummary}
+            </div>
+
+            <div style="margin-top:auto;padding-top:4px">${btnHtml}</div>
+          </div>
+        `;
+      })
+      .join('');
+
+    this.container.innerHTML = `
+      <div class="modal-backdrop" id="modal-bg">
+        <div class="modal-window" style="width:min(760px,95vw)">
+          <div class="modal-header">
+            <h3>✨ 職業晉升殿堂 — 轉職導師 瑟蘭</h3>
+            <button class="modal-close" id="btn-modal-close">✕</button>
+          </div>
+          <div class="modal-body scroll-modal-body" style="max-height:76vh;overflow-y:auto">
+            <div class="parchment-box" style="margin-bottom:10px;display:flex;justify-content:space-between;align-items:center;flex-wrap:wrap;gap:8px">
+              <div style="font-size:13px;line-height:1.6">
+                目前角色：<strong>${this.escapeHtml(s.characterName)}</strong> ·
+                <strong style="color:#9e2219">${s.className}</strong>（基礎職業：${baseCls.name}）｜
+                等級：<strong>Lv.${s.level}</strong> ｜ 銀兩：<strong>${s.gold.toLocaleString()}G</strong>
+                <div style="font-size:12px;color:#5c422c;margin-top:2px">
+                  ${
+                    currentAdv
+                      ? `你已晉升為【${currentAdv.name}】，隨時可消耗 ${ADVANCED_RESET_COST.toLocaleString()}G 切換另一分支或重置（立即更換全套 3D 換裝外觀、被動與奧義）。`
+                      : reachedLv
+                        ? `你已達 Lv.${ADVANCED_PROMOTE_LEVEL} 轉職門檻！請選擇下方其中一條進階分支，首次轉職完全免費。`
+                        : `達到 Lv.${ADVANCED_PROMOTE_LEVEL} 後即可免費選擇二轉分支，解鎖第 6 格專屬奧義（快捷鍵 R）與全套 3D 專屬外觀！`
+                  }
+                </div>
+              </div>
+              ${
+                ENABLE_DEBUG_TOOLS && !reachedLv
+                  ? `<button class="btn-classic btn-cobalt" id="btn-promo-debug-lv" style="font-size:12px;padding:5px 10px">⚡ 測試快速 +5 等</button>`
+                  : ''
+              }
+            </div>
+
+            <div style="display:flex;gap:12px;flex-wrap:wrap">${cardsHtml}</div>
+
+            ${
+              currentAdv
+                ? `
+                <div style="margin-top:12px;display:flex;justify-content:space-between;align-items:center;flex-wrap:wrap;gap:8px;padding:8px 10px;border-top:1px solid rgba(92,66,44,0.2)">
+                  <span style="font-size:12px;color:#6b4b32">想退回基礎職業造型再重新考慮？</span>
+                  <button class="btn-classic btn-crimson" id="btn-reset-adv-class" ${s.gold >= ADVANCED_RESET_COST ? '' : 'disabled'} style="font-size:12px;padding:5px 12px;${s.gold >= ADVANCED_RESET_COST ? '' : 'opacity:0.55'}">♻️ 重置二轉分支（${ADVANCED_RESET_COST.toLocaleString()}G）</button>
+                </div>`
+                : ''
+            }
+          </div>
+        </div>
+      </div>
+    `;
+
+    this.bindCommonClose();
+    this.container.querySelectorAll<HTMLButtonElement>('[data-promote-id]').forEach((btn) => {
+      btn.addEventListener('click', () => {
+        const advId = btn.dataset.promoteId;
+        if (advId) {
+          EventBus.emit(GAME_EVENTS.ACTION_PROMOTE_CLASS, { advancedClassId: advId });
+        }
+      });
+    });
+    this.container.querySelector('#btn-reset-adv-class')?.addEventListener('click', () => {
+      EventBus.emit(GAME_EVENTS.ACTION_RESET_ADVANCED_CLASS);
+    });
+    this.container.querySelector('#btn-promo-debug-lv')?.addEventListener('click', () => {
+      EventBus.emit(GAME_EVENTS.ACTION_DEBUG_LEVEL_UP);
     });
   }
 

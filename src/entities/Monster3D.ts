@@ -179,6 +179,10 @@ export class Monster3D {
     this.refreshStatusTint();
   }
 
+  hasStatus(type: MonsterStatusType): boolean {
+    return this.statuses.has(type);
+  }
+
   getEffectiveAttack(): number {
     const weaken = this.statuses.get('weaken');
     if (weaken) {

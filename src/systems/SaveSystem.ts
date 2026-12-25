@@ -1,4 +1,4 @@
-import { CLASS_CONFIGS } from '../config/classes';
+import { CLASS_CONFIGS, isAdvancedClassForBase } from '../config/classes';
 import {
   computeDerivedStats,
   LEGACY_SAVE_STORAGE_KEY,
@@ -179,6 +179,7 @@ export class SaveSystem {
       },
       highestTowerFloor: 0,
       trialBestStars: {},
+      advancedClassId: null,
       savedAt: new Date().toISOString(),
     };
   }
@@ -415,6 +416,9 @@ export class SaveSystem {
       },
       highestTowerFloor,
       trialBestStars,
+      advancedClassId: isAdvancedClassForBase(normalizedClassId, parsed.advancedClassId)
+        ? parsed.advancedClassId
+        : null,
       ...(bestBossClearMs !== undefined ? { bestBossClearMs } : {}),
       ...(typeof parsed.guildId === 'string' && parsed.guildId.length > 0
         ? { guildId: parsed.guildId }

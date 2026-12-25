@@ -1,13 +1,15 @@
 import * as THREE from 'three';
+import { ADVANCED_CLASS_CONFIGS } from '../config/classes';
 import { WORLD_HEIGHT, WORLD_WIDTH } from '../config/gameConfig';
 import { SAFE_ZONE_RIGHT_X, TOWN_GATE_Y_MAX, TOWN_GATE_Y_MIN } from '../config/mapConfig';
 import { getSkillById, getSkillUnlockCheck, MAX_SKILL_LEVEL } from '../config/skills';
-import { clamp, wrapAngle } from '../engine3d/CoordUtils';
+import { clamp, getTerrainHeight, WORLD_SCALE, wrapAngle } from '../engine3d/CoordUtils';
+import { disposeObject3D } from '../engine3d/DisposeUtils';
 import { VfxManager3D } from '../engine3d/VfxManager3D';
 import { Monster3D, MonsterDamageOptions } from '../entities/Monster3D';
 import { Player3D } from '../entities/Player3D';
 import { Projectile3D, ProjectileHitRequest } from '../entities/Projectile3D';
-import { MonsterStatusType, SkillSlotSnapshot } from '../types/game';
+import { MonsterStatusType, SkillSlotSnapshot, UltimateSlotSnapshot } from '../types/game';
 
 interface ActiveAreaEffect {
   remainingMs: number;
@@ -20,6 +22,16 @@ interface ActiveAreaEffect {
 interface DelayedAction {
   remainingMs: number;
   fn: () => void;
+}
+
+interface ActiveSummonUnit {
+  kind: 'wisp' | 'inferno_lord';
+  mesh: THREE.Group;
+  x: number;
+  y: number;
+  remainingMs: number;
+  attackCooldownMs: number;
+  orbitAngle: number;
 }
 
 export interface CastSkillResult {
@@ -66,7 +78,7 @@ export interface SkillExecutionContext {
     targetY?: number;
   }) => void;
   onPriestSupport?: (evt: {
-    kind: 'heal' | 'blessing' | 'warCry';
+    kind: 'heal' | 'blessing' | 'warCry' | 'paladinShield' | 'holyMiracle';
     x: number;
     y: number;
     radius: number;
@@ -79,6 +91,8 @@ export class SkillSystem {
   private cooldowns = new Map<string, number>();
   private areaEffects: ActiveAreaEffect[] = [];
   private delayedActions: DelayedAction[] = [];
+  private summonUnits: ActiveSummonUnit[] = [];
+  private summonTime = 0;
 
   reset(): void {
     this.cooldowns.clear();
@@ -87,6 +101,15 @@ export class SkillSystem {
     }
     this.areaEffects = [];
     this.delayedActions = [];
+    this.clearSummons();
+  }
+
+  clearSummons(): void {
+    for (const unit of this.summonUnits) {
+      unit.mesh.parent?.remove(unit.mesh);
+      disposeObject3D(unit.mesh);
+    }
+    this.summonUnits = [];
   }
 
   private schedule(delayMs: number, fn: () => void): void {
@@ -125,6 +148,241 @@ export class SkillSystem {
         this.areaEffects.splice(i, 1);
       }
     }
+  }
+
+  /** 更新召喚法師的 3D 奧術精靈（最多 2 隻）與 15 秒炎魔領主 */
+  updateSummons(deltaMs: number, ctx: SkillExecutionContext): void {
+    const dt = deltaMs / 1000;
+    this.summonTime += dt;
+    const { scene, vfx, player, monsters, onMonsterKilled } = ctx;
+    const isSummoner = player.getAdvancedClass() === 'summoner';
+
+    if (!isSummoner && this.summonUnits.length > 0) {
+      this.clearSummons();
+      return;
+    }
+    if (!isSummoner) return;
+
+    // 戰鬥時（附近 480px 內有存活怪物）自動維持最多 2 隻 3D 奧術精靈
+    let hasNearbyMonster = false;
+    for (const m of monsters) {
+      if (m.isAlive() && Math.hypot(m.x - player.x, m.y - player.y) <= 480) {
+        hasNearbyMonster = true;
+        break;
+      }
+    }
+    const wispCount = this.summonUnits.filter((u) => u.kind === 'wisp').length;
+    if (hasNearbyMonster && wispCount < 2) {
+      this.spawnArcaneWisp(scene, player, wispCount === 0 ? 0 : Math.PI);
+    }
+
+    const mAtk = player.getEffectiveMagicAttack();
+    const crit = player.getEffectiveCritChance();
+
+    for (let i = this.summonUnits.length - 1; i >= 0; i--) {
+      const unit = this.summonUnits[i];
+      unit.remainingMs -= deltaMs;
+      if (unit.remainingMs <= 0) {
+        vfx.spawnBurstParticles(unit.x, unit.y, unit.kind === 'inferno_lord' ? 0xf97316 : 0xc084fc, 10, 80, 1.1);
+        unit.mesh.parent?.remove(unit.mesh);
+        disposeObject3D(unit.mesh);
+        this.summonUnits.splice(i, 1);
+        continue;
+      }
+
+      // 尋找最近存活怪物
+      let target: Monster3D | null = null;
+      let bestDist = unit.kind === 'inferno_lord' ? 520 : 420;
+      for (const m of monsters) {
+        if (!m.isAlive()) continue;
+        const d = Math.hypot(m.x - unit.x, m.y - unit.y);
+        if (d < bestDist) {
+          bestDist = d;
+          target = m;
+        }
+      }
+
+      if (unit.kind === 'wisp') {
+        unit.orbitAngle += dt * 1.9;
+        const desiredX = player.x + Math.cos(unit.orbitAngle) * 68;
+        const desiredY = player.y + Math.sin(unit.orbitAngle) * 68;
+        unit.x += (desiredX - unit.x) * Math.min(1, dt * 8);
+        unit.y += (desiredY - unit.y) * Math.min(1, dt * 8);
+
+        const groundY = getTerrainHeight(unit.x, unit.y);
+        unit.mesh.position.set(
+          unit.x * WORLD_SCALE,
+          groundY + 1.85 + Math.sin(this.summonTime * 4 + unit.orbitAngle) * 0.22,
+          unit.y * WORLD_SCALE,
+        );
+        unit.mesh.rotation.y += dt * 2.8;
+
+        unit.attackCooldownMs -= deltaMs;
+        if (target && unit.attackCooldownMs <= 0) {
+          unit.attackCooldownMs = 1250;
+          vfx.spawnBeamLine(unit.x, unit.y, target.x, target.y, 0xc084fc, 180);
+          vfx.spawnBurstParticles(target.x, target.y, 0xa855f7, 6, 65, 1.1);
+          const res = ctx.onApplyDamage
+            ? ctx.onApplyDamage(target, {
+                rawAttack: mAtk,
+                critChance: crit,
+                multiplier: 0.62,
+                sourceX: unit.x,
+                sourceY: unit.y,
+              })
+            : target.takeDamage(mAtk, crit, 0.62, unit.x, unit.y);
+          if (res.killed) onMonsterKilled(target);
+        }
+      } else {
+        // 炎魔領主：主動追擊最近怪物並定時噴發範圍烈焰
+        const destX = target ? target.x : player.x + Math.cos(this.summonTime) * 95;
+        const destY = target ? target.y : player.y + Math.sin(this.summonTime) * 95;
+        const dx = destX - unit.x;
+        const dy = destY - unit.y;
+        const dist = Math.hypot(dx, dy);
+        if (dist > 56) {
+          const step = Math.min(dist - 40, 225 * dt);
+          unit.x += (dx / dist) * step;
+          unit.y += (dy / dist) * step;
+          unit.mesh.rotation.y = Math.atan2(dx, dy);
+        }
+        const groundY = getTerrainHeight(unit.x, unit.y);
+        unit.mesh.position.set(
+          unit.x * WORLD_SCALE,
+          groundY + 0.15 + Math.sin(this.summonTime * 3.2) * 0.14,
+          unit.y * WORLD_SCALE,
+        );
+
+        unit.attackCooldownMs -= deltaMs;
+        if (target && dist <= 155 && unit.attackCooldownMs <= 0) {
+          unit.attackCooldownMs = 1350;
+          const aoeR = 135;
+          vfx.spawnExplosionSphere(unit.x, unit.y, aoeR * 0.52, 0xf97316, 300);
+          vfx.spawnRingWave(unit.x, unit.y, aoeR, 0xef4444, 340);
+          vfx.spawnBurstParticles(unit.x, unit.y, 0xfb923c, 14, 120, 1.2);
+          const burnTick = Math.max(14, Math.round(mAtk * 0.25));
+          for (const m of monsters) {
+            if (!m.isAlive()) continue;
+            if (Math.hypot(m.x - unit.x, m.y - unit.y) <= aoeR + m.config.bodyRadius) {
+              const res = ctx.onApplyDamage
+                ? ctx.onApplyDamage(m, {
+                    rawAttack: mAtk,
+                    critChance: crit + 0.08,
+                    multiplier: 1.35,
+                    sourceX: unit.x,
+                    sourceY: unit.y,
+                    options: { knockbackForce: 150 },
+                    statusEffect: { type: 'burn', durationMs: 3200, tickDamage: burnTick },
+                  })
+                : m.takeDamage(mAtk, crit + 0.08, 1.35, unit.x, unit.y, { knockbackForce: 150 });
+              if (!res.killed && !ctx.onApplyDamage) {
+                m.applyStatus('burn', 3200, { tickDamage: burnTick });
+              }
+              if (res.killed) onMonsterKilled(m);
+            }
+          }
+        }
+      }
+    }
+  }
+
+  private spawnArcaneWisp(scene: THREE.Scene, player: Player3D, startAngle: number): void {
+    const group = new THREE.Group();
+    const core = new THREE.Mesh(
+      new THREE.OctahedronGeometry(0.26, 0),
+      new THREE.MeshStandardMaterial({
+        color: 0xc084fc,
+        emissive: 0x9333ea,
+        emissiveIntensity: 1.3,
+        roughness: 0.2,
+      }),
+    );
+    const ring = new THREE.Mesh(
+      new THREE.TorusGeometry(0.42, 0.04, 6, 16),
+      new THREE.MeshBasicMaterial({ color: 0xfacc15, transparent: true, opacity: 0.85 }),
+    );
+    ring.rotation.x = Math.PI / 2;
+    group.add(core, ring);
+    scene.add(group);
+
+    this.summonUnits.push({
+      kind: 'wisp',
+      mesh: group,
+      x: player.x + Math.cos(startAngle) * 68,
+      y: player.y + Math.sin(startAngle) * 68,
+      remainingMs: 18000,
+      attackCooldownMs: 550,
+      orbitAngle: startAngle,
+    });
+  }
+
+  private spawnInfernoLord(scene: THREE.Scene, x: number, y: number): void {
+    // 若已有炎魔領主則先移除舊的
+    for (let i = this.summonUnits.length - 1; i >= 0; i--) {
+      if (this.summonUnits[i].kind === 'inferno_lord') {
+        this.summonUnits[i].mesh.parent?.remove(this.summonUnits[i].mesh);
+        disposeObject3D(this.summonUnits[i].mesh);
+        this.summonUnits.splice(i, 1);
+      }
+    }
+
+    const group = new THREE.Group();
+    const bodyMat = new THREE.MeshStandardMaterial({
+      color: 0x292524,
+      emissive: 0xdc2626,
+      emissiveIntensity: 0.55,
+      roughness: 0.45,
+      metalness: 0.35,
+    });
+    const flameMat = new THREE.MeshStandardMaterial({
+      color: 0xf97316,
+      emissive: 0xef4444,
+      emissiveIntensity: 1.45,
+      roughness: 0.2,
+    });
+
+    const torso = new THREE.Mesh(new THREE.DodecahedronGeometry(0.95, 0), bodyMat);
+    torso.position.y = 1.65;
+    torso.castShadow = true;
+    const core = new THREE.Mesh(new THREE.OctahedronGeometry(0.55, 0), flameMat);
+    core.position.set(0, 1.65, 0.45);
+    const head = new THREE.Mesh(new THREE.BoxGeometry(0.75, 0.65, 0.72), bodyMat);
+    head.position.set(0, 2.7, 0.1);
+    for (const sx of [-1, 1]) {
+      const horn = new THREE.Mesh(new THREE.ConeGeometry(0.14, 0.68, 6), flameMat);
+      horn.position.set(sx * 0.46, 3.12, 0.08);
+      horn.rotation.z = -sx * 0.45;
+      group.add(horn);
+
+      const fist = new THREE.Mesh(new THREE.DodecahedronGeometry(0.42, 0), flameMat);
+      fist.position.set(sx * 1.28, 1.45, 0.28);
+      group.add(fist);
+    }
+    const auraGeo = new THREE.RingGeometry(1.1, 1.45, 24);
+    auraGeo.rotateX(-Math.PI / 2);
+    const aura = new THREE.Mesh(
+      auraGeo,
+      new THREE.MeshBasicMaterial({
+        color: 0xf97316,
+        transparent: true,
+        opacity: 0.75,
+        side: THREE.DoubleSide,
+        depthWrite: false,
+      }),
+    );
+    aura.position.y = 0.08;
+    group.add(torso, core, head, aura);
+    scene.add(group);
+
+    this.summonUnits.push({
+      kind: 'inferno_lord',
+      mesh: group,
+      x,
+      y,
+      remainingMs: 15000,
+      attackCooldownMs: 350,
+      orbitAngle: 0,
+    });
   }
 
   upgradeSkill(player: Player3D, skillId: string): { ok: boolean; message: string } {
@@ -191,6 +449,7 @@ export class SkillSystem {
 
   buildSkillSlotSnapshots(player: Player3D): SkillSlotSnapshot[] {
     const snapshots: SkillSlotSnapshot[] = [];
+    const adv = player.getAdvancedClass();
     for (let i = 0; i < 5; i++) {
       const skillId = player.state.skillSlots[i] ?? null;
       const def = getSkillById(skillId);
@@ -214,7 +473,10 @@ export class SkillSystem {
       const lv = player.state.skillLevels[def.id] ?? 0;
       const unlocked = lv > 0;
       const effectiveLv = Math.max(1, lv);
-      const cdrMult = Math.max(0.55, 1 - Math.min(0.45, player.derived.affixTotals.cdrPct));
+      let cdrMult = Math.max(0.55, 1 - Math.min(0.45, player.derived.affixTotals.cdrPct));
+      if (adv === 'shadow_assassin' && def.id === 'thief_t3') {
+        cdrMult *= 0.5;
+      }
       const mpCostMult = player.hasMythicPerk('wizard_mp_cost_minus20') ? 0.8 : 1;
 
       snapshots.push({
@@ -232,6 +494,38 @@ export class SkillSystem {
       });
     }
     return snapshots;
+  }
+
+  buildUltimateSlotSnapshot(player: Player3D): UltimateSlotSnapshot {
+    const advId = player.getAdvancedClass();
+    if (!advId) {
+      return {
+        unlocked: false,
+        advancedClassId: null,
+        name: '二轉專屬奧義',
+        shortName: '鎖',
+        description: '達 Lv.20 找晨光鎮「轉職導師 瑟蘭」完成二轉後解鎖。',
+        iconColor: 0x334155,
+        mpCost: 0,
+        cooldownRemainingMs: 0,
+        cooldownTotalMs: 1,
+      };
+    }
+    const cfg = ADVANCED_CLASS_CONFIGS[advId];
+    const cdrMult = Math.max(0.55, 1 - Math.min(0.45, player.derived.affixTotals.cdrPct));
+    const mpCostMult = player.hasMythicPerk('wizard_mp_cost_minus20') ? 0.8 : 1;
+    const cdKey = `ult_${advId}`;
+    return {
+      unlocked: true,
+      advancedClassId: advId,
+      name: cfg.ultimateName,
+      shortName: cfg.ultimateShortName,
+      description: cfg.ultimateDesc,
+      iconColor: cfg.accentColor,
+      mpCost: Math.max(1, Math.round(cfg.ultimateMpCost * mpCostMult)),
+      cooldownRemainingMs: this.cooldowns.get(cdKey) ?? 0,
+      cooldownTotalMs: Math.max(3000, Math.round(cfg.ultimateCooldownMs * cdrMult)),
+    };
   }
 
   castSlot(slotIndex: number, ctx: SkillExecutionContext): CastSkillResult {
@@ -259,15 +553,25 @@ export class SkillSystem {
       return { cast: false, reason: 'cooldown' };
     }
 
+    const adv = ctx.player.getAdvancedClass();
     const mpCostMult = ctx.player.hasMythicPerk('wizard_mp_cost_minus20') ? 0.8 : 1;
     const mpCost = Math.max(1, Math.round(def.getMpCost(lv) * mpCostMult));
-    if (ctx.player.state.mp < mpCost) {
+    const freeCast = adv === 'archmage' && Math.random() < 0.2;
+    if (!freeCast && ctx.player.state.mp < mpCost) {
       ctx.vfx.spawnFloatingText(ctx.player.x, ctx.player.y, '魔力不足！', '#60a5fa', 16, 2.9);
       return { cast: false, reason: 'low_mp', message: '魔力（MP）不足！可按 7 飲用藍藥水。' };
     }
 
-    ctx.player.state.mp -= mpCost;
-    const cdrMult = Math.max(0.55, 1 - Math.min(0.45, ctx.player.derived.affixTotals.cdrPct));
+    if (freeCast) {
+      ctx.vfx.spawnFloatingText(ctx.player.x, ctx.player.y, '✨ 免費施法', '#93c5fd', 14, 3.05);
+    } else {
+      ctx.player.state.mp -= mpCost;
+    }
+
+    let cdrMult = Math.max(0.55, 1 - Math.min(0.45, ctx.player.derived.affixTotals.cdrPct));
+    if (adv === 'shadow_assassin' && skillId === 'thief_t3') {
+      cdrMult *= 0.5;
+    }
     this.cooldowns.set(skillId, Math.max(400, Math.round(def.getCooldownMs(lv) * cdrMult)));
     ctx.player.aimAt(ctx.aimAngle, ctx.cameraYaw);
     ctx.player.triggerWeaponSwing();
@@ -282,6 +586,55 @@ export class SkillSystem {
 
     this.executeSkill(skillId, lv, ctx);
     return { cast: true };
+  }
+
+  /** 施放第 6 格二轉專屬奧義（快捷鍵 R） */
+  castUltimate(ctx: SkillExecutionContext): CastSkillResult {
+    const advId = ctx.player.getAdvancedClass();
+    if (!advId) {
+      return {
+        cast: false,
+        reason: 'locked',
+        message: '尚未完成 Lv.20 二轉！請前往晨光鎮找「轉職導師 瑟蘭」。',
+      };
+    }
+
+    const cfg = ADVANCED_CLASS_CONFIGS[advId];
+    const cdKey = `ult_${advId}`;
+    const remCd = this.cooldowns.get(cdKey) ?? 0;
+    if (remCd > 0) {
+      return { cast: false, reason: 'cooldown' };
+    }
+
+    const mpCostMult = ctx.player.hasMythicPerk('wizard_mp_cost_minus20') ? 0.8 : 1;
+    const mpCost = Math.max(1, Math.round(cfg.ultimateMpCost * mpCostMult));
+    const freeCast = advId === 'archmage' && Math.random() < 0.2;
+    if (!freeCast && ctx.player.state.mp < mpCost) {
+      ctx.vfx.spawnFloatingText(ctx.player.x, ctx.player.y, '魔力不足！', '#60a5fa', 16, 2.9);
+      return { cast: false, reason: 'low_mp', message: `魔力不足（需要 ${mpCost} MP）！` };
+    }
+
+    if (freeCast) {
+      ctx.vfx.spawnFloatingText(ctx.player.x, ctx.player.y, '✨ 免費奧義', '#93c5fd', 15, 3.1);
+    } else {
+      ctx.player.state.mp -= mpCost;
+    }
+
+    const cdrMult = Math.max(0.55, 1 - Math.min(0.45, ctx.player.derived.affixTotals.cdrPct));
+    this.cooldowns.set(cdKey, Math.max(3000, Math.round(cfg.ultimateCooldownMs * cdrMult)));
+    ctx.player.aimAt(ctx.aimAngle, ctx.cameraYaw);
+    ctx.player.triggerWeaponSwing();
+
+    ctx.onBroadcastVfx?.({
+      skillId: `ult_${advId}`,
+      x: ctx.player.x,
+      y: ctx.player.y,
+      angle: ctx.aimAngle,
+      color: cfg.accentColor,
+    });
+
+    this.executeUltimate(advId, ctx);
+    return { cast: true, message: `施放二轉奧義【${cfg.ultimateName}】！` };
   }
 
   private clampSafeDashPoint(x: number, y: number, fromX: number): { x: number; y: number } {
@@ -300,9 +653,10 @@ export class SkillSystem {
 
   private executeSkill(skillId: string, lv: number, ctx: SkillExecutionContext): void {
     const { scene, vfx, player, monsters, projectiles, aimAngle, cameraYaw, onMonsterKilled } = ctx;
+    const adv = player.getAdvancedClass();
     const pAtk = player.getEffectivePhysicalAttack();
     const mAtk = player.getEffectiveMagicAttack();
-    const crit = player.derived.critChance;
+    const crit = player.getEffectiveCritChance();
     const consumeStealthCrit = (): boolean => player.consumeStealth();
 
     const hitMonster = (
@@ -315,24 +669,47 @@ export class SkillSystem {
       options?: MonsterDamageOptions,
       statusEffect?: SkillHitPayload['statusEffect'],
     ): { killed: boolean; damage: number; isCrit: boolean } => {
+      // 神射手被動：攻擊無視目標 20% 防禦
+      let nextOpts: MonsterDamageOptions | undefined = options;
+      if (adv === 'sharpshooter') {
+        nextOpts = {
+          ...(options ?? {}),
+          ignoreDefenseRatio: Math.max(options?.ignoreDefenseRatio ?? 0, 0.2),
+        };
+      }
+      // 聖光審判官被動：神聖技能對所有種族皆享 +35% 額外傷害
+      let nextMult = multiplier;
+      if (adv === 'inquisitor' && options?.holyBonus) {
+        nextMult *= 1.35;
+      }
+      // 劇毒大師被動：所有攻擊機率疊加劇毒
+      let nextStatus = statusEffect;
+      if (adv === 'venom_master' && !nextStatus && Math.random() < 0.45) {
+        nextStatus = {
+          type: 'poison',
+          durationMs: 4500,
+          tickDamage: Math.max(10, Math.round(pAtk * 0.24)),
+        };
+      }
+
       if (ctx.onApplyDamage) {
         const res = ctx.onApplyDamage(m, {
           rawAttack,
           critChance,
-          multiplier,
+          multiplier: nextMult,
           sourceX,
           sourceY,
-          options,
-          statusEffect,
+          options: nextOpts,
+          statusEffect: nextStatus,
         });
         if (res.killed) onMonsterKilled(m);
         return res;
       }
-      const res = m.takeDamage(rawAttack, critChance, multiplier, sourceX, sourceY, options);
-      if (!res.killed && statusEffect) {
-        m.applyStatus(statusEffect.type, statusEffect.durationMs, {
-          tickDamage: statusEffect.tickDamage,
-          strength: statusEffect.strength,
+      const res = m.takeDamage(rawAttack, critChance, nextMult, sourceX, sourceY, nextOpts);
+      if (!res.killed && nextStatus) {
+        m.applyStatus(nextStatus.type, nextStatus.durationMs, {
+          tickDamage: nextStatus.tickDamage,
+          strength: nextStatus.strength,
         });
       }
       if (res.killed) onMonsterKilled(m);
@@ -340,21 +717,35 @@ export class SkillSystem {
     };
 
     const projApplyHit = ctx.onApplyDamage
-      ? (m: Monster3D, req: ProjectileHitRequest) =>
-          ctx.onApplyDamage!(m, {
+      ? (m: Monster3D, req: ProjectileHitRequest) => {
+          const ignoreDef =
+            adv === 'sharpshooter'
+              ? Math.max(req.ignoreDefenseRatio ?? 0, 0.2)
+              : req.ignoreDefenseRatio;
+          const mult = adv === 'inquisitor' && req.holyBonus ? req.multiplier * 1.35 : req.multiplier;
+          let statusEff = req.statusEffect;
+          if (adv === 'venom_master' && !statusEff && Math.random() < 0.45) {
+            statusEff = {
+              type: 'poison',
+              durationMs: 4500,
+              tickDamage: Math.max(10, Math.round(pAtk * 0.24)),
+            };
+          }
+          return ctx.onApplyDamage!(m, {
             rawAttack: req.rawAttack,
             critChance: req.critChance,
-            multiplier: req.multiplier,
+            multiplier: mult,
             sourceX: req.sourceX,
             sourceY: req.sourceY,
             options: {
               knockbackForce: req.knockbackForce,
               forceCrit: req.forceCrit,
-              ignoreDefenseRatio: req.ignoreDefenseRatio,
+              ignoreDefenseRatio: ignoreDef,
               holyBonus: req.holyBonus,
             },
-            statusEffect: req.statusEffect,
-          })
+            statusEffect: statusEff,
+          });
+        }
       : undefined;
 
     switch (skillId) {
@@ -678,10 +1069,12 @@ export class SkillSystem {
 
       case 'archer_t2': {
         const forceCrit = consumeStealthCrit();
-        const extraArrows = player.hasMythicPerk('archer_multishot_plus2') ? 2 : 0;
+        const extraArrows =
+          (player.hasMythicPerk('archer_multishot_plus2') ? 2 : 0) +
+          (adv === 'storm_ranger' ? 2 : 0);
         const count = 2 + lv + extraArrows;
         const mult = 1.05 + (lv - 1) * 0.14;
-        const spread = extraArrows > 0 ? 0.13 : 0.16;
+        const spread = extraArrows > 0 ? 0.12 : 0.16;
         const startOffset = -((count - 1) / 2) * spread;
         for (let i = 0; i < count; i++) {
           const a = aimAngle + startOffset + i * spread;
@@ -799,7 +1192,7 @@ export class SkillSystem {
       case 'wizard_t1': {
         const forceCrit = consumeStealthCrit();
         const mult = 1.55 + (lv - 1) * 0.22;
-        const radius = 95 + (lv - 1) * 8;
+        const radius = Math.round((95 + (lv - 1) * 8) * (adv === 'archmage' ? 1.25 : 1));
         projectiles.push(
           new Projectile3D(scene, vfx, {
             x: player.x + Math.cos(aimAngle) * 24,
@@ -877,7 +1270,7 @@ export class SkillSystem {
         const mult = 0.72 + (lv - 1) * 0.14;
         const tx = clamp(player.x + Math.cos(aimAngle) * 210, 80, WORLD_WIDTH - 80);
         const ty = clamp(player.y + Math.sin(aimAngle) * 210, 80, WORLD_HEIGHT - 80);
-        const radius = 155;
+        const radius = Math.round(155 * (adv === 'archmage' ? 1.25 : 1));
 
         vfx.spawnGroundZone(tx, ty, radius, 0x38bdf8, 3500, 'frost');
 
@@ -921,7 +1314,7 @@ export class SkillSystem {
         const mult = 2.9 + (lv - 1) * 0.38;
         const tx = clamp(player.x + Math.cos(aimAngle) * 230, 90, WORLD_WIDTH - 90);
         const ty = clamp(player.y + Math.sin(aimAngle) * 230, 90, WORLD_HEIGHT - 90);
-        const radius = 195;
+        const radius = Math.round(195 * (adv === 'archmage' ? 1.25 : 1));
 
         vfx.spawnMeteorStrike(tx, ty, radius, 780, () => {
           const burnTick = Math.max(12, Math.round(mAtk * (0.28 + lv * 0.05)));
@@ -985,7 +1378,7 @@ export class SkillSystem {
 
       case 'priest_t2': {
         const healAmt = Math.round(player.derived.maxHp * (0.35 + lv * 0.07) + mAtk * 0.8);
-        player.healHp(healAmt, true);
+        player.healHp(healAmt, true, true);
         if (player.hasMythicPerk('priest_heal_shield')) {
           player.applyBuff('sanctuaryShield', '聖域護盾', '#fb7185', 3000, 1);
           vfx.spawnFloatingText(player.x, player.y, '聖域護盾 3s！', '#fda4af', 15, 3.1);
@@ -993,13 +1386,13 @@ export class SkillSystem {
         vfx.spawnHolyPillar(player.x, player.y, 52, 0x4ade80, 560);
         vfx.spawnRingWave(player.x, player.y, 130, 0x4ade80, 420);
         vfx.spawnBurstParticles(player.x, player.y, 0xfef08a, 14, 90, 1.2);
-        // 廣播團隊補血給同圖半徑 340px 內的隊友
+        // 廣播團隊補血給同圖半徑 340px 內的隊友（大主教 +40% 治療量）
         ctx.onPriestSupport?.({
           kind: 'heal',
           x: player.x,
           y: player.y,
           radius: 340,
-          amount: healAmt,
+          amount: adv === 'high_priest' ? Math.round(healAmt * 1.4) : healAmt,
         });
         break;
       }
@@ -1029,7 +1422,7 @@ export class SkillSystem {
         const mult = 1.95 + (lv - 1) * 0.25;
         const healAmt = Math.round(player.derived.maxHp * (0.2 + lv * 0.04));
 
-        player.healHp(healAmt, true);
+        player.healHp(healAmt, true, true);
         if (player.hasMythicPerk('priest_heal_shield')) {
           player.applyBuff('sanctuaryShield', '聖域護盾', '#fb7185', 3000, 1);
           vfx.spawnFloatingText(player.x, player.y, '聖域護盾 3s！', '#fda4af', 15, 3.1);
@@ -1089,6 +1482,399 @@ export class SkillSystem {
             );
           }
         }
+        break;
+      }
+    }
+  }
+
+  /** 執行 10 個二轉進階職業專屬奧義 */
+  private executeUltimate(
+    advId: import('../types/game').AdvancedClassId,
+    ctx: SkillExecutionContext,
+  ): void {
+    const { scene, vfx, player, monsters, projectiles, aimAngle, onMonsterKilled } = ctx;
+    const pAtk = player.getEffectivePhysicalAttack();
+    const mAtk = player.getEffectiveMagicAttack();
+    const crit = player.getEffectiveCritChance();
+
+    const hitTarget = (
+      m: Monster3D,
+      rawAttack: number,
+      critChance: number,
+      multiplier: number,
+      sourceX: number,
+      sourceY: number,
+      options?: MonsterDamageOptions,
+      statusEffect?: SkillHitPayload['statusEffect'],
+    ): { killed: boolean; damage: number; isCrit: boolean } => {
+      let nextOpts = options;
+      if (advId === 'sharpshooter') {
+        nextOpts = {
+          ...(options ?? {}),
+          ignoreDefenseRatio: Math.max(options?.ignoreDefenseRatio ?? 0, 0.2),
+        };
+      }
+      let nextMult = multiplier;
+      if (advId === 'inquisitor' && options?.holyBonus) {
+        nextMult *= 1.35;
+      }
+      if (ctx.onApplyDamage) {
+        const res = ctx.onApplyDamage(m, {
+          rawAttack,
+          critChance,
+          multiplier: nextMult,
+          sourceX,
+          sourceY,
+          options: nextOpts,
+          statusEffect,
+        });
+        if (res.killed) onMonsterKilled(m);
+        return res;
+      }
+      const res = m.takeDamage(rawAttack, critChance, nextMult, sourceX, sourceY, nextOpts);
+      if (!res.killed && statusEffect) {
+        m.applyStatus(statusEffect.type, statusEffect.durationMs, {
+          tickDamage: statusEffect.tickDamage,
+          strength: statusEffect.strength,
+        });
+      }
+      if (res.killed) onMonsterKilled(m);
+      return res;
+    };
+
+    const projApplyHit = ctx.onApplyDamage
+      ? (m: Monster3D, req: ProjectileHitRequest) =>
+          ctx.onApplyDamage!(m, {
+            rawAttack: req.rawAttack,
+            critChance: req.critChance,
+            multiplier: advId === 'inquisitor' && req.holyBonus ? req.multiplier * 1.35 : req.multiplier,
+            sourceX: req.sourceX,
+            sourceY: req.sourceY,
+            options: {
+              knockbackForce: req.knockbackForce,
+              forceCrit: req.forceCrit,
+              ignoreDefenseRatio:
+                advId === 'sharpshooter'
+                  ? Math.max(req.ignoreDefenseRatio ?? 0, 0.2)
+                  : req.ignoreDefenseRatio,
+              holyBonus: req.holyBonus,
+            },
+            statusEffect: req.statusEffect,
+          })
+      : undefined;
+
+    switch (advId) {
+      case 'paladin': {
+        // 聖盾領域：展開金色巨盾光幕，為自己與同隊隊友附加 5 秒厚護盾與減傷，並震退嘲諷周圍敵人
+        const shieldAmt = Math.round(player.derived.maxHp * 0.45);
+        player.grantShield(shieldAmt, 'paladinShield', '聖盾領域', '#fde047', 5000);
+        vfx.spawnHolyPillar(player.x, player.y, 70, 0xfacc15, 760);
+        vfx.spawnRingWave(player.x, player.y, 240, 0xfde047, 520);
+        vfx.spawnRingWave(player.x, player.y, 160, 0xffffff, 420);
+        vfx.spawnBurstParticles(player.x, player.y, 0xfef08a, 24, 150, 1.3);
+        vfx.spawnFloatingText(player.x, player.y, '🛡️ 聖盾領域展開！', '#fde047', 21, 3.15);
+        vfx.shakeCamera(180, 0.28);
+
+        for (const m of monsters) {
+          if (!m.isAlive()) continue;
+          if (Math.hypot(m.x - player.x, m.y - player.y) <= 240 + m.config.bodyRadius) {
+            hitTarget(m, pAtk, crit + 0.1, 1.65, player.x, player.y, { knockbackForce: 220 });
+          }
+        }
+        ctx.onPriestSupport?.({
+          kind: 'paladinShield',
+          x: player.x,
+          y: player.y,
+          radius: 420,
+          amount: shieldAmt,
+          durationMs: 5000,
+        });
+        break;
+      }
+
+      case 'berserker': {
+        // 血怒狂斬：高速揮砍周圍敵人 6 段，造成高額出血爆發與吸血
+        vfx.spawnFloatingText(player.x, player.y, '🩸 血怒狂斬！', '#f87171', 21, 3.15);
+        const radius = 175;
+        const bleedTick = Math.max(16, Math.round(pAtk * 0.34));
+        for (let hit = 0; hit < 6; hit++) {
+          this.schedule(hit * 125, () => {
+            const angle = aimAngle + (hit % 2 === 0 ? -0.45 : 0.45) + hit * 0.35;
+            vfx.spawnSlashArc(player.x, player.y, angle, 0xef4444, 1.55, 180);
+            if (hit % 2 === 0) {
+              vfx.spawnRingWave(player.x, player.y, radius * 0.85, 0xdc2626, 220);
+              vfx.shakeCamera(95, 0.22);
+            }
+            for (const m of monsters) {
+              if (!m.isAlive()) continue;
+              if (Math.hypot(m.x - player.x, m.y - player.y) <= radius + m.config.bodyRadius) {
+                const res = hitTarget(
+                  m,
+                  pAtk,
+                  crit + 0.16,
+                  0.92,
+                  player.x,
+                  player.y,
+                  { knockbackForce: hit === 5 ? 240 : 45 },
+                  hit === 5 ? { type: 'burn', durationMs: 4500, tickDamage: bleedTick } : undefined,
+                );
+                if (res.damage > 0) player.applyLifesteal(res.damage, 0.08);
+              }
+            }
+          });
+        }
+        break;
+      }
+
+      case 'venom_master': {
+        // 萬毒領域：召喚劇毒沼澤領域持續腐蝕並緩速範圍敵人 5 秒
+        const tx = clamp(player.x + Math.cos(aimAngle) * 165, 90, WORLD_WIDTH - 90);
+        const ty = clamp(player.y + Math.sin(aimAngle) * 165, 90, WORLD_HEIGHT - 90);
+        const radius = 195;
+        const poisonTick = Math.max(18, Math.round(pAtk * 0.36));
+
+        vfx.spawnGroundZone(tx, ty, radius, 0x10b981, 5000, 'lava');
+        vfx.spawnRingWave(tx, ty, radius, 0x4ade80, 460);
+        vfx.spawnFloatingText(tx, ty, '☠️ 萬毒領域！', '#4ade80', 21, 3.15);
+
+        this.areaEffects.push({
+          remainingMs: 5000,
+          tickAccumMs: 600,
+          tickIntervalMs: 650,
+          onTick: () => {
+            vfx.spawnBurstParticles(tx, ty, 0x22c55e, 10, 125, 1.15);
+            for (const m of monsters) {
+              if (!m.isAlive()) continue;
+              if (Math.hypot(m.x - tx, m.y - ty) <= radius + m.config.bodyRadius) {
+                hitTarget(
+                  m,
+                  pAtk,
+                  crit + 0.12,
+                  0.88,
+                  tx,
+                  ty,
+                  { knockbackForce: 25 },
+                  { type: 'poison', durationMs: 4500, tickDamage: poisonTick },
+                );
+                m.applyStatus('slow', 1400, { strength: 0.55 });
+              }
+            }
+          },
+        });
+        break;
+      }
+
+      case 'shadow_assassin': {
+        // 影分身絕殺：召喚暗影殘影同步閃襲附近目標，造成 4 段必爆連斬
+        vfx.spawnFloatingText(player.x, player.y, '🌑 影分身絕殺！', '#c084fc', 21, 3.15);
+        const candidates = monsters
+          .filter((m) => m.isAlive() && Math.hypot(m.x - player.x, m.y - player.y) <= 440)
+          .sort(
+            (a, b) =>
+              Math.hypot(a.x - player.x, a.y - player.y) -
+              Math.hypot(b.x - player.x, b.y - player.y),
+          );
+
+        if (candidates.length === 0) {
+          vfx.spawnRingWave(player.x, player.y, 160, 0x9333ea, 380);
+          vfx.spawnBurstParticles(player.x, player.y, 0xa855f7, 20, 140, 1.2);
+          break;
+        }
+
+        for (let i = 0; i < 4; i++) {
+          this.schedule(i * 115, () => {
+            const alive = candidates.filter((c) => c.isAlive());
+            const target = alive[i % Math.max(1, alive.length)];
+            if (!target) return;
+            vfx.spawnBeamLine(player.x, player.y, target.x, target.y, 0xa855f7, 260);
+            vfx.spawnSlashArc(target.x, target.y, i * 1.4, 0xc084fc, 1.35, 190);
+            vfx.spawnBurstParticles(target.x, target.y, 0x9333ea, 10, 100, 1.15);
+            hitTarget(target, pAtk, 1, 1.55, player.x, player.y, {
+              forceCrit: true,
+              knockbackForce: 110,
+              executeBonus: true,
+            });
+          });
+        }
+        vfx.shakeCamera(180, 0.28);
+        break;
+      }
+
+      case 'storm_ranger': {
+        // 疾風追蹤箭陣：連續射出 6 波自動追蹤附近敵人的青色風箭
+        vfx.spawnFloatingText(player.x, player.y, '🌪️ 疾風追蹤箭陣！', '#5eead4', 21, 3.15);
+        vfx.spawnRingWave(player.x, player.y, 130, 0x2dd4bf, 360);
+        for (let volley = 0; volley < 6; volley++) {
+          this.schedule(volley * 95, () => {
+            const alive = monsters
+              .filter((m) => m.isAlive() && Math.hypot(m.x - player.x, m.y - player.y) <= 560)
+              .sort(
+                (a, b) =>
+                  Math.hypot(a.x - player.x, a.y - player.y) -
+                  Math.hypot(b.x - player.x, b.y - player.y),
+              );
+            const target = alive[volley % Math.max(1, alive.length)] ?? null;
+            const angle = target
+              ? Math.atan2(target.y - player.y, target.x - player.x)
+              : aimAngle + (volley - 2.5) * 0.14;
+            projectiles.push(
+              new Projectile3D(scene, vfx, {
+                x: player.x + Math.cos(angle) * 24,
+                y: player.y + Math.sin(angle) * 24,
+                angle,
+                speed: 780,
+                maxRange: 580,
+                visualKind: 'arrow',
+                tintColor: 0x2dd4bf,
+                attackPower: pAtk,
+                critChance: crit + 0.14,
+                damageMultiplier: 1.18,
+                knockbackForce: 120,
+                onApplyHit: projApplyHit,
+              }),
+            );
+          });
+        }
+        break;
+      }
+
+      case 'sharpshooter': {
+        // 貫星一擊：蓄力射出超長距離穿透光箭，無視 40% 防禦，對 Boss 額外增傷 40%
+        vfx.spawnFloatingText(player.x, player.y, '🌠 貫星一擊！', '#38bdf8', 22, 3.2);
+        const endX = player.x + Math.cos(aimAngle) * 700;
+        const endY = player.y + Math.sin(aimAngle) * 700;
+        vfx.spawnBeamLine(player.x, player.y, endX, endY, 0x38bdf8, 420);
+        vfx.spawnRingWave(player.x, player.y, 110, 0x7dd3fc, 320);
+        vfx.shakeCamera(220, 0.34);
+
+        const dirX = Math.cos(aimAngle);
+        const dirY = Math.sin(aimAngle);
+        for (const m of monsters) {
+          if (!m.isAlive()) continue;
+          const relX = m.x - player.x;
+          const relY = m.y - player.y;
+          const projDist = relX * dirX + relY * dirY;
+          if (projDist < -20 || projDist > 720) continue;
+          const perpDist = Math.abs(relX * -dirY + relY * dirX);
+          if (perpDist <= 68 + m.config.bodyRadius) {
+            const bossBonus = m.config.isBoss ? 1.4 : 1;
+            hitTarget(m, pAtk, crit + 0.25, 3.6 * bossBonus, player.x, player.y, {
+              ignoreDefenseRatio: 0.4,
+              knockbackForce: 260,
+            });
+            vfx.spawnBurstParticles(m.x, m.y, 0x38bdf8, 12, 115, 1.2);
+          }
+        }
+        break;
+      }
+
+      case 'summoner': {
+        // 召喚炎魔領主：召喚巨型 3D 炎魔領主持續 15 秒，自動追擊並噴發範圍火焰
+        const sx = clamp(player.x + Math.cos(aimAngle) * 90, 90, WORLD_WIDTH - 90);
+        const sy = clamp(player.y + Math.sin(aimAngle) * 90, 90, WORLD_HEIGHT - 90);
+        this.spawnInfernoLord(scene, sx, sy);
+        vfx.spawnHolyPillar(sx, sy, 75, 0xf97316, 760);
+        vfx.spawnRingWave(sx, sy, 185, 0xef4444, 480);
+        vfx.spawnBurstParticles(sx, sy, 0xfb923c, 26, 160, 1.3);
+        vfx.spawnFloatingText(sx, sy, '🔥 召喚炎魔領主（15s）！', '#fb923c', 21, 3.2);
+        vfx.shakeCamera(220, 0.36);
+        break;
+      }
+
+      case 'archmage': {
+        // 終焉雙重隕石：連續砸落兩波超大範圍元素隕石與震屏轟炸
+        const tx = clamp(player.x + Math.cos(aimAngle) * 235, 100, WORLD_WIDTH - 100);
+        const ty = clamp(player.y + Math.sin(aimAngle) * 235, 100, WORLD_HEIGHT - 100);
+        const radius = Math.round(220 * 1.25);
+        vfx.spawnFloatingText(player.x, player.y, '☄️ 終焉雙重隕石！', '#60a5fa', 22, 3.2);
+
+        const dropWave = (ox: number, oy: number, mult: number) => {
+          const wx = clamp(tx + ox, 95, WORLD_WIDTH - 95);
+          const wy = clamp(ty + oy, 95, WORLD_HEIGHT - 95);
+          vfx.spawnMeteorStrike(wx, wy, radius, 680, () => {
+            vfx.shakeCamera(260, 0.45);
+            const burnTick = Math.max(18, Math.round(mAtk * 0.34));
+            for (const m of monsters) {
+              if (!m.isAlive()) continue;
+              if (Math.hypot(m.x - wx, m.y - wy) <= radius + m.config.bodyRadius) {
+                hitTarget(
+                  m,
+                  mAtk,
+                  crit + 0.16,
+                  mult,
+                  wx,
+                  wy,
+                  { knockbackForce: 260 },
+                  { type: 'burn', durationMs: 4200, tickDamage: burnTick },
+                );
+              }
+            }
+          });
+        };
+
+        dropWave(-30, -20, 2.75);
+        this.schedule(540, () => dropWave(35, 25, 3.15));
+        break;
+      }
+
+      case 'high_priest': {
+        // 聖光奇蹟：瞬間回復自身與同圖同隊隊友 70% HP 與 40% MP，並清除負面狀態
+        player.clearNegativeBuffs();
+        const hpHeal = Math.round(player.derived.maxHp * 0.7);
+        const mpGain = Math.round(player.derived.maxMp * 0.4);
+        player.healHp(hpHeal, true, true);
+        player.state.mp = Math.min(player.derived.maxMp, player.state.mp + mpGain);
+        vfx.spawnHolyPillar(player.x, player.y, 76, 0xfef08a, 820);
+        vfx.spawnRingWave(player.x, player.y, 260, 0xffffff, 540);
+        vfx.spawnBurstParticles(player.x, player.y, 0xfef08a, 28, 160, 1.35);
+        vfx.spawnFloatingText(player.x, player.y, `✨ 聖光奇蹟 +${mpGain} MP`, '#fef08a', 21, 3.25);
+        ctx.onPriestSupport?.({
+          kind: 'holyMiracle',
+          x: player.x,
+          y: player.y,
+          radius: 1400,
+          amount: 70,
+        });
+        break;
+      }
+
+      case 'inquisitor': {
+        // 天罰光槍陣：在前方區域連續降下 5 道巨型聖光長槍轟炸敵人
+        const tx = clamp(player.x + Math.cos(aimAngle) * 210, 95, WORLD_WIDTH - 95);
+        const ty = clamp(player.y + Math.sin(aimAngle) * 210, 95, WORLD_HEIGHT - 95);
+        vfx.spawnFloatingText(player.x, player.y, '⚡ 天罰光槍陣！', '#fbbf24', 22, 3.2);
+        const offsets: Array<[number, number]> = [
+          [0, 0],
+          [-82, -52],
+          [82, -52],
+          [-72, 62],
+          [72, 62],
+        ];
+        offsets.forEach(([ox, oy], idx) => {
+          this.schedule(idx * 135, () => {
+            const sx = clamp(tx + ox, 85, WORLD_WIDTH - 85);
+            const sy = clamp(ty + oy, 85, WORLD_HEIGHT - 85);
+            vfx.spawnHolyPillar(sx, sy, 58, 0xf59e0b, 700);
+            vfx.spawnRingWave(sx, sy, 130, 0xfef08a, 380);
+            vfx.spawnBurstParticles(sx, sy, 0xfde047, 16, 130, 1.25);
+            if (idx === 0 || idx === 4) vfx.shakeCamera(160, 0.3);
+            for (const m of monsters) {
+              if (!m.isAlive()) continue;
+              if (Math.hypot(m.x - sx, m.y - sy) <= 135 + m.config.bodyRadius) {
+                hitTarget(
+                  m,
+                  mAtk,
+                  crit + 0.14,
+                  1.55,
+                  sx,
+                  sy,
+                  { knockbackForce: 170, holyBonus: true },
+                  { type: 'weaken', durationMs: 5000, strength: 0.3 },
+                );
+              }
+            }
+          });
+        });
         break;
       }
     }

@@ -92,6 +92,12 @@ export class HudOverlay {
     sub: HTMLDivElement;
     cd: HTMLDivElement;
   }> = [];
+  private desktopUltSlot!: {
+    root: HTMLButtonElement;
+    orb: HTMLDivElement;
+    sub: HTMLDivElement;
+    cd: HTMLDivElement;
+  };
   private desktopHpLabel!: HTMLDivElement;
   private desktopHpCount!: HTMLDivElement;
   private desktopMpLabel!: HTMLDivElement;
@@ -106,6 +112,11 @@ export class HudOverlay {
     nameEl: HTMLSpanElement;
     cdEl: HTMLDivElement;
   }> = [];
+  private touchUltBtn!: {
+    root: HTMLButtonElement;
+    nameEl: HTMLSpanElement;
+    cdEl: HTMLDivElement;
+  };
   private touchInteractBtn!: HTMLButtonElement;
   private touchHpText!: HTMLSpanElement;
   private touchMpText!: HTMLSpanElement;
@@ -357,6 +368,12 @@ export class HudOverlay {
           </button>`,
           )
           .join('')}
+        <button class="skill-slot ultimate-slot" id="slot-ultimate" style="display:none" data-tooltip="二轉專屬奧義（左鍵點擊或按 R 施放）">
+          <span class="slot-key">R</span>
+          <div class="slot-orb">奧</div>
+          <div class="slot-sub">奧義</div>
+          <div class="slot-cd-mask" style="--cd-deg:0deg"></div>
+        </button>
         <div class="hotbar-sep"></div>
         <button class="skill-slot potion-slot-hp" id="slot-hp-pot" data-tooltip="飲用補血紅藥水（左鍵點擊或按 6）">
           <span class="slot-key">6</span>
@@ -387,6 +404,11 @@ export class HudOverlay {
             </button>`,
             )
             .join('')}
+          <button class="touch-btn touch-ult" id="touch-ult" style="right:24px;bottom:238px;display:none">
+            <span class="t-name">奧義</span>
+            <span style="font-size:9px;color:#fef08a;font-weight:900">R</span>
+            <div class="slot-cd-mask" style="--cd-deg:0deg"></div>
+          </button>
           <button class="touch-btn touch-interact" id="touch-interact">互動<br/>採集</button>
           <button class="touch-btn touch-pot touch-pot-hp" id="touch-hp">紅<br/><span id="touch-hp-cnt">x3</span></button>
           <button class="touch-btn touch-pot touch-pot-mp" id="touch-mp">藍<br/><span id="touch-mp-cnt">x3</span></button>
@@ -474,6 +496,28 @@ export class HudOverlay {
         cd: btn.querySelector('.slot-cd-mask') as HTMLDivElement,
       });
     });
+
+    const ultRoot = this.container.querySelector('#slot-ultimate') as HTMLButtonElement;
+    ultRoot.addEventListener('click', () => {
+      EventBus.emit(GAME_EVENTS.ACTION_CAST_ULTIMATE);
+    });
+    this.desktopUltSlot = {
+      root: ultRoot,
+      orb: ultRoot.querySelector('.slot-orb') as HTMLDivElement,
+      sub: ultRoot.querySelector('.slot-sub') as HTMLDivElement,
+      cd: ultRoot.querySelector('.slot-cd-mask') as HTMLDivElement,
+    };
+
+    const touchUltRoot = this.container.querySelector('#touch-ult') as HTMLButtonElement;
+    touchUltRoot.addEventListener('pointerdown', (e) => {
+      e.preventDefault();
+      EventBus.emit(GAME_EVENTS.ACTION_CAST_ULTIMATE);
+    });
+    this.touchUltBtn = {
+      root: touchUltRoot,
+      nameEl: touchUltRoot.querySelector('.t-name') as HTMLSpanElement,
+      cdEl: touchUltRoot.querySelector('.slot-cd-mask') as HTMLDivElement,
+    };
 
     this.container.querySelector('#slot-hp-pot')?.addEventListener('click', () => {
       EventBus.emit(GAME_EVENTS.ACTION_USE_HP_POTION);
@@ -1209,6 +1253,39 @@ export class HudOverlay {
         touch.cdEl.textContent = cdStr;
       }
     });
+
+    // 第 6 格二轉專屬奧義槽（R 鍵／手機奧義圓鈕）
+    if (s.ultimateSlot && s.ultimateSlot.unlocked) {
+      const ult = s.ultimateSlot;
+      const ratio =
+        ult.cooldownTotalMs > 0
+          ? Math.max(0, Math.min(1, ult.cooldownRemainingMs / ult.cooldownTotalMs))
+          : 0;
+      const deg = Math.round(ratio * 360);
+      const onCd = ult.cooldownRemainingMs > 50;
+      const lowMp = s.mp < ult.mpCost;
+      const cdStr = onCd ? `${(ult.cooldownRemainingMs / 1000).toFixed(1)}` : '';
+      const hex = `#${ult.iconColor.toString(16).padStart(6, '0')}`;
+
+      this.desktopUltSlot.root.style.display = 'flex';
+      this.desktopUltSlot.root.classList.toggle('low-mp', lowMp);
+      this.desktopUltSlot.orb.style.background = hex;
+      this.desktopUltSlot.orb.textContent = ult.shortName;
+      this.desktopUltSlot.sub.textContent = `${ult.mpCost} MP`;
+      this.desktopUltSlot.sub.style.color = lowMp ? '#7dd3fc' : '#fde047';
+      this.desktopUltSlot.cd.style.setProperty('--cd-deg', `${deg}deg`);
+      this.desktopUltSlot.cd.textContent = cdStr;
+      this.desktopUltSlot.root.dataset.tooltip = `★ 二轉奧義【${ult.name}】（耗魔 ${ult.mpCost} MP）｜${ult.description}｜左鍵點擊或按 R 施放`;
+
+      this.touchUltBtn.root.style.display = 'flex';
+      this.touchUltBtn.root.style.background = lowMp ? '#1e293b' : hex;
+      this.touchUltBtn.nameEl.textContent = ult.shortName;
+      this.touchUltBtn.cdEl.style.setProperty('--cd-deg', `${deg}deg`);
+      this.touchUltBtn.cdEl.textContent = cdStr;
+    } else {
+      this.desktopUltSlot.root.style.display = 'none';
+      this.touchUltBtn.root.style.display = 'none';
+    }
 
     const hpTotal = s.inventory.items.hp_potion + s.inventory.items.hp_potion_lg;
     const mpTotal = s.inventory.items.mp_potion + s.inventory.items.mp_potion_lg;

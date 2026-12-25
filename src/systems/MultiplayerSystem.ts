@@ -153,10 +153,10 @@ export class MultiplayerSystem {
     });
   }
 
-  /** 僅於名稱／公會／職業／等級／地圖／魔塔層數變更時寫入 presence/{uid}，節省免費額度 */
+  /** 僅於名稱／公會／職業／二轉／等級／地圖／魔塔層數變更時寫入 presence/{uid}，節省免費額度 */
   syncLocalPresence(info: Omit<OnlinePresencePlayer, 'uid' | 'updatedAt'>, force = false): void {
     this.latestPresence = { ...info };
-    const hash = `${info.name}|${info.guildTag ?? ''}|${info.guildColor ?? ''}|${info.classId}|${info.level}|${info.mapId}|${info.mapName}|${info.towerFloor ?? ''}`;
+    const hash = `${info.name}|${info.guildTag ?? ''}|${info.guildColor ?? ''}|${info.classId}|${info.advancedClassId ?? ''}|${info.level}|${info.mapId}|${info.mapName}|${info.towerFloor ?? ''}`;
     if (!force && hash === this.lastPresenceHash) return;
     this.lastPresenceHash = hash;
 
@@ -165,6 +165,7 @@ export class MultiplayerSystem {
     const payload: OnlinePresencePlayer = {
       ...info,
       uid: myUid,
+      advancedClassId: info.advancedClassId ?? null,
       guildTag: info.guildTag ?? null,
       guildColor: info.guildColor ?? null,
       towerFloor: info.towerFloor ?? null,
@@ -244,6 +245,7 @@ export class MultiplayerSystem {
       guildTag: typeof raw.guildTag === 'string' && raw.guildTag.trim() ? raw.guildTag.trim().slice(0, 4) : null,
       guildColor: typeof raw.guildColor === 'string' ? raw.guildColor : null,
       classId: (raw.classId as ClassId) ?? 'warrior',
+      advancedClassId: (raw.advancedClassId as import('../types/game').AdvancedClassId | null) ?? null,
       level: Math.max(1, Math.floor(Number(raw.level) || 1)),
       mapId: (raw.mapId as MapId) ?? 'dawn_town',
       mapName: typeof raw.mapName === 'string' && raw.mapName.trim() ? raw.mapName : '晨光鎮',
@@ -490,6 +492,7 @@ export class MultiplayerSystem {
         fullState.maxMp !== prev.maxMp ||
         fullState.level !== prev.level ||
         fullState.name !== prev.name ||
+        fullState.advancedClassId !== prev.advancedClassId ||
         fullState.guildTag !== prev.guildTag ||
         fullState.guildColor !== prev.guildColor;
       if (!changed) return;

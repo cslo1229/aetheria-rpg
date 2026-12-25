@@ -1,6 +1,6 @@
 import * as THREE from 'three';
 import { GEAR_CONFIGS } from '../config/gear';
-import { ClassId, GearId, GearSlot, Gender, MonsterId, NpcId } from '../types/game';
+import { AdvancedClassId, ClassId, GearId, GearSlot, Gender, MonsterId, NpcId } from '../types/game';
 import { getTerrainHeight, WORLD_SCALE } from './CoordUtils';
 import { disposeObject3D } from './DisposeUtils';
 import {
@@ -11,7 +11,7 @@ import {
 } from './ModelRegistry';
 
 export type CharacterModelKind =
-  | { type: 'player'; classId: ClassId; gender: Gender }
+  | { type: 'player'; classId: ClassId; gender: Gender; advancedClassId?: AdvancedClassId | null }
   | { type: 'npc'; npcId: NpcId }
   | { type: 'monster'; monsterId: MonsterId };
 
@@ -51,8 +51,9 @@ const _tmpQuat = new THREE.Quaternion();
  * 全 3D 關節奇幻角色模型（CharacterModel3D）：
  * - 5 大職業玩家支援 KayKit Adventurers .glb 外部模型非同步載入與骨架克隆（載入中或失敗優雅降級至程序化 3D 模型）
  * - 自動偵測 handslot.l / handslot.r 骨骼掛載職業武器，並為弓箭手實作拉弓射箭＋弓弦發光動畫
+ * - Lv.20 二轉 10 進階職業專屬 3D 頭飾／披風／肩甲／背飾／進階武器與地面旋轉魔法陣光環
  * - 動態披風與頭飾／披甲／飾品 3D 冰霜／烈焰發光外觀、祭司專屬聖光環
- * - 治療師／鐵匠／雜貨商 3D NPC
+ * - 治療師／鐵匠／雜貨商／轉職導師 3D NPC
  * - 全 11 種怪物與 3 大世界魔王（古墓骸骨魔王、寒冰魔龍、深淵炎龍）
  */
 export class CharacterModel3D {
@@ -80,14 +81,28 @@ export class CharacterModel3D {
 
   // 外部 .glb 角色模型、武器掛載與動畫控制
   private playerClassId: ClassId | null = null;
+  private playerGender: Gender = 'male';
+  private advancedClassId: AdvancedClassId | null = null;
+  private loadedModelUrl: string | null = null;
+  private loadSeq = 0;
   private proceduralPlayerChildren: THREE.Object3D[] = [];
   private externalModelGroup: THREE.Group | null = null;
   private priestFeetRing: THREE.Mesh | null = null;
   private femaleHairPivot: THREE.Group | null = null;
+  private baseWeaponNodes: THREE.Object3D[] = [];
+  private advancedVisualNodes: THREE.Object3D[] = [];
+  private advancedSpinners: THREE.Object3D[] = [];
+  private advancedAuraRing: THREE.Object3D | null = null;
   private bowStringTop: THREE.Mesh | null = null;
   private bowStringBottom: THREE.Mesh | null = null;
   private bowArrowMesh: THREE.Group | null = null;
   private bowStringMat: THREE.MeshStandardMaterial | null = null;
+  private baseBowRefs: {
+    top: THREE.Mesh | null;
+    bottom: THREE.Mesh | null;
+    arrow: THREE.Group | null;
+    mat: THREE.MeshStandardMaterial | null;
+  } = { top: null, bottom: null, arrow: null, mat: null };
   private mixer: THREE.AnimationMixer | null = null;
   private clipActions: Partial<Record<ClipSlot, THREE.AnimationAction>> = {};
   private activeClipSlot: ClipSlot | null = null;
@@ -109,10 +124,12 @@ export class CharacterModel3D {
     let shadowR = 0.78;
     if (kind.type === 'player') {
       this.playerClassId = kind.classId;
+      this.playerGender = kind.gender;
+      this.advancedClassId = kind.advancedClassId ?? null;
       this.baseHeight = 2.45;
       this.buildHumanoidPlayer(kind.classId, kind.gender);
       this.proceduralPlayerChildren = [...this.bodyGroup.children];
-      void this.loadExternalPlayerModel(kind.classId, kind.gender);
+      void this.loadExternalPlayerModel(kind.classId, kind.gender, this.advancedClassId);
     } else if (kind.type === 'npc') {
       this.baseHeight = 2.4;
       this.buildNpc(kind.npcId);
@@ -735,18 +752,20 @@ export class CharacterModel3D {
     }
     const isHealer = npcId === 'healer';
     const isMerchant = npcId === 'merchant';
+    const isMentor = npcId === 'class_mentor';
     this.buildBaseHumanoidSkeleton({
-      skinColor: isHealer || isMerchant ? 0xffe2c2 : 0xf1c29b,
-      tunicColor: isHealer ? 0x14b8a6 : isMerchant ? 0xe11d48 : 0x78350f,
-      trimColor: isHealer ? 0xfef08a : isMerchant ? 0xfacc15 : 0xf97316,
-      pantsColor: isHealer ? 0xf8fafc : isMerchant ? 0xfff1f2 : 0x292524,
-      bootColor: isHealer ? 0x0f766e : isMerchant ? 0x881337 : 0x1c1917,
+      skinColor: isHealer || isMerchant || isMentor ? 0xffe2c2 : 0xf1c29b,
+      tunicColor: isHealer ? 0x14b8a6 : isMerchant ? 0xe11d48 : isMentor ? 0xf8fafc : 0x78350f,
+      trimColor: isHealer ? 0xfef08a : isMerchant ? 0xfacc15 : isMentor ? 0xf59e0b : 0xf97316,
+      pantsColor: isHealer ? 0xf8fafc : isMerchant ? 0xfff1f2 : isMentor ? 0xfef3c7 : 0x292524,
+      bootColor: isHealer ? 0x0f766e : isMerchant ? 0x881337 : isMentor ? 0xb45309 : 0x1c1917,
       isFemale: isHealer || isMerchant,
     });
 
-    const hairMat = this.makeMat(isHealer ? 0xfbbf24 : isMerchant ? 0x7c2d12 : 0x3b2a1e, {
-      roughness: 0.65,
-    });
+    const hairMat = this.makeMat(
+      isHealer ? 0xfbbf24 : isMerchant ? 0x7c2d12 : isMentor ? 0xe2e8f0 : 0x3b2a1e,
+      { roughness: 0.65 },
+    );
     const hairCap = this.addMesh(
       this.headGroup!,
       new THREE.SphereGeometry(0.45, 14, 10, 0, Math.PI * 2, 0, Math.PI * 0.62),
@@ -757,7 +776,68 @@ export class CharacterModel3D {
     );
     hairCap.rotation.x = -0.18;
 
-    if (isHealer) {
+    if (isMentor) {
+      // 轉職導師 瑟蘭：聖金王冠＋白金披風＋浮空雙聖光環＋太陽權杖
+      const goldMat = this.makeMat(0xfacc15, {
+        emissive: 0xd97706,
+        emissiveIntensity: 0.45,
+        metalness: 0.78,
+        roughness: 0.22,
+      });
+      const holyMat = this.makeMat(0xfef08a, {
+        emissive: 0xfacc15,
+        emissiveIntensity: 1.15,
+        roughness: 0.2,
+      });
+      const crown = this.addMesh(this.headGroup!, new THREE.TorusGeometry(0.42, 0.055, 8, 18), goldMat, 0, 0.26, 0);
+      crown.rotation.x = Math.PI / 2;
+      this.haloMesh = this.addMesh(
+        this.headGroup!,
+        new THREE.TorusGeometry(0.44, 0.042, 8, 24),
+        holyMat,
+        0,
+        0.68,
+        0,
+        false,
+      );
+      this.haloMesh.rotation.x = Math.PI / 2;
+
+      // 聖金披風
+      const cape = this.addMesh(
+        this.bodyGroup,
+        new THREE.BoxGeometry(0.82, 0.96, 0.07),
+        this.makeMat(0xfef3c7, { roughness: 0.45 }),
+        0,
+        0.88,
+        -0.34,
+      );
+      cape.rotation.x = 0.14;
+
+      // 右手太陽聖杖
+      const staff = new THREE.Group();
+      staff.position.set(0, -0.42, 0.16);
+      staff.rotation.x = 0.18;
+      this.addMesh(staff, new THREE.CylinderGeometry(0.045, 0.052, 1.72, 8), goldMat, 0, 0.5, 0);
+      this.addMesh(staff, new THREE.TorusGeometry(0.22, 0.04, 8, 16), holyMat, 0, 1.4, 0, false);
+      this.addMesh(staff, new THREE.OctahedronGeometry(0.14, 0), holyMat, 0, 1.4, 0, false);
+      this.rightArmPivot!.add(staff);
+
+      // 腳底淡金旋轉聖陣
+      const feetGeo = new THREE.RingGeometry(0.72, 0.98, 28);
+      feetGeo.rotateX(-Math.PI / 2);
+      this.priestFeetRing = new THREE.Mesh(
+        feetGeo,
+        new THREE.MeshBasicMaterial({
+          color: 0xfde047,
+          transparent: true,
+          opacity: 0.65,
+          side: THREE.DoubleSide,
+          depthWrite: false,
+        }),
+      );
+      this.priestFeetRing.position.y = 0.06;
+      this.group.add(this.priestFeetRing);
+    } else if (isHealer) {
       this.addMesh(this.headGroup!, new THREE.CylinderGeometry(0.34, 0.46, 0.7, 10), hairMat, 0, -0.22, -0.2);
       this.haloMesh = this.addMesh(
         this.headGroup!,
@@ -1255,20 +1335,96 @@ export class CharacterModel3D {
     }
   }
 
-  private async loadExternalPlayerModel(classId: ClassId, gender: Gender): Promise<void> {
+  private resolvePlayerModelUrl(
+    classId: ClassId,
+    gender: Gender,
+    advancedClassId: AdvancedClassId | null,
+  ): string {
+    // 男狂戰士切用 Barbarian.glb（女狂戰士保留無鬍鬚 Knight.glb）
+    if (advancedClassId === 'berserker' && gender === 'male') {
+      return '/assets/models/Barbarian.glb';
+    }
+    // 暗影刺客切用 Rogue_Hooded.glb
+    if (advancedClassId === 'shadow_assassin') {
+      return '/assets/models/Rogue_Hooded.glb';
+    }
     // 女弓箭手改用無鬍鬚清秀臉孔的 Rogue.glb；男弓箭手維持 Ranger.glb
-    const url =
-      classId === 'archer' && gender === 'female'
-        ? '/assets/models/Rogue.glb'
-        : PLAYER_CLASS_MODELS[classId];
+    if (classId === 'archer' && gender === 'female') {
+      return '/assets/models/Rogue.glb';
+    }
+    return PLAYER_CLASS_MODELS[classId];
+  }
+
+  /**
+   * 切換／重置 Lv.20 二轉進階職業外觀：
+   * - 徹底移除舊分支的頭飾／披風／背飾／武器與地面光環並釋放 Three.js 資源
+   * - 若該分支需要切換基礎 .glb（如男狂戰士 Barbarian.glb），自動安全重建外部模型
+   * - 絕不修改 KayKit .glb 原始網格材質（維持 color = 0xffffff, emissive = 0x000000）
+   */
+  public applyAdvancedClassVisuals(advancedClassId: AdvancedClassId | null): void {
+    if (!this.playerClassId) return;
+    this.advancedClassId = advancedClassId;
+    const desiredUrl = this.resolvePlayerModelUrl(
+      this.playerClassId,
+      this.playerGender,
+      advancedClassId,
+    );
+
+    if (this.externalModelGroup && this.loadedModelUrl !== desiredUrl) {
+      void this.loadExternalPlayerModel(this.playerClassId, this.playerGender, advancedClassId);
+      return;
+    }
+
+    if (this.externalModelGroup && this.rigBones) {
+      this.mountAdvancedClassAccessories(advancedClassId);
+    }
+  }
+
+  private async loadExternalPlayerModel(
+    classId: ClassId,
+    gender: Gender,
+    advancedClassId: AdvancedClassId | null = null,
+  ): Promise<void> {
+    const seq = ++this.loadSeq;
+    const url = this.resolvePlayerModelUrl(classId, gender, advancedClassId);
     if (!url) return;
 
     try {
       const { scene: rawModel, animations } = await ModelRegistry.loadSkinnedModel(url);
-      if (this.disposed) {
+      if (this.disposed || seq !== this.loadSeq) {
         disposeObject3D(rawModel);
         return;
       }
+
+      // 若為重載（例如切換男狂戰士 Barbarian.glb），先妥善釋放舊外部模型與二轉配件
+      this.clearAdvancedClassAccessories();
+      if (this.mixer) {
+        this.mixer.stopAllAction();
+        this.mixer = null;
+        this.clipActions = {};
+        this.activeClipSlot = null;
+      }
+      if (this.externalModelGroup) {
+        const oldMats = new Set<THREE.Material>();
+        this.externalModelGroup.traverse((c) => {
+          const m = (c as THREE.Mesh).material;
+          if (!m) return;
+          if (Array.isArray(m)) m.forEach((x) => oldMats.add(x));
+          else oldMats.add(m);
+        });
+        this.managedMaterials = this.managedMaterials.filter((e) => !oldMats.has(e.mat));
+        this.bodyGroup.remove(this.externalModelGroup);
+        disposeObject3D(this.externalModelGroup);
+        this.externalModelGroup = null;
+      }
+      this.baseWeaponNodes = [];
+      this.femaleHairPivot = null;
+      this.bowStringTop = null;
+      this.bowStringBottom = null;
+      this.bowArrowMesh = null;
+      this.bowStringMat = null;
+      this.baseBowRefs = { top: null, bottom: null, arrow: null, mat: null };
+      this.loadedModelUrl = url;
 
       // 1. 計算原始 BoundingBox 並正規化高度至與現有角色一致，腳底精準貼齊 y = 0
       rawModel.updateMatrixWorld(true);
@@ -1363,14 +1519,24 @@ export class CharacterModel3D {
       this.rigBones = this.bindExternalRigBones(rawModel);
       this.attachGenderAccessories(classId, gender, this.rigBones, wrapper, targetHeight);
       await this.attachWeaponsToHandSlots(classId, this.rigBones);
-      if (this.disposed) {
-        disposeObject3D(wrapper);
+      if (this.disposed || seq !== this.loadSeq) {
         return;
+      }
+
+      // 保存基礎弓箭引用，並套用目前二轉職業 3D 專屬換裝外觀
+      this.baseBowRefs = {
+        top: this.bowStringTop,
+        bottom: this.bowStringBottom,
+        arrow: this.bowArrowMesh,
+        mat: this.bowStringMat,
+      };
+      if (this.advancedClassId) {
+        this.mountAdvancedClassAccessories(this.advancedClassId);
       }
 
       // 7. 合併角色內建與外部動作庫剪輯（如 Rig_Medium_CombatRanged.glb）；無內建剪輯時自動啟用骨骼動作與拉弓動畫
       const extraClips = await ModelRegistry.loadExtraAnimations(classId);
-      if (this.disposed) return;
+      if (this.disposed || seq !== this.loadSeq) return;
       const allClips = [...animations, ...extraClips];
       if (allClips.length > 0) {
         this.bindExternalAnimations(rawModel, allClips);
@@ -1686,8 +1852,11 @@ export class CharacterModel3D {
           }
         });
         slot.add(extWeapon);
+        this.baseWeaponNodes.push(extWeapon);
       } else {
-        slot.add(buildFallback());
+        const fallbackWeapon = buildFallback();
+        slot.add(fallbackWeapon);
+        this.baseWeaponNodes.push(fallbackWeapon);
       }
     };
 
@@ -1861,6 +2030,676 @@ export class CharacterModel3D {
     this.addMesh(scepter, new THREE.OctahedronGeometry(0.1, 0), holyMat, 0, 0, 1.2, false);
     scepter.rotation.x = 0.18;
     return scepter;
+  }
+
+  /** 徹底移除並釋放所有二轉 3D 頭飾／披風／背飾／進階武器與地面光環，還原基礎武器 */
+  private clearAdvancedClassAccessories(): void {
+    for (const node of this.advancedVisualNodes) {
+      node.parent?.remove(node);
+      disposeObject3D(node);
+    }
+    this.advancedVisualNodes = [];
+    this.advancedSpinners = [];
+
+    if (this.advancedAuraRing) {
+      this.advancedAuraRing.parent?.remove(this.advancedAuraRing);
+      disposeObject3D(this.advancedAuraRing);
+      this.advancedAuraRing = null;
+    }
+
+    for (const w of this.baseWeaponNodes) {
+      w.visible = true;
+    }
+    this.bowStringTop = this.baseBowRefs.top;
+    this.bowStringBottom = this.baseBowRefs.bottom;
+    this.bowArrowMesh = this.baseBowRefs.arrow;
+    this.bowStringMat = this.baseBowRefs.mat;
+  }
+
+  /** 獨立材質建立（不寫入 managedMaterials，方便切換二轉分支時完整釋放且絕不影響原 .glb 貼圖） */
+  private advMat(
+    color: number,
+    opts: { roughness?: number; metalness?: number; emissive?: number; emissiveIntensity?: number; opacity?: number } = {},
+  ): THREE.MeshStandardMaterial {
+    const opacity = opts.opacity ?? 1;
+    return new THREE.MeshStandardMaterial({
+      color,
+      roughness: opts.roughness ?? 0.42,
+      metalness: opts.metalness ?? 0.35,
+      emissive: new THREE.Color(opts.emissive ?? 0x000000),
+      emissiveIntensity: opts.emissiveIntensity ?? 0,
+      transparent: opacity < 1,
+      opacity,
+      side: opacity < 1 ? THREE.DoubleSide : THREE.FrontSide,
+    });
+  }
+
+  /** 建立腳底旋轉二轉魔法陣光環（掛載於 this.group 的 y = 0.05） */
+  private createAdvancedGroundAura(
+    primaryColor: number,
+    accentColor: number,
+    style: 'hexagram' | 'cross' | 'ring' | 'tri' | 'bubbles',
+  ): THREE.Group {
+    const aura = new THREE.Group();
+    aura.position.y = 0.055;
+
+    const outerGeo = new THREE.RingGeometry(0.76, 0.94, 32);
+    outerGeo.rotateX(-Math.PI / 2);
+    const outerMat = new THREE.MeshBasicMaterial({
+      color: primaryColor,
+      transparent: true,
+      opacity: 0.72,
+      side: THREE.DoubleSide,
+      depthWrite: false,
+    });
+    aura.add(new THREE.Mesh(outerGeo, outerMat));
+
+    const innerGeo = new THREE.RingGeometry(0.48, 0.56, 24);
+    innerGeo.rotateX(-Math.PI / 2);
+    const innerMat = new THREE.MeshBasicMaterial({
+      color: accentColor,
+      transparent: true,
+      opacity: 0.65,
+      side: THREE.DoubleSide,
+      depthWrite: false,
+    });
+    aura.add(new THREE.Mesh(innerGeo, innerMat));
+
+    if (style === 'hexagram') {
+      const triMat = new THREE.MeshBasicMaterial({
+        color: accentColor,
+        transparent: true,
+        opacity: 0.55,
+        side: THREE.DoubleSide,
+        depthWrite: false,
+      });
+      for (const rotY of [0, Math.PI]) {
+        const tri = new THREE.RingGeometry(0.55, 0.76, 3);
+        tri.rotateX(-Math.PI / 2);
+        const mesh = new THREE.Mesh(tri, triMat);
+        mesh.rotation.y = rotY;
+        aura.add(mesh);
+      }
+    } else if (style === 'cross') {
+      const barMat = new THREE.MeshBasicMaterial({
+        color: accentColor,
+        transparent: true,
+        opacity: 0.65,
+        side: THREE.DoubleSide,
+        depthWrite: false,
+      });
+      const b1 = new THREE.Mesh(new THREE.PlaneGeometry(1.56, 0.14), barMat);
+      b1.rotation.x = -Math.PI / 2;
+      const b2 = new THREE.Mesh(new THREE.PlaneGeometry(0.14, 1.56), barMat);
+      b2.rotation.x = -Math.PI / 2;
+      aura.add(b1, b2);
+    } else if (style === 'tri') {
+      const colors = [0x38bdf8, 0xf97316, 0xfacc15];
+      for (let i = 0; i < 3; i++) {
+        const a = (i / 3) * Math.PI * 2;
+        const dot = new THREE.Mesh(
+          new THREE.CircleGeometry(0.14, 12),
+          new THREE.MeshBasicMaterial({
+            color: colors[i],
+            transparent: true,
+            opacity: 0.85,
+            side: THREE.DoubleSide,
+            depthWrite: false,
+          }),
+        );
+        dot.rotation.x = -Math.PI / 2;
+        dot.position.set(Math.cos(a) * 0.74, 0.01, Math.sin(a) * 0.74);
+        aura.add(dot);
+      }
+    } else if (style === 'bubbles') {
+      const bMat = new THREE.MeshBasicMaterial({
+        color: accentColor,
+        transparent: true,
+        opacity: 0.78,
+        side: THREE.DoubleSide,
+        depthWrite: false,
+      });
+      for (let i = 0; i < 6; i++) {
+        const a = (i / 6) * Math.PI * 2;
+        const b = new THREE.Mesh(new THREE.CircleGeometry(0.09 + (i % 2) * 0.04, 10), bMat);
+        b.rotation.x = -Math.PI / 2;
+        b.position.set(Math.cos(a) * 0.68, 0.01, Math.sin(a) * 0.68);
+        aura.add(b);
+      }
+    }
+
+    this.group.add(aura);
+    this.advancedAuraRing = aura;
+    return aura;
+  }
+
+  /** 建立進階弓箭（同步綁定雙段 V 字形發光弓弦與搭弦光箭，保留完整拉弓射箭動畫） */
+  private buildAdvancedHandBow(opts: {
+    limbColor: number;
+    trimColor: number;
+    stringColor: number;
+    arrowColor: number;
+    compound: boolean;
+  }): THREE.Group {
+    const bow = new THREE.Group();
+    const limbMat = this.advMat(opts.limbColor, {
+      roughness: 0.3,
+      metalness: opts.compound ? 0.78 : 0.45,
+      emissive: opts.limbColor,
+      emissiveIntensity: 0.25,
+    });
+    const trimMat = this.advMat(opts.trimColor, {
+      roughness: 0.25,
+      metalness: 0.8,
+      emissive: opts.trimColor,
+      emissiveIntensity: 0.45,
+    });
+    const gripMat = this.advMat(0x1e293b, { roughness: 0.75 });
+
+    const arc = this.addMesh(bow, new THREE.TorusGeometry(0.8, 0.056, 8, 24, Math.PI * 0.98), limbMat, 0, -0.04, 0);
+    arc.rotation.y = Math.PI / 2;
+    arc.rotation.x = -Math.PI * 0.49;
+
+    const grip = this.addMesh(bow, new THREE.CylinderGeometry(0.068, 0.068, 0.28, 8), gripMat, 0, 0.74, 0);
+    grip.rotation.x = Math.PI / 2;
+
+    if (opts.compound) {
+      // 機械複合長弓：上下滑輪與瞄準星鏡
+      for (const sz of [-0.78, 0.78]) {
+        const wheel = this.addMesh(bow, new THREE.TorusGeometry(0.11, 0.032, 6, 12), trimMat, 0, -0.02, sz);
+        wheel.rotation.y = Math.PI / 2;
+      }
+      this.addMesh(bow, new THREE.OctahedronGeometry(0.09, 0), trimMat, 0, 0.84, 0.16, false);
+    } else {
+      // 精靈風旋長弓：上下羽刃弓梢
+      this.addMesh(bow, new THREE.ConeGeometry(0.09, 0.24, 5), trimMat, 0, -0.02, 0.82);
+      const tipB = this.addMesh(bow, new THREE.ConeGeometry(0.09, 0.24, 5), trimMat, 0, -0.02, -0.82);
+      tipB.rotation.x = Math.PI;
+    }
+
+    const stringMat = this.advMat(opts.stringColor, {
+      emissive: opts.stringColor,
+      emissiveIntensity: 1.2,
+      roughness: 0.18,
+    });
+    this.bowStringMat = stringMat;
+
+    const topGeo = new THREE.CylinderGeometry(0.02, 0.02, 0.78, 6);
+    topGeo.rotateX(Math.PI / 2);
+    topGeo.translate(0, 0, -0.39);
+    this.bowStringTop = this.addMesh(bow, topGeo, stringMat, 0, -0.04, 0.78, false);
+
+    const botGeo = new THREE.CylinderGeometry(0.02, 0.02, 0.78, 6);
+    botGeo.rotateX(Math.PI / 2);
+    botGeo.translate(0, 0, 0.39);
+    this.bowStringBottom = this.addMesh(bow, botGeo, stringMat, 0, -0.04, -0.78, false);
+
+    const arrow = new THREE.Group();
+    arrow.position.set(0, 0.34, 0);
+    this.addMesh(arrow, new THREE.CylinderGeometry(0.024, 0.024, 1.1, 6), trimMat, 0, 0, 0, false);
+    this.addMesh(
+      arrow,
+      new THREE.ConeGeometry(0.08, 0.24, 6),
+      this.advMat(opts.arrowColor, { emissive: opts.arrowColor, emissiveIntensity: 1.4 }),
+      0,
+      0.58,
+      0,
+      false,
+    );
+    this.bowArrowMesh = arrow;
+    bow.add(arrow);
+
+    bow.position.set(0, -0.66, 0);
+    return bow;
+  }
+
+  /** 依 10 個二轉職業掛載專屬頭飾／披風／肩甲／背飾／進階武器與地面光環 */
+  private mountAdvancedClassAccessories(advId: AdvancedClassId | null): void {
+    this.clearAdvancedClassAccessories();
+    if (!advId || !this.rigBones || !this.externalModelGroup) return;
+
+    const rig = this.rigBones;
+    const headHost = rig.head?.bone ?? this.externalModelGroup;
+    const onHead = Boolean(rig.head?.bone);
+    const chestHost = rig.chest?.bone ?? rig.spine?.bone ?? this.externalModelGroup;
+    const onChest = Boolean(rig.chest?.bone || rig.spine?.bone);
+    const handL = rig.handSlotL;
+    const handR = rig.handSlotR;
+
+    const mount = (parent: THREE.Object3D | null, node: THREE.Object3D): void => {
+      if (!parent) return;
+      parent.add(node);
+      this.advancedVisualNodes.push(node);
+    };
+
+    const hideBaseWeapons = (): void => {
+      for (const w of this.baseWeaponNodes) {
+        w.visible = false;
+      }
+    };
+
+    const headBaseY = onHead ? 0.56 : this.baseHeight * 0.84;
+    const chestBaseY = onChest ? 0.12 : this.baseHeight * 0.55;
+
+    if (advId === 'paladin') {
+      // 1. 聖殿騎士：白金寬大十字肩甲＋白色金邊長披風＋左手大型十字巨盾＋右手聖光長劍＋金色六芒星光環
+      const platMat = this.advMat(0xf8fafc, { metalness: 0.72, roughness: 0.24 });
+      const goldMat = this.advMat(0xfacc15, { metalness: 0.8, roughness: 0.22, emissive: 0xd97706, emissiveIntensity: 0.35 });
+      const holyMat = this.advMat(0xfef08a, { emissive: 0xfacc15, emissiveIntensity: 1.25, roughness: 0.18 });
+
+      const chestGroup = new THREE.Group();
+      chestGroup.position.set(0, chestBaseY, 0);
+      for (const sx of [-1, 1]) {
+        const p = this.addMesh(chestGroup, new THREE.BoxGeometry(0.32, 0.24, 0.36), platMat, sx * 0.44, 0.16, 0);
+        p.rotation.z = -sx * 0.22;
+        this.addMesh(p, new THREE.BoxGeometry(0.06, 0.18, 0.38), goldMat, 0, 0.04, 0);
+        this.addMesh(p, new THREE.BoxGeometry(0.22, 0.06, 0.38), goldMat, 0, 0.04, 0);
+      }
+      // 白色金邊長披風
+      const cape = this.addMesh(chestGroup, new THREE.BoxGeometry(0.84, 1.18, 0.06), platMat, 0, -0.46, -0.34);
+      cape.rotation.x = 0.16;
+      this.addMesh(cape, new THREE.BoxGeometry(0.88, 0.08, 0.07), goldMat, 0, -0.55, 0);
+      this.addMesh(cape, new THREE.BoxGeometry(0.12, 0.52, 0.07), goldMat, 0, 0.04, -0.01);
+      this.addMesh(cape, new THREE.BoxGeometry(0.36, 0.12, 0.07), goldMat, 0, 0.12, -0.01);
+      mount(chestHost, chestGroup);
+
+      hideBaseWeapons();
+      if (handL) {
+        const shield = new THREE.Group();
+        this.addMesh(shield, new THREE.BoxGeometry(0.76, 0.1, 1.04), goldMat, 0, 0.12, 0);
+        this.addMesh(shield, new THREE.BoxGeometry(0.64, 0.11, 0.9), platMat, 0, 0.14, 0);
+        this.addMesh(shield, new THREE.BoxGeometry(0.12, 0.13, 0.68), holyMat, 0, 0.16, 0, false);
+        this.addMesh(shield, new THREE.BoxGeometry(0.44, 0.13, 0.12), holyMat, 0, 0.16, 0.12, false);
+        mount(handL, shield);
+      }
+      if (handR) {
+        const sword = new THREE.Group();
+        const grip = this.addMesh(sword, new THREE.CylinderGeometry(0.045, 0.048, 0.26, 8), goldMat, 0, 0, 0);
+        grip.rotation.x = Math.PI / 2;
+        this.addMesh(sword, new THREE.BoxGeometry(0.42, 0.09, 0.08), goldMat, 0, 0, 0.16);
+        this.addMesh(sword, new THREE.BoxGeometry(0.14, 0.045, 1.12), holyMat, 0, 0, 0.74, false);
+        const tip = this.addMesh(sword, new THREE.ConeGeometry(0.095, 0.24, 4), holyMat, 0, 0, 1.38, false);
+        tip.rotation.x = Math.PI / 2;
+        sword.rotation.x = 0.2;
+        mount(handR, sword);
+      }
+      this.createAdvancedGroundAura(0xfacc15, 0xfef08a, 'hexagram');
+    } else if (advId === 'berserker') {
+      // 2. 狂戰士：暗黑雙角戰盔＋猩紅破邊戰披＋加粗鋸齒烈焰巨劍＋赤紅沸騰光環
+      const darkMat = this.advMat(0x1f2937, { metalness: 0.72, roughness: 0.34 });
+      const hornMat = this.advMat(0xe5e7eb, { roughness: 0.4 });
+      const crimsonMat = this.advMat(0x991b1b, { roughness: 0.62, emissive: 0x7f1d1d, emissiveIntensity: 0.28 });
+      const flameMat = this.advMat(0xf97316, { emissive: 0xef4444, emissiveIntensity: 1.35, roughness: 0.2 });
+
+      const headGroup = new THREE.Group();
+      headGroup.position.set(0, headBaseY, 0);
+      const band = this.addMesh(headGroup, new THREE.TorusGeometry(0.36, 0.065, 8, 16), darkMat, 0, 0.08, 0);
+      band.rotation.x = Math.PI / 2;
+      for (const sx of [-1, 1]) {
+        const horn = this.addMesh(headGroup, new THREE.ConeGeometry(0.09, 0.5, 7), hornMat, sx * 0.36, 0.28, 0.04);
+        horn.rotation.z = -sx * 0.58;
+        horn.rotation.x = 0.2;
+      }
+      mount(headHost, headGroup);
+
+      const chestGroup = new THREE.Group();
+      chestGroup.position.set(0, chestBaseY, 0);
+      const cape = this.addMesh(chestGroup, new THREE.BoxGeometry(0.86, 1.12, 0.06), crimsonMat, 0, -0.44, -0.34);
+      cape.rotation.x = 0.22;
+      for (const sx of [-0.28, 0, 0.28]) {
+        const tat = this.addMesh(cape, new THREE.ConeGeometry(0.14, 0.32, 4), crimsonMat, sx, -0.66, 0);
+        tat.rotation.x = Math.PI;
+      }
+      mount(chestHost, chestGroup);
+
+      hideBaseWeapons();
+      if (handR) {
+        const gs = new THREE.Group();
+        const grip = this.addMesh(gs, new THREE.CylinderGeometry(0.055, 0.055, 0.32, 8), darkMat, 0, 0, -0.02);
+        grip.rotation.x = Math.PI / 2;
+        this.addMesh(gs, new THREE.BoxGeometry(0.46, 0.1, 0.1), darkMat, 0, 0, 0.16);
+        this.addMesh(gs, new THREE.BoxGeometry(0.22, 0.06, 1.28), darkMat, 0, 0, 0.84);
+        this.addMesh(gs, new THREE.BoxGeometry(0.12, 0.072, 1.18), flameMat, 0, 0, 0.86, false);
+        for (let i = 0; i < 4; i++) {
+          this.addMesh(gs, new THREE.ConeGeometry(0.06, 0.16, 4), flameMat, 0.14, 0, 0.42 + i * 0.26, false).rotation.z = -Math.PI / 2;
+          this.addMesh(gs, new THREE.ConeGeometry(0.06, 0.16, 4), flameMat, -0.14, 0, 0.42 + i * 0.26, false).rotation.z = Math.PI / 2;
+        }
+        gs.rotation.x = 0.24;
+        mount(handR, gs);
+      }
+      this.createAdvancedGroundAura(0xef4444, 0xf97316, 'ring');
+    } else if (advId === 'venom_master') {
+      // 3. 劇毒大師：深綠瘟疫面罩飾件＋背後雙發光翠綠毒液罐＋雙手滴毒翠綠曲刃＋翠綠毒泡光環
+      const darkGreen = this.advMat(0x064e3b, { roughness: 0.5 });
+      const toxicMat = this.advMat(0x22c55e, { emissive: 0x16a34a, emissiveIntensity: 1.25, roughness: 0.2 });
+      const metalMat = this.advMat(0x1f2937, { metalness: 0.72, roughness: 0.3 });
+
+      const headGroup = new THREE.Group();
+      headGroup.position.set(0, headBaseY, 0);
+      const beak = this.addMesh(headGroup, new THREE.ConeGeometry(0.14, 0.34, 6), darkGreen, 0, -0.12, 0.36);
+      beak.rotation.x = Math.PI * 0.56;
+      for (const sx of [-0.14, 0.14]) {
+        this.addMesh(headGroup, new THREE.SphereGeometry(0.055, 8, 8), toxicMat, sx, -0.02, 0.32, false);
+      }
+      mount(headHost, headGroup);
+
+      const backGroup = new THREE.Group();
+      backGroup.position.set(0, chestBaseY, -0.32);
+      for (const sx of [-0.2, 0.2]) {
+        this.addMesh(backGroup, new THREE.CylinderGeometry(0.11, 0.11, 0.56, 10), toxicMat, sx, 0.04, 0, false);
+        this.addMesh(backGroup, new THREE.CylinderGeometry(0.12, 0.12, 0.08, 10), metalMat, sx, 0.32, 0);
+        this.addMesh(backGroup, new THREE.CylinderGeometry(0.12, 0.12, 0.08, 10), metalMat, sx, -0.24, 0);
+      }
+      mount(chestHost, backGroup);
+
+      hideBaseWeapons();
+      for (const [slot, side] of [
+        [handR, 1],
+        [handL, -1],
+      ] as const) {
+        if (!slot) continue;
+        const blade = new THREE.Group();
+        const grip = this.addMesh(blade, new THREE.CylinderGeometry(0.036, 0.036, 0.2, 7), metalMat, 0, 0, 0);
+        grip.rotation.x = Math.PI / 2;
+        const arc = this.addMesh(blade, new THREE.TorusGeometry(0.28, 0.045, 6, 14, Math.PI * 0.78), toxicMat, 0, 0.06, 0.34, false);
+        arc.rotation.y = Math.PI / 2;
+        blade.rotation.x = 0.3;
+        blade.rotation.z = side * 0.18;
+        mount(slot, blade);
+      }
+      this.createAdvancedGroundAura(0x10b981, 0x4ade80, 'bubbles');
+    } else if (advId === 'shadow_assassin') {
+      // 4. 暗影刺客：飄逸紫黑長圍巾＋暗影肩飾＋雙手幽紫弧形彎刃＋深紫殘影光環
+      const shadowCloth = this.advMat(0x2e1065, { roughness: 0.55, emissive: 0x4c1d95, emissiveIntensity: 0.3 });
+      const violetGlow = this.advMat(0xa855f7, { emissive: 0x9333ea, emissiveIntensity: 1.35, roughness: 0.2 });
+      const darkMetal = this.advMat(0x1e1b4b, { metalness: 0.8, roughness: 0.25 });
+
+      const chestGroup = new THREE.Group();
+      chestGroup.position.set(0, chestBaseY, 0);
+      const collar = this.addMesh(chestGroup, new THREE.TorusGeometry(0.32, 0.08, 8, 16), shadowCloth, 0, 0.28, 0);
+      collar.rotation.x = Math.PI / 2;
+      const scarf1 = this.addMesh(chestGroup, new THREE.BoxGeometry(0.24, 1.1, 0.05), shadowCloth, -0.1, -0.34, -0.36);
+      scarf1.rotation.x = 0.28;
+      scarf1.rotation.z = -0.12;
+      const scarf2 = this.addMesh(chestGroup, new THREE.BoxGeometry(0.18, 0.88, 0.05), violetGlow, 0.14, -0.24, -0.38, false);
+      scarf2.rotation.x = 0.34;
+      scarf2.rotation.z = 0.16;
+      for (const sx of [-1, 1]) {
+        const spike = this.addMesh(chestGroup, new THREE.ConeGeometry(0.12, 0.38, 5), darkMetal, sx * 0.44, 0.24, -0.02);
+        spike.rotation.z = -sx * 0.65;
+      }
+      mount(chestHost, chestGroup);
+
+      hideBaseWeapons();
+      for (const [slot, side] of [
+        [handR, 1],
+        [handL, -1],
+      ] as const) {
+        if (!slot) continue;
+        const blade = new THREE.Group();
+        const grip = this.addMesh(blade, new THREE.CylinderGeometry(0.036, 0.036, 0.2, 7), darkMetal, 0, 0, 0);
+        grip.rotation.x = Math.PI / 2;
+        const crescent = this.addMesh(blade, new THREE.TorusGeometry(0.34, 0.042, 6, 16, Math.PI * 0.85), violetGlow, 0, 0.04, 0.38, false);
+        crescent.rotation.y = Math.PI / 2;
+        blade.rotation.x = 0.32;
+        blade.rotation.z = side * 0.22;
+        mount(slot, blade);
+      }
+      this.createAdvancedGroundAura(0x7c3aed, 0xc084fc, 'ring');
+    } else if (advId === 'storm_ranger') {
+      // 5. 風暴遊俠：插羽青色遊俠帽＋背後半透明青色疾風小羽翼＋青光風旋精靈長弓＋旋轉氣流光環
+      const tealHat = this.advMat(0x0f766e, { roughness: 0.5 });
+      const windGlow = this.advMat(0x2dd4bf, { emissive: 0x14b8a6, emissiveIntensity: 1.1, opacity: 0.72 });
+      const featherMat = this.advMat(0x99f6e4, { emissive: 0x2dd4bf, emissiveIntensity: 0.7 });
+
+      const headGroup = new THREE.Group();
+      headGroup.position.set(0, headBaseY, 0);
+      this.addMesh(headGroup, new THREE.CylinderGeometry(0.48, 0.5, 0.06, 14), tealHat, 0, 0.14, 0);
+      const crown = this.addMesh(headGroup, new THREE.ConeGeometry(0.3, 0.42, 10), tealHat, 0, 0.36, -0.04);
+      crown.rotation.x = -0.22;
+      const feather = this.addMesh(headGroup, new THREE.ConeGeometry(0.06, 0.46, 5), featherMat, 0.26, 0.42, -0.02, false);
+      feather.rotation.z = -0.45;
+      mount(headHost, headGroup);
+
+      const wingGroup = new THREE.Group();
+      wingGroup.position.set(0, chestBaseY + 0.06, -0.32);
+      for (const sx of [-1, 1]) {
+        const w1 = this.addMesh(wingGroup, new THREE.BoxGeometry(0.68, 0.22, 0.04), windGlow, sx * 0.46, 0.16, -0.04, false);
+        w1.rotation.z = sx * 0.35;
+        w1.rotation.y = -sx * 0.32;
+        const w2 = this.addMesh(wingGroup, new THREE.BoxGeometry(0.52, 0.16, 0.04), windGlow, sx * 0.38, -0.08, -0.02, false);
+        w2.rotation.z = sx * 0.15;
+        w2.rotation.y = -sx * 0.28;
+      }
+      mount(chestHost, wingGroup);
+
+      hideBaseWeapons();
+      if (handL) {
+        mount(
+          handL,
+          this.buildAdvancedHandBow({
+            limbColor: 0x0d9488,
+            trimColor: 0x5eead4,
+            stringColor: 0x99f6e4,
+            arrowColor: 0x2dd4bf,
+            compound: false,
+          }),
+        );
+      }
+      this.createAdvancedGroundAura(0x14b8a6, 0x5eead4, 'ring');
+    } else if (advId === 'sharpshooter') {
+      // 6. 神射手：星藍鷹羽頭冠與單邊瞄準目鏡＋背後星藍能量箭袋＋大型機械星鋼複合長弓＋星藍準星光環
+      const steelMat = this.advMat(0x1d4ed8, { metalness: 0.78, roughness: 0.24 });
+      const starGlow = this.advMat(0x38bdf8, { emissive: 0x0ea5e9, emissiveIntensity: 1.3, roughness: 0.18 });
+      const goldMat = this.advMat(0xfacc15, { metalness: 0.78, roughness: 0.25 });
+
+      const headGroup = new THREE.Group();
+      headGroup.position.set(0, headBaseY, 0);
+      const circlet = this.addMesh(headGroup, new THREE.TorusGeometry(0.36, 0.045, 8, 16), steelMat, 0, 0.12, 0);
+      circlet.rotation.x = Math.PI / 2;
+      for (const sx of [-1, 1]) {
+        const plume = this.addMesh(headGroup, new THREE.ConeGeometry(0.06, 0.34, 5), starGlow, sx * 0.34, 0.24, 0, false);
+        plume.rotation.z = -sx * 0.4;
+      }
+      // 單邊星藍瞄準目鏡
+      this.addMesh(headGroup, new THREE.CylinderGeometry(0.11, 0.11, 0.06, 12), starGlow, 0.16, -0.02, 0.35, false).rotation.x = Math.PI / 2;
+      mount(headHost, headGroup);
+
+      const quiverGroup = new THREE.Group();
+      quiverGroup.position.set(-0.18, chestBaseY + 0.04, -0.32);
+      quiverGroup.rotation.z = 0.28;
+      this.addMesh(quiverGroup, new THREE.CylinderGeometry(0.14, 0.11, 0.74, 8), steelMat, 0, 0, 0);
+      for (const ox of [-0.05, 0, 0.05]) {
+        this.addMesh(quiverGroup, new THREE.ConeGeometry(0.045, 0.18, 5), starGlow, ox, 0.44, 0, false);
+      }
+      mount(chestHost, quiverGroup);
+
+      hideBaseWeapons();
+      if (handL) {
+        mount(
+          handL,
+          this.buildAdvancedHandBow({
+            limbColor: 0x1e40af,
+            trimColor: 0x38bdf8,
+            stringColor: 0x7dd3fc,
+            arrowColor: 0xfef08a,
+            compound: true,
+          }),
+        );
+      }
+      void goldMat;
+      this.createAdvancedGroundAura(0x0284c7, 0x38bdf8, 'cross');
+    } else if (advId === 'summoner') {
+      // 7. 召喚法師：彎角紫金符文王冠＋背後旋轉 2 顆紫金召喚法球＋嵌旋轉魔核的秘術圖騰法杖＋紫金召喚陣
+      const goldMat = this.advMat(0xf59e0b, { metalness: 0.8, roughness: 0.22 });
+      const runeMat = this.advMat(0xc084fc, { emissive: 0x9333ea, emissiveIntensity: 1.35, roughness: 0.18 });
+      const darkWood = this.advMat(0x3b0764, { roughness: 0.45 });
+
+      const headGroup = new THREE.Group();
+      headGroup.position.set(0, headBaseY, 0);
+      const crown = this.addMesh(headGroup, new THREE.TorusGeometry(0.36, 0.055, 8, 16), goldMat, 0, 0.14, 0);
+      crown.rotation.x = Math.PI / 2;
+      for (const sx of [-1, 1]) {
+        const horn = this.addMesh(headGroup, new THREE.ConeGeometry(0.07, 0.42, 6), goldMat, sx * 0.3, 0.32, 0.08);
+        horn.rotation.z = -sx * 0.42;
+      }
+      this.addMesh(headGroup, new THREE.OctahedronGeometry(0.11, 0), runeMat, 0, 0.34, 0.28, false);
+      mount(headHost, headGroup);
+
+      const orbSpinner = new THREE.Group();
+      orbSpinner.position.set(0, chestBaseY + 0.12, -0.44);
+      for (const sx of [-0.46, 0.46]) {
+        this.addMesh(orbSpinner, new THREE.OctahedronGeometry(0.15, 0), runeMat, sx, 0, 0, false);
+        const halo = this.addMesh(orbSpinner, new THREE.TorusGeometry(0.2, 0.025, 6, 14), goldMat, sx, 0, 0, false);
+        halo.rotation.x = Math.PI / 3;
+      }
+      this.advancedSpinners.push(orbSpinner);
+      mount(chestHost, orbSpinner);
+
+      hideBaseWeapons();
+      if (handR) {
+        const staff = new THREE.Group();
+        const shaft = this.addMesh(staff, new THREE.CylinderGeometry(0.048, 0.054, 1.72, 8), darkWood, 0, 0, 0.46);
+        shaft.rotation.x = Math.PI / 2;
+        const coreSpin = new THREE.Group();
+        coreSpin.position.set(0, 0, 1.38);
+        this.addMesh(coreSpin, new THREE.OctahedronGeometry(0.18, 0), runeMat, 0, 0, 0, false);
+        this.addMesh(coreSpin, new THREE.TorusGeometry(0.26, 0.032, 8, 16), goldMat, 0, 0, 0, false);
+        this.advancedSpinners.push(coreSpin);
+        staff.add(coreSpin);
+        staff.rotation.x = 0.18;
+        mount(handR, staff);
+      }
+      this.createAdvancedGroundAura(0x9333ea, 0xf59e0b, 'hexagram');
+    } else if (advId === 'archmage') {
+      // 8. 元素大魔導：高聳星辰尖頂大法師帽＋背後懸浮冰／火／雷三色寶石環＋巨大發光星辰權杖＋三色元素光環
+      const hatMat = this.advMat(0x1e3a8a, { roughness: 0.42, emissive: 0x1d4ed8, emissiveIntensity: 0.25 });
+      const goldMat = this.advMat(0xfacc15, { metalness: 0.78, roughness: 0.22 });
+      const starMat = this.advMat(0x93c5fd, { emissive: 0x38bdf8, emissiveIntensity: 1.35, roughness: 0.18 });
+
+      const headGroup = new THREE.Group();
+      headGroup.position.set(0, headBaseY, 0);
+      this.addMesh(headGroup, new THREE.CylinderGeometry(0.62, 0.64, 0.07, 16), hatMat, 0, 0.12, 0);
+      const cone = this.addMesh(headGroup, new THREE.ConeGeometry(0.34, 0.88, 12), hatMat, 0, 0.56, -0.06);
+      cone.rotation.x = -0.18;
+      this.addMesh(headGroup, new THREE.TorusGeometry(0.35, 0.042, 6, 16), goldMat, 0, 0.18, 0).rotation.x = Math.PI / 2;
+      mount(headHost, headGroup);
+
+      // 背後三色元素寶石環（冰藍／烈焰／雷金）
+      const elemRing = new THREE.Group();
+      elemRing.position.set(0, chestBaseY + 0.18, -0.44);
+      const elemColors = [0x38bdf8, 0xf97316, 0xfacc15];
+      for (let i = 0; i < 3; i++) {
+        const a = (i / 3) * Math.PI * 2;
+        const gMat = this.advMat(elemColors[i], { emissive: elemColors[i], emissiveIntensity: 1.35 });
+        this.addMesh(elemRing, new THREE.OctahedronGeometry(0.14, 0), gMat, Math.cos(a) * 0.42, Math.sin(a) * 0.42, 0, false);
+      }
+      this.advancedSpinners.push(elemRing);
+      mount(chestHost, elemRing);
+
+      hideBaseWeapons();
+      if (handR) {
+        const staff = new THREE.Group();
+        const shaft = this.addMesh(staff, new THREE.CylinderGeometry(0.048, 0.056, 1.78, 8), goldMat, 0, 0, 0.48);
+        shaft.rotation.x = Math.PI / 2;
+        this.addMesh(staff, new THREE.OctahedronGeometry(0.22, 0), starMat, 0, 0, 1.44, false);
+        const ring = this.addMesh(staff, new THREE.TorusGeometry(0.3, 0.036, 8, 16), goldMat, 0, 0, 1.44, false);
+        this.advancedSpinners.push(ring);
+        staff.rotation.x = 0.16;
+        mount(handR, staff);
+      }
+      this.createAdvancedGroundAura(0x3b82f6, 0x38bdf8, 'tri');
+    } else if (advId === 'high_priest') {
+      // 9. 大主教：白金高冠主教帽＋背後展開純白柔光天使雙翼＋發光太陽十字權杖＋暖白聖潔光環
+      const whiteMat = this.advMat(0xf8fafc, { roughness: 0.35, emissive: 0xfef3c7, emissiveIntensity: 0.35 });
+      const wingMat = this.advMat(0xffffff, { emissive: 0xfef08a, emissiveIntensity: 0.9, opacity: 0.88 });
+      const goldMat = this.advMat(0xfacc15, { metalness: 0.8, roughness: 0.2, emissive: 0xd97706, emissiveIntensity: 0.4 });
+
+      const headGroup = new THREE.Group();
+      headGroup.position.set(0, headBaseY, 0);
+      this.addMesh(headGroup, new THREE.CylinderGeometry(0.28, 0.34, 0.56, 10), whiteMat, 0, 0.36, 0);
+      this.addMesh(headGroup, new THREE.BoxGeometry(0.08, 0.34, 0.06), goldMat, 0, 0.4, 0.31);
+      this.addMesh(headGroup, new THREE.BoxGeometry(0.24, 0.08, 0.06), goldMat, 0, 0.44, 0.31);
+      mount(headHost, headGroup);
+
+      // 純白天使雙翼
+      const wings = new THREE.Group();
+      wings.position.set(0, chestBaseY + 0.12, -0.34);
+      for (const sx of [-1, 1]) {
+        const mainW = this.addMesh(wings, new THREE.BoxGeometry(0.86, 0.34, 0.05), wingMat, sx * 0.56, 0.2, -0.06, false);
+        mainW.rotation.z = sx * 0.42;
+        mainW.rotation.y = -sx * 0.34;
+        const subW = this.addMesh(wings, new THREE.BoxGeometry(0.68, 0.24, 0.05), wingMat, sx * 0.46, -0.06, -0.04, false);
+        subW.rotation.z = sx * 0.16;
+        subW.rotation.y = -sx * 0.28;
+        const lowW = this.addMesh(wings, new THREE.BoxGeometry(0.46, 0.18, 0.05), wingMat, sx * 0.34, -0.28, -0.02, false);
+        lowW.rotation.z = -sx * 0.12;
+        lowW.rotation.y = -sx * 0.24;
+      }
+      mount(chestHost, wings);
+
+      hideBaseWeapons();
+      if (handR) {
+        const scepter = new THREE.Group();
+        const shaft = this.addMesh(scepter, new THREE.CylinderGeometry(0.045, 0.05, 1.66, 8), goldMat, 0, 0, 0.44);
+        shaft.rotation.x = Math.PI / 2;
+        this.addMesh(scepter, new THREE.TorusGeometry(0.24, 0.04, 8, 16), wingMat, 0, 0, 1.34, false);
+        this.addMesh(scepter, new THREE.BoxGeometry(0.08, 0.06, 0.42), wingMat, 0, 0, 1.34, false);
+        this.addMesh(scepter, new THREE.BoxGeometry(0.32, 0.06, 0.08), wingMat, 0, 0, 1.34, false);
+        scepter.rotation.x = 0.16;
+        mount(handR, scepter);
+      }
+      this.createAdvancedGroundAura(0xfef08a, 0xffffff, 'ring');
+    } else if (advId === 'inquisitor') {
+      // 10. 聖光審判官：金邊十字頭環＋緋紅金邊審判披風＋背後懸浮 3 枚微型金色光槍＋長柄聖光槍＋金紅十字光環
+      const crimsonMat = this.advMat(0x991b1b, { roughness: 0.5 });
+      const goldMat = this.advMat(0xf59e0b, { metalness: 0.82, roughness: 0.22, emissive: 0xd97706, emissiveIntensity: 0.4 });
+      const spearGlow = this.advMat(0xfef08a, { emissive: 0xf97316, emissiveIntensity: 1.3, roughness: 0.18 });
+
+      const headGroup = new THREE.Group();
+      headGroup.position.set(0, headBaseY, 0);
+      this.addMesh(headGroup, new THREE.TorusGeometry(0.37, 0.045, 8, 16), goldMat, 0, 0.12, 0).rotation.x = Math.PI / 2;
+      this.addMesh(headGroup, new THREE.BoxGeometry(0.07, 0.28, 0.05), spearGlow, 0, 0.24, 0.34, false);
+      this.addMesh(headGroup, new THREE.BoxGeometry(0.2, 0.07, 0.05), spearGlow, 0, 0.28, 0.34, false);
+      mount(headHost, headGroup);
+
+      const chestGroup = new THREE.Group();
+      chestGroup.position.set(0, chestBaseY, 0);
+      const cape = this.addMesh(chestGroup, new THREE.BoxGeometry(0.84, 1.14, 0.06), crimsonMat, 0, -0.44, -0.34);
+      cape.rotation.x = 0.18;
+      this.addMesh(cape, new THREE.BoxGeometry(0.88, 0.08, 0.07), goldMat, 0, -0.54, 0);
+
+      // 背後懸浮 3 枚微型金色光槍
+      const miniSpears = new THREE.Group();
+      miniSpears.position.set(0, 0.28, -0.46);
+      for (const [ox, oy, rz] of [
+        [-0.42, 0.08, 0.26],
+        [0, 0.24, 0],
+        [0.42, 0.08, -0.26],
+      ] as const) {
+        const sp = new THREE.Group();
+        sp.position.set(ox, oy, 0);
+        sp.rotation.z = rz;
+        this.addMesh(sp, new THREE.CylinderGeometry(0.025, 0.025, 0.68, 6), goldMat, 0, 0, 0, false);
+        this.addMesh(sp, new THREE.ConeGeometry(0.065, 0.22, 4), spearGlow, 0, 0.42, 0, false);
+        miniSpears.add(sp);
+      }
+      chestGroup.add(miniSpears);
+      mount(chestHost, chestGroup);
+
+      hideBaseWeapons();
+      if (handR) {
+        const halberd = new THREE.Group();
+        const shaft = this.addMesh(halberd, new THREE.CylinderGeometry(0.042, 0.048, 2.05, 8), goldMat, 0, 0, 0.56);
+        shaft.rotation.x = Math.PI / 2;
+        const tip = this.addMesh(halberd, new THREE.ConeGeometry(0.11, 0.48, 4), spearGlow, 0, 0, 1.76, false);
+        tip.rotation.x = Math.PI / 2;
+        this.addMesh(halberd, new THREE.BoxGeometry(0.32, 0.05, 0.1), goldMat, 0, 0, 1.48);
+        halberd.rotation.x = 0.16;
+        mount(handR, halberd);
+      }
+      this.createAdvancedGroundAura(0xdc2626, 0xfacc15, 'cross');
+    }
   }
 
   private bindExternalAnimations(
@@ -2222,6 +3061,12 @@ export class CharacterModel3D {
       if (this.priestFeetRing) {
         this.priestFeetRing.rotation.z += dt * 1.2;
       }
+      if (this.advancedAuraRing) {
+        this.advancedAuraRing.rotation.y += dt * 1.15;
+      }
+      for (const sp of this.advancedSpinners) {
+        sp.rotation.z += dt * 2.1;
+      }
       if (this.bossAuraRing) {
         this.bossAuraRing.rotation.z -= dt * 1.6;
       }
@@ -2292,6 +3137,9 @@ export class CharacterModel3D {
         this.haloMesh.position.y = 0.64 + Math.sin(this.idleTime * 4) * 0.05;
         this.haloMesh.rotation.z += dt * 1.8;
       }
+      if (this.priestFeetRing) {
+        this.priestFeetRing.rotation.z += dt * 1.2;
+      }
       if (this.bossAuraRing) {
         this.bossAuraRing.rotation.z -= dt * 1.6;
       }
@@ -2311,6 +3159,7 @@ export class CharacterModel3D {
 
   dispose(): void {
     this.disposed = true;
+    this.clearAdvancedClassAccessories();
     if (this.mixer) {
       this.mixer.stopAllAction();
       this.mixer = null;

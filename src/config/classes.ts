@@ -1,5 +1,8 @@
 import { TEXTURE_KEYS } from '../assets/AssetManifest';
-import { ClassConfig, ClassId, Gender } from '../types/game';
+import { AdvancedClassConfig, AdvancedClassId, ClassConfig, ClassId, Gender } from '../types/game';
+
+export const ADVANCED_PROMOTE_LEVEL = 20;
+export const ADVANCED_RESET_COST = 2000;
 
 export const CLASS_CONFIGS: Record<ClassId, ClassConfig> = {
   warrior: {
@@ -114,6 +117,216 @@ export const CLASS_CONFIGS: Record<ClassId, ClassConfig> = {
     signatureSkillSummary: '聖光彈 / 治癒之光 / 神聖祝福 / 神聖新星 / 天界審判',
   },
 };
+
+export const ADVANCED_CLASS_CONFIGS: Record<AdvancedClassId, AdvancedClassConfig> = {
+  paladin: {
+    id: 'paladin',
+    baseClassId: 'warrior',
+    name: '聖殿騎士',
+    englishName: 'Paladin',
+    roleLabel: '聖盾鐵壁・團隊守護',
+    accentColor: 0xfbbf24,
+    accentHex: '#f59e0b',
+    passiveTitle: '聖盾庇護',
+    passiveDesc: '受到傷害 -20%，所有技能附帶嘲諷吸怪仇恨。',
+    ultimateId: 'ult_paladin',
+    ultimateName: '聖盾領域',
+    ultimateShortName: '聖盾',
+    ultimateDesc: '展開金色巨盾光幕，為自己與同隊隊友附加 5 秒厚護盾與 35% 減傷，並震傷周圍敵人。',
+    ultimateMpCost: 34,
+    ultimateCooldownMs: 14000,
+    visualSummary: '白金寬大十字肩甲＋白色金邊長披風＋發光十字巨盾＋聖光長劍＋金色六芒星光環',
+  },
+  berserker: {
+    id: 'berserker',
+    baseClassId: 'warrior',
+    name: '狂戰士',
+    englishName: 'Berserker',
+    roleLabel: '嗜血狂暴・殘血爆發',
+    accentColor: 0xef4444,
+    accentHex: '#dc2626',
+    passiveTitle: '血怒沸騰',
+    passiveDesc: '血量愈低物攻與攻速愈高（最高 +35%），普攻自帶 6% 吸血。',
+    ultimateId: 'ult_berserker',
+    ultimateName: '血怒狂斬',
+    ultimateShortName: '血斬',
+    ultimateDesc: '高速揮砍周圍敵人 6 段，造成高額出血爆發並回復自身血量。',
+    ultimateMpCost: 32,
+    ultimateCooldownMs: 13000,
+    visualSummary: '暗黑雙角戰盔＋猩紅破邊戰披＋烈焰鋸齒巨劍＋赤紅沸騰地面光環',
+  },
+  venom_master: {
+    id: 'venom_master',
+    baseClassId: 'thief',
+    name: '劇毒大師',
+    englishName: 'Venom Master',
+    roleLabel: '疊毒擴散・毒爆清場',
+    accentColor: 0x22c55e,
+    accentHex: '#16a34a',
+    passiveTitle: '劇毒瘟疫',
+    passiveDesc: '所有攻擊 45% 機率疊加劇毒，中毒怪物死亡時觸發範圍毒爆。',
+    ultimateId: 'ult_venom',
+    ultimateName: '萬毒領域',
+    ultimateShortName: '萬毒',
+    ultimateDesc: '召喚劇毒沼澤領域持續腐蝕並大幅緩速範圍敵人 5 秒。',
+    ultimateMpCost: 30,
+    ultimateCooldownMs: 14000,
+    visualSummary: '深綠瘟疫面罩飾件＋背後雙發光翠綠毒液罐＋滴毒翠綠曲刃＋翠綠毒泡光環',
+  },
+  shadow_assassin: {
+    id: 'shadow_assassin',
+    baseClassId: 'thief',
+    name: '暗影刺客',
+    englishName: 'Shadow Assassin',
+    roleLabel: '必爆瞬殺・極致暴傷',
+    accentColor: 0xa855f7,
+    accentHex: '#9333ea',
+    passiveTitle: '影舞致命',
+    passiveDesc: '暴擊傷害 +35%，「暗影步」冷卻時間減半。',
+    ultimateId: 'ult_shadow',
+    ultimateName: '影分身絕殺',
+    ultimateShortName: '影殺',
+    ultimateDesc: '召喚暗影殘影同步閃襲附近目標，發動 4 段必爆高速連斬。',
+    ultimateMpCost: 32,
+    ultimateCooldownMs: 13000,
+    visualSummary: '飄逸紫黑長圍巾＋暗影肩飾＋雙手幽紫弧形彎刃＋深紫殘影地面光環',
+  },
+  storm_ranger: {
+    id: 'storm_ranger',
+    baseClassId: 'archer',
+    name: '風暴遊俠',
+    englishName: 'Storm Ranger',
+    roleLabel: '疾風走射・彈幕追蹤',
+    accentColor: 0x06b6d4,
+    accentHex: '#0891b2',
+    passiveTitle: '疾風箭舞',
+    passiveDesc: '移動速度 +15%，「多重箭」額外 +2 支箭矢。',
+    ultimateId: 'ult_storm',
+    ultimateName: '疾風追蹤箭陣',
+    ultimateShortName: '追蹤',
+    ultimateDesc: '連續射出 7 枚自動追蹤附近敵人的青色風箭，高速收割全場。',
+    ultimateMpCost: 32,
+    ultimateCooldownMs: 13000,
+    visualSummary: '插羽青色遊俠帽＋半透明青色疾風小羽翼＋青光風旋精靈長弓＋氣流地面光環',
+  },
+  sharpshooter: {
+    id: 'sharpshooter',
+    baseClassId: 'archer',
+    name: '神射手',
+    englishName: 'Sharpshooter',
+    roleLabel: '超遠狙殺・破甲貫穿',
+    accentColor: 0x38bdf8,
+    accentHex: '#0284c7',
+    passiveTitle: '星眼穿甲',
+    passiveDesc: '射程 +20%、暴擊率 +12%，且攻擊無視目標 20% 防禦。',
+    ultimateId: 'ult_sharp',
+    ultimateName: '貫星一擊',
+    ultimateShortName: '貫星',
+    ultimateDesc: '射出超長距離星藍穿透光箭，無視防禦並對 Boss 額外增傷 40%。',
+    ultimateMpCost: 34,
+    ultimateCooldownMs: 13500,
+    visualSummary: '星藍鷹羽頭冠與單邊瞄準目鏡＋星藍能量箭袋＋機械星鋼複合長弓＋星藍準星光環',
+  },
+  summoner: {
+    id: 'summoner',
+    baseClassId: 'wizard',
+    name: '召喚法師',
+    englishName: 'Summoner',
+    roleLabel: '精靈協戰・炎魔降臨',
+    accentColor: 0xc084fc,
+    accentHex: '#9333ea',
+    passiveTitle: '奧術契約',
+    passiveDesc: '戰鬥時自動召喚並維持最多 2 隻 3D 奧術精靈自動協戰與分擔仇恨。',
+    ultimateId: 'ult_summoner',
+    ultimateName: '召喚炎魔領主',
+    ultimateShortName: '炎魔',
+    ultimateDesc: '召喚巨型 3D 炎魔領主持續 15 秒，自動追擊並噴發範圍烈焰。',
+    ultimateMpCost: 42,
+    ultimateCooldownMs: 18000,
+    visualSummary: '彎角紫金符文王冠＋背後旋轉 2 顆紫金召喚法球＋魔核秘術圖騰法杖＋紫金召喚陣',
+  },
+  archmage: {
+    id: 'archmage',
+    baseClassId: 'wizard',
+    name: '元素大魔導',
+    englishName: 'Archmage',
+    roleLabel: '超大範圍・毀滅元素',
+    accentColor: 0x6366f1,
+    accentHex: '#4f46e5',
+    passiveTitle: '元素共鳴',
+    passiveDesc: '所有魔法範圍 +25%，施法有 20% 機率不消耗 MP。',
+    ultimateId: 'ult_archmage',
+    ultimateName: '終焉雙重隕石',
+    ultimateShortName: '雙隕',
+    ultimateDesc: '連續砸落兩波超大範圍元素隕石與震屏轟炸，附加長時間烈焰燃燒。',
+    ultimateMpCost: 44,
+    ultimateCooldownMs: 16000,
+    visualSummary: '星辰尖頂大法師帽＋背後冰火雷三色元素寶石環＋發光星辰權杖＋三色元素光環',
+  },
+  high_priest: {
+    id: 'high_priest',
+    baseClassId: 'priest',
+    name: '大主教',
+    englishName: 'High Priest',
+    roleLabel: '極致聖癒・團隊奇蹟',
+    accentColor: 0xfef08a,
+    accentHex: '#ca8a04',
+    passiveTitle: '溢光聖護',
+    passiveDesc: '所有治療效果 +40%，治療溢出部分轉為 4 秒聖光護盾。',
+    ultimateId: 'ult_high_priest',
+    ultimateName: '聖光奇蹟',
+    ultimateShortName: '奇蹟',
+    ultimateDesc: '瞬間回復自身與同圖同隊隊友 70% HP 與 40% MP，並清除所有負面狀態。',
+    ultimateMpCost: 36,
+    ultimateCooldownMs: 16000,
+    visualSummary: '白金高冠主教帽＋純白柔光天使雙翼＋發光太陽十字權杖＋暖白聖潔地面光環',
+  },
+  inquisitor: {
+    id: 'inquisitor',
+    baseClassId: 'priest',
+    name: '聖光審判官',
+    englishName: 'Inquisitor',
+    roleLabel: '全族增傷・天罰審判',
+    accentColor: 0xf97316,
+    accentHex: '#ea580c',
+    passiveTitle: '萬象審判',
+    passiveDesc: '神聖技能對所有種族皆享 +35% 額外傷害（不再限於不死族）。',
+    ultimateId: 'ult_inquisitor',
+    ultimateName: '天罰光槍陣',
+    ultimateShortName: '光槍',
+    ultimateDesc: '在前方區域連續降下 5 道巨型聖光長槍轟炸敵人並削弱其攻擊。',
+    ultimateMpCost: 38,
+    ultimateCooldownMs: 14500,
+    visualSummary: '金邊十字頭環＋緋紅金邊審判披風＋背後懸浮 3 枚金色光槍＋長柄聖光槍＋金紅光環',
+  },
+};
+
+export const ADVANCED_CLASSES_BY_BASE: Record<ClassId, [AdvancedClassConfig, AdvancedClassConfig]> = {
+  warrior: [ADVANCED_CLASS_CONFIGS.paladin, ADVANCED_CLASS_CONFIGS.berserker],
+  thief: [ADVANCED_CLASS_CONFIGS.venom_master, ADVANCED_CLASS_CONFIGS.shadow_assassin],
+  archer: [ADVANCED_CLASS_CONFIGS.storm_ranger, ADVANCED_CLASS_CONFIGS.sharpshooter],
+  wizard: [ADVANCED_CLASS_CONFIGS.summoner, ADVANCED_CLASS_CONFIGS.archmage],
+  priest: [ADVANCED_CLASS_CONFIGS.high_priest, ADVANCED_CLASS_CONFIGS.inquisitor],
+};
+
+export function isAdvancedClassForBase(
+  baseClassId: ClassId,
+  advId: unknown,
+): advId is AdvancedClassId {
+  if (typeof advId !== 'string') return false;
+  const cfg = (ADVANCED_CLASS_CONFIGS as Record<string, AdvancedClassConfig | undefined>)[advId];
+  return Boolean(cfg && cfg.baseClassId === baseClassId);
+}
+
+export function getDisplayClassName(
+  classId: ClassId,
+  advancedClassId?: AdvancedClassId | null,
+): string {
+  if (advancedClassId && ADVANCED_CLASS_CONFIGS[advancedClassId]) {
+    return ADVANCED_CLASS_CONFIGS[advancedClassId].name;
+  }
+  return CLASS_CONFIGS[classId]?.name ?? classId;
+}
 
 export const CLASS_LIST: ClassConfig[] = [
   CLASS_CONFIGS.warrior,

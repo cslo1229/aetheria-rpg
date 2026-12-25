@@ -1,17 +1,18 @@
 import * as THREE from 'three';
 import { CharacterModel3D } from '../engine3d/CharacterModel3D';
 import { wrapAngle } from '../engine3d/CoordUtils';
-import { ClassId, GearId, GearSlot, Gender, NetworkPlayerState } from '../types/game';
+import { AdvancedClassId, ClassId, GearId, GearSlot, Gender, NetworkPlayerState } from '../types/game';
 
 /**
  * 遠端同圖玩家 3D 實體（RemotePlayer3D）：
- * - 直接重用 CharacterModel3D 渲染 5 職業 × 男女 3D 關節模型、披風與高階防具發光外觀
+ * - 直接重用 CharacterModel3D 渲染 5 職業 × 男女 × 二轉 10 進階職業 3D 模型、披風與防具發光外觀
  * - 以平滑位置與朝向插值（Lerp）驅動步態與揮武動畫，避免網路同步出現瞬移感
  */
 export class RemotePlayer3D {
   public readonly uid: string;
   public name: string;
   public classId: ClassId;
+  public advancedClassId: AdvancedClassId | null = null;
   public gender: Gender;
   public level: number;
   public hp: number;
@@ -42,6 +43,7 @@ export class RemotePlayer3D {
     this.uid = initial.uid;
     this.name = initial.name;
     this.classId = initial.classId;
+    this.advancedClassId = initial.advancedClassId ?? null;
     this.gender = initial.gender;
     this.level = initial.level;
     this.hp = initial.hp;
@@ -76,7 +78,7 @@ export class RemotePlayer3D {
     );
     this.allyRing.position.y = 0.06;
 
-    this.model = this.createModel(this.classId, this.gender);
+    this.model = this.createModel(this.classId, this.gender, this.advancedClassId);
     this.applyGearIfNeeded(this.equippedGear);
     this.model.syncTransform(this.x, this.y, this.facingAngle, 16);
   }
@@ -89,11 +91,16 @@ export class RemotePlayer3D {
     mat.opacity = isParty ? 0.72 : 0.45;
   }
 
-  private createModel(classId: ClassId, gender: Gender): CharacterModel3D {
+  private createModel(
+    classId: ClassId,
+    gender: Gender,
+    advancedClassId: AdvancedClassId | null,
+  ): CharacterModel3D {
     const m = new CharacterModel3D({
       type: 'player',
       classId,
       gender,
+      advancedClassId,
     });
     m.group.add(this.allyRing);
     this.scene.add(m.group);
@@ -131,15 +138,20 @@ export class RemotePlayer3D {
       armor: state.equippedGear?.armor ?? null,
       accessory: state.equippedGear?.accessory ?? null,
     };
+    const nextAdv: AdvancedClassId | null = state.advancedClassId ?? null;
 
     if (state.classId !== this.classId || state.gender !== this.gender) {
       this.classId = state.classId;
       this.gender = state.gender;
+      this.advancedClassId = nextAdv;
       this.model.group.remove(this.allyRing);
       this.scene.remove(this.model.group);
       this.model.dispose();
       this.lastGearKey = '';
-      this.model = this.createModel(this.classId, this.gender);
+      this.model = this.createModel(this.classId, this.gender, this.advancedClassId);
+    } else if (nextAdv !== this.advancedClassId) {
+      this.advancedClassId = nextAdv;
+      this.model.applyAdvancedClassVisuals(nextAdv);
     }
 
     this.equippedGear = nextGear;
