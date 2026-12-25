@@ -1818,47 +1818,67 @@ export class CharacterModel3D {
   }
 
   private bindExternalRigBones(root: THREE.Object3D): ExternalRigBindings {
-    const byName = new Map<string, THREE.Object3D>();
-    const allNamed: Array<{ lower: string; obj: THREE.Object3D }> = [];
+    const bonesByName = new Map<string, THREE.Object3D>();
+    const allByName = new Map<string, THREE.Object3D>();
+    const boneList: Array<{ lower: string; obj: THREE.Object3D }> = [];
+    const allList: Array<{ lower: string; obj: THREE.Object3D }> = [];
+
     root.traverse((obj) => {
-      if (obj.name) {
-        const lower = obj.name.toLowerCase();
-        byName.set(lower, obj);
-        allNamed.push({ lower, obj });
+      if (!obj.name) return;
+      const lower = obj.name.toLowerCase();
+      allByName.set(lower, obj);
+      allList.push({ lower, obj });
+      if ((obj as THREE.Bone).isBone) {
+        bonesByName.set(lower, obj);
+        boneList.push({ lower, obj });
       }
     });
-    const grab = (exactNames: string[], fuzzyPattern?: RegExp): RigBoneBinding | null => {
+
+    // Three.js GLTFLoader 會透過 PropertyBinding.sanitizeNodeName() 移除節點名稱中的點號（例如 upperarm.l → upperarml、handslot.l → handslotl）
+    const findNode = (exactNames: string[], fuzzyPattern?: RegExp): THREE.Object3D | null => {
       for (const name of exactNames) {
-        const hit = byName.get(name);
-        if (hit) return { bone: hit, baseQuat: hit.quaternion.clone() };
+        const boneHit = bonesByName.get(name);
+        if (boneHit) return boneHit;
       }
       if (fuzzyPattern) {
-        const fuzzy = allNamed.find((e) => fuzzyPattern.test(e.lower));
-        if (fuzzy) return { bone: fuzzy.obj, baseQuat: fuzzy.obj.quaternion.clone() };
+        const fuzzyBone = boneList.find((e) => fuzzyPattern.test(e.lower));
+        if (fuzzyBone) return fuzzyBone.obj;
+      }
+      for (const name of exactNames) {
+        const anyHit = allByName.get(name);
+        if (anyHit) return anyHit;
+      }
+      if (fuzzyPattern) {
+        const fuzzyAny = allList.find((e) => fuzzyPattern.test(e.lower) && !(e.obj as THREE.Mesh).isMesh);
+        if (fuzzyAny) return fuzzyAny.obj;
       }
       return null;
     };
-    const handSlotL =
-      byName.get('handslot.l') ??
-      byName.get('hand.l') ??
-      allNamed.find((e) => /hand.*(\.l|_l|left)/i.test(e.lower))?.obj ??
-      null;
-    const handSlotR =
-      byName.get('handslot.r') ??
-      byName.get('hand.r') ??
-      allNamed.find((e) => /hand.*(\.r|_r|right)/i.test(e.lower))?.obj ??
-      null;
+
+    const grab = (exactNames: string[], fuzzyPattern?: RegExp): RigBoneBinding | null => {
+      const bone = findNode(exactNames, fuzzyPattern);
+      return bone ? { bone, baseQuat: bone.quaternion.clone() } : null;
+    };
+
+    const handSlotL = findNode(
+      ['handslotl', 'handslot.l', 'handl', 'hand.l'],
+      /handslot.*(\.l|_l|left|l)$|hand(\.l|_l|left|l)$/i,
+    );
+    const handSlotR = findNode(
+      ['handslotr', 'handslot.r', 'handr', 'hand.r'],
+      /handslot.*(\.r|_r|right|r)$|hand(\.r|_r|right|r)$/i,
+    );
 
     return {
-      upperLegL: grab(['upperleg.l', 'thigh.l'], /(upperleg|thigh|leg).*(\.l|_l|left)/i),
-      upperLegR: grab(['upperleg.r', 'thigh.r'], /(upperleg|thigh|leg).*(\.r|_r|right)/i),
-      upperArmL: grab(['upperarm.l', 'shoulder.l'], /(upperarm|shoulder|arm).*(\.l|_l|left)/i),
-      upperArmR: grab(['upperarm.r', 'shoulder.r'], /(upperarm|shoulder|arm).*(\.r|_r|right)/i),
-      lowerArmL: grab(['lowerarm.l', 'forearm.l'], /(lowerarm|forearm).*(\.l|_l|left)/i),
-      lowerArmR: grab(['lowerarm.r', 'forearm.r'], /(lowerarm|forearm).*(\.r|_r|right)/i),
-      spine: grab(['spine', 'torso'], /^(spine|torso)/i),
-      chest: grab(['chest', 'upperchest'], /chest/i),
-      head: grab(['head'], /^head/i),
+      upperLegL: grab(['upperlegl', 'upperleg.l', 'thighl', 'thigh.l'], /(upperleg|thigh).*(\.l|_l|left|l)$/i),
+      upperLegR: grab(['upperlegr', 'upperleg.r', 'thighr', 'thigh.r'], /(upperleg|thigh).*(\.r|_r|right|r)$/i),
+      upperArmL: grab(['upperarml', 'upperarm.l', 'shoulderl', 'shoulder.l'], /(upperarm|shoulder).*(\.l|_l|left|l)$/i),
+      upperArmR: grab(['upperarmr', 'upperarm.r', 'shoulderr', 'shoulder.r'], /(upperarm|shoulder).*(\.r|_r|right|r)$/i),
+      lowerArmL: grab(['lowerarml', 'lowerarm.l', 'forearml', 'forearm.l'], /(lowerarm|forearm).*(\.l|_l|left|l)$/i),
+      lowerArmR: grab(['lowerarmr', 'lowerarm.r', 'forearmr', 'forearm.r'], /(lowerarm|forearm).*(\.r|_r|right|r)$/i),
+      spine: grab(['spine', 'torso'], /^(spine|torso)$/i),
+      chest: grab(['chest', 'upperchest'], /^chest$/i),
+      head: grab(['head'], /^head$/i),
       handSlotL,
       handSlotR,
     };
