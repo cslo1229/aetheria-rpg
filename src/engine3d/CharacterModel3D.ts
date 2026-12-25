@@ -1246,7 +1246,11 @@ export class CharacterModel3D {
   }
 
   private async loadExternalPlayerModel(classId: ClassId, gender: Gender): Promise<void> {
-    const url = PLAYER_CLASS_MODELS[classId];
+    // 女弓箭手改用無鬍鬚清秀臉孔的 Rogue.glb；男弓箭手維持 Ranger.glb
+    const url =
+      classId === 'archer' && gender === 'female'
+        ? '/assets/models/Rogue.glb'
+        : PLAYER_CLASS_MODELS[classId];
     if (!url) return;
 
     try {
@@ -1278,44 +1282,30 @@ export class CharacterModel3D {
         -center.z * widthScale,
       );
 
-      // 2. 註冊所有子網格材質至受擊閃白／隱身／狀態染色管理列表，並套用祭司聖光與女角柔和提亮色調
+      // 2. 註冊所有子網格材質至受擊閃白／隱身／狀態染色管理列表（嚴格保留 .glb 原始貼圖原色，絕不改動 color/emissive）
       const isPriest = classId === 'priest';
-      const warmHolyTint = new THREE.Color(isFemale ? 0xfff7e6 : 0xfff5d6);
-      const femaleTintByClass: Record<ClassId, { tint: number; blend: number; emissive: number; ei: number }> = {
-        warrior: { tint: 0xffe4e6, blend: 0.24, emissive: 0xf43f5e, ei: 0.06 },
-        thief: { tint: 0xf5d0fe, blend: 0.22, emissive: 0xc084fc, ei: 0.06 },
-        archer: { tint: 0xecfccb, blend: 0.22, emissive: 0x84cc16, ei: 0.06 },
-        wizard: { tint: 0xe0f2fe, blend: 0.26, emissive: 0x38bdf8, ei: 0.08 },
-        priest: { tint: 0xfff1f2, blend: 0.2, emissive: 0xfbbf24, ei: 0.18 },
-      };
-      const fTint = femaleTintByClass[classId];
-      const fTintColor = new THREE.Color(fTint.tint);
-
       rawModel.traverse((child) => {
         const mesh = child as THREE.Mesh;
         if (!mesh.isMesh) return;
+        // 女角隱藏任何鬍鬚／臉部毛髮子網格
+        if (isFemale && /beard|mustache|goatee|facial/i.test(mesh.name)) {
+          mesh.visible = false;
+          return;
+        }
         mesh.castShadow = true;
         mesh.receiveShadow = true;
 
         const mats = Array.isArray(mesh.material) ? mesh.material : [mesh.material];
         for (const m of mats) {
           if (!(m instanceof THREE.MeshStandardMaterial)) continue;
-          if (isPriest) {
-            m.color.lerp(warmHolyTint, isFemale ? 0.62 : 0.56);
-            m.emissive.setHex(isFemale ? 0xfbbf24 : 0xf59e0b);
-            m.emissiveIntensity = isFemale ? 0.18 : 0.16;
-            m.roughness = Math.min(m.roughness, 0.58);
-          } else if (isFemale) {
-            m.color.lerp(fTintColor, fTint.blend);
-            m.emissive.setHex(fTint.emissive);
-            m.emissiveIntensity = Math.max(m.emissiveIntensity, fTint.ei);
-            m.roughness = Math.max(0.38, m.roughness - 0.06);
-          }
+          m.color.setHex(0xffffff);
+          m.emissive.setHex(0x000000);
+          m.emissiveIntensity = 0;
           this.managedMaterials.push({
             mat: m,
             baseColor: m.color.clone(),
             baseEmissive: m.emissive.clone(),
-            baseEmissiveIntensity: m.emissiveIntensity,
+            baseEmissiveIntensity: 0,
             baseOpacity: m.opacity,
           });
         }
@@ -1829,27 +1819,46 @@ export class CharacterModel3D {
 
   private bindExternalRigBones(root: THREE.Object3D): ExternalRigBindings {
     const byName = new Map<string, THREE.Object3D>();
+    const allNamed: Array<{ lower: string; obj: THREE.Object3D }> = [];
     root.traverse((obj) => {
       if (obj.name) {
-        byName.set(obj.name.toLowerCase(), obj);
+        const lower = obj.name.toLowerCase();
+        byName.set(lower, obj);
+        allNamed.push({ lower, obj });
       }
     });
-    const grab = (name: string): RigBoneBinding | null => {
-      const bone = byName.get(name.toLowerCase());
-      return bone ? { bone, baseQuat: bone.quaternion.clone() } : null;
+    const grab = (exactNames: string[], fuzzyPattern?: RegExp): RigBoneBinding | null => {
+      for (const name of exactNames) {
+        const hit = byName.get(name);
+        if (hit) return { bone: hit, baseQuat: hit.quaternion.clone() };
+      }
+      if (fuzzyPattern) {
+        const fuzzy = allNamed.find((e) => fuzzyPattern.test(e.lower));
+        if (fuzzy) return { bone: fuzzy.obj, baseQuat: fuzzy.obj.quaternion.clone() };
+      }
+      return null;
     };
-    const handSlotL = byName.get('handslot.l') ?? byName.get('hand.l') ?? null;
-    const handSlotR = byName.get('handslot.r') ?? byName.get('hand.r') ?? null;
+    const handSlotL =
+      byName.get('handslot.l') ??
+      byName.get('hand.l') ??
+      allNamed.find((e) => /hand.*(\.l|_l|left)/i.test(e.lower))?.obj ??
+      null;
+    const handSlotR =
+      byName.get('handslot.r') ??
+      byName.get('hand.r') ??
+      allNamed.find((e) => /hand.*(\.r|_r|right)/i.test(e.lower))?.obj ??
+      null;
+
     return {
-      upperLegL: grab('upperleg.l'),
-      upperLegR: grab('upperleg.r'),
-      upperArmL: grab('upperarm.l'),
-      upperArmR: grab('upperarm.r'),
-      lowerArmL: grab('lowerarm.l'),
-      lowerArmR: grab('lowerarm.r'),
-      spine: grab('spine'),
-      chest: grab('chest'),
-      head: grab('head'),
+      upperLegL: grab(['upperleg.l', 'thigh.l'], /(upperleg|thigh|leg).*(\.l|_l|left)/i),
+      upperLegR: grab(['upperleg.r', 'thigh.r'], /(upperleg|thigh|leg).*(\.r|_r|right)/i),
+      upperArmL: grab(['upperarm.l', 'shoulder.l'], /(upperarm|shoulder|arm).*(\.l|_l|left)/i),
+      upperArmR: grab(['upperarm.r', 'shoulder.r'], /(upperarm|shoulder|arm).*(\.r|_r|right)/i),
+      lowerArmL: grab(['lowerarm.l', 'forearm.l'], /(lowerarm|forearm).*(\.l|_l|left)/i),
+      lowerArmR: grab(['lowerarm.r', 'forearm.r'], /(lowerarm|forearm).*(\.r|_r|right)/i),
+      spine: grab(['spine', 'torso'], /^(spine|torso)/i),
+      chest: grab(['chest', 'upperchest'], /chest/i),
+      head: grab(['head'], /^head/i),
       handSlotL,
       handSlotR,
     };
@@ -1934,11 +1943,12 @@ export class CharacterModel3D {
       return;
     }
 
-    // 情況 B：無內建剪輯時平滑降級（微幅步態彈跳＋攻擊傾角＋KayKit 骨架肢體擺動）
+    // 情況 B：無內建剪輯時透過 KayKit 骨架矩陣解除 T-Pose 並驅動待機呼吸／走路擺動／攻擊動作
+    // （經實測 KayKit 骨骼：upperarm.l / upperarm.r 皆為 rx = -1.15 ≈ -66° 向下垂放；
+    //   rz < 0 讓左臂前擺、rz > 0 讓右臂前擺；upperleg.l / upperleg.r 為 rx < 0 大腿前抬）
     const isArcher = this.playerClassId === 'archer';
     const hop = isMoving ? Math.abs(Math.sin(phase)) * 0.14 : Math.sin(this.idleTime * 2.6) * 0.02;
     this.bodyGroup.position.y = Math.max(0, hop);
-    // 弓手射箭帶輕微後坐力回彈；近戰／法系帶前衝揮擊感
     this.bodyGroup.position.z = isArcher ? -punch * 0.14 : punch * 0.16;
 
     if (this.externalModelGroup) {
@@ -1949,39 +1959,42 @@ export class CharacterModel3D {
     }
 
     if (this.rigBones) {
-      const swing = isMoving ? Math.sin(phase) * 0.55 : 0;
+      const swing = isMoving ? Math.sin(phase) * 0.58 : 0;
       const breath = Math.sin(this.idleTime * 2.6) * 0.035;
+      // 雙腿交替前後擺動（左腿前抬時右腿後擺）
       this.applyBoneOffset(this.rigBones.upperLegL, -swing, 0, 0);
       this.applyBoneOffset(this.rigBones.upperLegR, swing, 0, 0);
 
-      if (isArcher) {
-        // 弓箭手滿弓側身瞄準姿態（經 Ranger.glb 骨骼矩陣驗證）：
-        // 左肩前推直伸舉弓指向正前方 (+Z)，右肘高抬後拉並屈肘拉弦至胸前／臉頰
-        const leftLower = 0.65 * (1 - punch) + 0.15 * punch;
-        const leftAimFwd = -0.32 * (1 - punch) - 0.85 * punch + (1 - punch) * swing * 0.35;
-        this.applyBoneOffset(this.rigBones.upperArmL, leftLower, 0, leftAimFwd);
-        this.applyBoneOffset(this.rigBones.lowerArmL, 0, 0, -0.14 * (1 - punch));
+      // 待機自然垂放雙臂（約 66° 向下，加上微幅呼吸浮動，徹底解除 T-Pose）
+      const armDownBase = -1.15 + breath * 0.8;
 
-        const rightLower = -0.82 * (1 - punch) - 0.2 * punch;
-        const rightDrawFwd = 0.22 * (1 - punch) + 0.55 * punch - (1 - punch) * swing * 0.4;
-        this.applyBoneOffset(this.rigBones.upperArmR, rightLower, 0, rightDrawFwd);
+      if (isArcher) {
+        // 弓箭手：待機時雙臂自然垂放微持弓；拉弓時左手抬起直指正前方 (+Z)、右肘抬高向胸前拉弦
+        const leftDown = armDownBase * (1 - punch) - 0.05 * punch;
+        const leftFwd = -0.22 * (1 - punch) - 0.88 * punch + (1 - punch) * swing * 0.5;
+        this.applyBoneOffset(this.rigBones.upperArmL, leftDown, 0, leftFwd);
+        this.applyBoneOffset(this.rigBones.lowerArmL, 0, 0, -0.18 * (1 - punch));
+
+        const rightDown = armDownBase * (1 - punch) - 0.18 * punch;
+        const rightFwd = 0.14 * (1 - punch) + 0.55 * punch + (1 - punch) * swing * 0.55;
+        this.applyBoneOffset(this.rigBones.upperArmR, rightDown, 0, rightFwd);
         this.applyBoneOffset(this.rigBones.lowerArmR, 0, 0, 0.22 * (1 - punch) + 1.92 * punch);
 
-        // 上半身側轉 40° 呈現經典拉弓側身架勢，頭部回轉盯緊前方目標
         this.applyBoneOffset(this.rigBones.spine, breath - punch * 0.06, -punch * 0.35, 0);
         this.applyBoneOffset(this.rigBones.chest, breath * 0.6, -punch * 0.35, 0);
         this.applyBoneOffset(this.rigBones.head, -breath * 0.4, punch * 0.7, 0);
       } else {
-        // 近戰／法系：自然垂放雙臂（upperArmL rx>0 向下、upperArmR rx<0 向下）＋跑步擺臂＋右手揮砍／施法
-        this.applyBoneOffset(this.rigBones.upperArmL, 0.82, 0, -0.18 + swing * 0.45 - punch * 0.2);
-        this.applyBoneOffset(this.rigBones.lowerArmL, 0, 0, -0.22);
-        this.applyBoneOffset(
-          this.rigBones.upperArmR,
-          -0.82 * (1 - punch * 0.75),
-          punch * 0.4,
-          0.18 - swing * 0.45 + punch * 1.15,
-        );
-        this.applyBoneOffset(this.rigBones.lowerArmR, 0, 0, 0.22 + punch * 0.55);
+        // 戰士／盜賊／法師／祭司：雙臂自然垂放於身體兩側、走路時與雙腿反向擺動、攻擊時右手抬臂揮砍／施法
+        const leftDown = armDownBase * (1 - punch * 0.25);
+        const leftFwd = -0.14 + swing * 0.55 - punch * 0.22;
+        this.applyBoneOffset(this.rigBones.upperArmL, leftDown, 0, leftFwd);
+        this.applyBoneOffset(this.rigBones.lowerArmL, 0, 0, -0.24);
+
+        const rightDown = armDownBase * (1 - punch * 0.82);
+        const rightFwd = 0.16 + swing * 0.55 + punch * 1.15;
+        this.applyBoneOffset(this.rigBones.upperArmR, rightDown, punch * 0.35, rightFwd);
+        this.applyBoneOffset(this.rigBones.lowerArmR, 0, 0, 0.24 + punch * 0.58);
+
         this.applyBoneOffset(this.rigBones.spine, breath + punch * 0.1, punch * 0.24, 0);
         this.applyBoneOffset(this.rigBones.chest, breath * 0.6, punch * 0.18, 0);
         this.applyBoneOffset(this.rigBones.head, -breath * 0.5, -punch * 0.16, 0);
