@@ -2556,7 +2556,7 @@ export class GameEngine3D {
     }
   }
 
-  /** 收到同圖其他玩家的技能／普攻事件時，呼叫 VfxManager3D 播放對應 3D 特效 */
+  /** 收到同圖其他玩家的技能／普攻／二轉奧義事件時，呼叫 VfxManager3D 播放對應高階 3D 特效 */
   private playRemoteSkillVfx(evt: NetworkVfxEvent): void {
     if (!this.isPlaying) return;
     const remote = this.remotePlayersMap.get(evt.uid);
@@ -2566,23 +2566,55 @@ export class GameEngine3D {
     const tx = clamp(x + Math.cos(angle) * 215, 80, WORLD_WIDTH - 80);
     const ty = clamp(y + Math.sin(angle) * 215, 80, WORLD_HEIGHT - 80);
 
-    if (skillId === 'basic_warrior' || skillId === 'basic_thief' || skillId === 'warrior_t1' || skillId === 'thief_t1') {
-      this.vfx.spawnSlashArc(x, y, angle, color, skillId === 'warrior_t1' ? 1.3 : 1.0, 190);
+    if (skillId === 'ult_paladin') {
+      this.vfx.spawnShieldDome(x, y, 240, 0xfacc15, 1500);
+      this.vfx.spawnHolyPillar(x, y, 70, 0xfacc15, 760);
+    } else if (skillId === 'ult_berserker') {
+      this.vfx.spawnHolyPillar(x, y, 56, 0xdc2626, 560);
+      this.vfx.spawnXSlashBurst(x, y, angle, 0xef4444, 1.6);
+      this.vfx.spawnRingWave(x, y, 175, 0xdc2626, 380);
+    } else if (skillId === 'ult_venom_master') {
+      this.vfx.spawnGroundZone(tx, ty, 195, 0x10b981, 4600, 'poison');
+      this.vfx.spawnRingWave(tx, ty, 195, 0x4ade80, 440);
+    } else if (skillId === 'ult_shadow_assassin') {
+      this.vfx.spawnShadowCloneFade(x, y, 0x9333ea);
+      this.vfx.spawnBeamLine(x, y, tx, ty, 0xa855f7, 320, 1.4);
+      this.vfx.spawnXSlashBurst(tx, ty, angle, 0xc084fc, 1.35);
+    } else if (skillId === 'ult_storm_ranger') {
+      this.vfx.spawnMagicRuneCircle(x, y, 130, 0x2dd4bf, 900, 3.0);
+      this.vfx.spawnBeamLine(x, y, x + Math.cos(angle) * 420, y + Math.sin(angle) * 420, 0x2dd4bf, 280, 1.25);
+    } else if (skillId === 'ult_sharpshooter') {
+      this.vfx.spawnStarPierceBeam(x, y, angle, 700, 0x38bdf8);
+    } else if (skillId === 'ult_summoner') {
+      this.vfx.spawnMagicRuneCircle(tx, ty, 185, 0x9333ea, 1400, 2.2);
+      this.vfx.spawnHolyPillar(tx, ty, 75, 0xf97316, 760);
+      this.vfx.spawnRingWave(tx, ty, 185, 0xef4444, 480);
+    } else if (skillId === 'ult_archmage') {
+      this.vfx.spawnMeteorStrike(tx, ty, 240, 680, () => {});
+    } else if (skillId === 'ult_high_priest') {
+      this.vfx.spawnHolyFeatherRain(x, y, 260, 1600);
+      this.vfx.spawnHolyPillar(x, y, 76, 0xfef08a, 820);
+    } else if (skillId === 'ult_inquisitor') {
+      this.vfx.spawnLightSpearDrop(tx, ty, 0xf59e0b, 260);
+    } else if (skillId === 'basic_warrior' || skillId === 'basic_thief' || skillId === 'warrior_t1' || skillId === 'thief_t1') {
+      this.vfx.spawnSlashArc(x, y, angle, color, skillId === 'warrior_t1' ? 1.35 : 1.0, 195);
       this.vfx.spawnBurstParticles(x + Math.cos(angle) * 34, y + Math.sin(angle) * 34, color, 6, 70, 1.1);
     } else if (skillId === 'warrior_t2' || skillId === 'thief_t4') {
       this.vfx.spawnRingWave(x, y, 135, color, 340);
+      this.vfx.spawnSlashArc(x, y, angle, color, 1.4, 240);
       this.vfx.spawnBurstParticles(x, y, color, 12, 120, 1.1);
     } else if (skillId === 'warrior_t5') {
+      this.vfx.spawnMagicRuneCircle(x, y, 195, 0xf59e0b, 900, 2.4);
+      this.vfx.spawnHolyPillar(x, y, 60, 0xf59e0b, 480);
       this.vfx.spawnExplosionSphere(x, y, 115, 0xf59e0b, 380);
       this.vfx.spawnRingWave(x, y, 195, 0xf59e0b, 440);
-      this.vfx.spawnGroundCracks(x, y, 185);
+      this.vfx.spawnGroundCracks(x, y, 185, 0xfacc15);
     } else if (skillId === 'wizard_t5') {
       this.vfx.spawnMeteorStrike(tx, ty, 195, 780, () => {
         this.vfx.spawnGroundZone(tx, ty, 165, 0xea580c, 3200, 'lava');
       });
     } else if (skillId === 'wizard_t2') {
       this.vfx.spawnLightningArc(x, y, tx, ty);
-      this.vfx.spawnBurstParticles(tx, ty, 0x38bdf8, 10, 95, 1.1);
     } else if (skillId === 'wizard_t3') {
       this.vfx.spawnGroundZone(tx, ty, 155, 0x38bdf8, 3200, 'frost');
     } else if (skillId === 'archer_t5') {
@@ -2593,14 +2625,16 @@ export class GameEngine3D {
     } else if (skillId === 'priest_t4') {
       this.vfx.spawnExplosionSphere(x, y, 120, 0xfef08a, 360);
       this.vfx.spawnRingWave(x, y, 165, 0xfde047, 400);
+      this.vfx.spawnStarburstFlash(x, y, 0xfef08a, 3.0, 280, 1.3);
     } else if (skillId === 'priest_t5') {
-      this.vfx.spawnHolyPillar(tx, ty, 52, 0xfef08a, 700);
-      this.vfx.spawnRingWave(tx, ty, 195, 0xfacc15, 480);
-    } else if (skillId === 'thief_t3' || skillId === 'thief_t5' || skillId === 'archer_t4') {
-      this.vfx.spawnBeamLine(x, y, tx, ty, color, 280);
+      this.vfx.spawnLightSpearDrop(tx, ty, 0xfacc15, 240);
+    } else if (skillId === 'archer_t4') {
+      this.vfx.spawnStarPierceBeam(x, y, angle, 480, 0xfef08a);
+    } else if (skillId === 'thief_t3' || skillId === 'thief_t5') {
+      this.vfx.spawnShadowCloneFade(x, y, color);
+      this.vfx.spawnBeamLine(x, y, tx, ty, color, 280, 1.25);
       this.vfx.spawnRingWave(tx, ty, 75, color, 260);
     } else {
-      // 遠程普攻／箭矢／火球／毒刃／聖光彈等
       this.vfx.spawnBeamLine(x, y, x + Math.cos(angle) * 260, y + Math.sin(angle) * 260, color, 210);
       this.vfx.spawnBurstParticles(x + Math.cos(angle) * 26, y + Math.sin(angle) * 26, color, 6, 75, 1.1);
     }

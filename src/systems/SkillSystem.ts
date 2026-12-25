@@ -790,7 +790,9 @@ export class SkillSystem {
         const mult = 1.65 + (lv - 1) * 0.22;
         vfx.spawnRingWave(player.x, player.y, radius, 0x38bdf8, 340);
         vfx.spawnRingWave(player.x, player.y, radius * 0.72, 0xfacc15, 270);
-        vfx.spawnBurstParticles(player.x, player.y, 0x93c5fd, 16, 130, 1.1);
+        vfx.spawnSlashArc(player.x, player.y, aimAngle, 0x38bdf8, 1.45, 240, 0.2);
+        vfx.spawnSlashArc(player.x, player.y, aimAngle + Math.PI, 0xfacc15, 1.35, 240, -0.2);
+        vfx.spawnBurstParticles(player.x, player.y, 0x93c5fd, 14, 130, 1.1);
         vfx.shakeCamera(120, 0.22);
 
         for (const m of monsters) {
@@ -858,11 +860,13 @@ export class SkillSystem {
         const mult = 2.6 + (lv - 1) * 0.35;
         const stunMs = Math.round((1.6 + (lv - 1) * 0.35) * 1000);
 
+        vfx.spawnMagicRuneCircle(player.x, player.y, radius, 0xf59e0b, 950, 2.5);
+        vfx.spawnHolyPillar(player.x, player.y, 65, 0xf59e0b, 500);
         vfx.spawnExplosionSphere(player.x, player.y, radius * 0.6, 0xf59e0b, 380);
         vfx.spawnRingWave(player.x, player.y, radius, 0xf59e0b, 460);
         vfx.spawnRingWave(player.x, player.y, radius * 0.65, 0xef4444, 360);
-        vfx.spawnGroundCracks(player.x, player.y, radius);
-        vfx.spawnBurstParticles(player.x, player.y, 0xfacc15, 24, 165, 1.1);
+        vfx.spawnGroundCracks(player.x, player.y, radius, 0xfacc15);
+        vfx.spawnBurstParticles(player.x, player.y, 0xfacc15, 20, 165, 1.1);
         vfx.shakeCamera(260, 0.45);
 
         for (const m of monsters) {
@@ -946,7 +950,7 @@ export class SkillSystem {
         const startX = player.x;
         const startY = player.y;
 
-        vfx.spawnBurstParticles(startX, startY, 0x6366f1, 12, 85, 1.1);
+        vfx.spawnShadowCloneFade(startX, startY, 0x6366f1);
         const dest = this.clampSafeDashPoint(
           startX + Math.cos(aimAngle) * dashDist,
           startY + Math.sin(aimAngle) * dashDist,
@@ -954,7 +958,7 @@ export class SkillSystem {
         );
         player.setPosition(dest.x, dest.y);
         player.applyBuff('stealth', '暗影隱身', '#a5b4fc', durMs, lv);
-        vfx.spawnBeamLine(startX, startY, dest.x, dest.y, 0x818cf8, 280);
+        vfx.spawnBeamLine(startX, startY, dest.x, dest.y, 0x818cf8, 280, 1.25);
         vfx.spawnRingWave(dest.x, dest.y, 65, 0x6366f1, 280);
         vfx.spawnFloatingText(dest.x, dest.y, '暗影隱身（下次必爆）', '#c4b5fd', 16, 3.0);
         break;
@@ -975,6 +979,7 @@ export class SkillSystem {
           tickIntervalMs: 500,
           onTick: () => {
             vfx.spawnRingWave(player.x, player.y, radius, 0x14b8a6, 240);
+            vfx.spawnSlashArc(player.x, player.y, Math.random() * Math.PI * 2, 0x5eead4, 1.35, 190);
             vfx.spawnBurstParticles(player.x, player.y, 0x5eead4, 10, 115, 1.1);
             for (const m of monsters) {
               if (!m.isAlive()) continue;
@@ -1007,20 +1012,24 @@ export class SkillSystem {
 
         const originX = player.x;
         const originY = player.y;
-        vfx.spawnBurstParticles(originX, originY, 0xec4899, 12, 95, 1.1);
+        vfx.spawnShadowCloneFade(originX, originY, 0xec4899);
 
         if (target) {
           const behindX = target.x + (player.x < target.x ? 46 : -46);
           const dest = this.clampSafeDashPoint(behindX, target.y, originX);
           player.setPosition(dest.x, dest.y);
           player.aimAt(Math.atan2(target.y - dest.y, target.x - dest.x), cameraYaw);
-          vfx.spawnBeamLine(originX, originY, dest.x, dest.y, 0xf472b6, 320);
+          vfx.spawnBeamLine(originX, originY, dest.x, dest.y, 0xf472b6, 320, 1.35);
 
           const lockedTarget = target;
           for (let hit = 0; hit < 3; hit++) {
             this.schedule(hit * 95, () => {
               if (!lockedTarget.isAlive()) return;
-              vfx.spawnSlashArc(lockedTarget.x, lockedTarget.y, hit * 1.1, 0xec4899, 1.15, 180);
+              if (hit === 2) {
+                vfx.spawnXSlashBurst(lockedTarget.x, lockedTarget.y, aimAngle, 0xec4899, 1.35);
+              } else {
+                vfx.spawnSlashArc(lockedTarget.x, lockedTarget.y, hit * 1.1, 0xec4899, 1.2, 180, hit === 0 ? 0.4 : -0.4);
+              }
               vfx.spawnBurstParticles(lockedTarget.x, lockedTarget.y, 0xec4899, 8, 90, 1.1);
               hitMonster(lockedTarget, pAtk, crit + 0.25, totalMult / 3, player.x, player.y, {
                 knockbackForce: hit === 2 ? 200 : 30,
@@ -1147,14 +1156,7 @@ export class SkillSystem {
             onApplyHit: projApplyHit,
           }),
         );
-        vfx.spawnBeamLine(
-          player.x,
-          player.y,
-          player.x + Math.cos(aimAngle) * 460,
-          player.y + Math.sin(aimAngle) * 460,
-          0xfef08a,
-          260,
-        );
+        vfx.spawnStarPierceBeam(player.x, player.y, aimAngle, 520, 0xfef08a);
         break;
       }
 
@@ -1428,9 +1430,12 @@ export class SkillSystem {
           vfx.spawnFloatingText(player.x, player.y, '聖域護盾 3s！', '#fda4af', 15, 3.1);
         }
         vfx.spawnExplosionSphere(player.x, player.y, radius * 0.72, 0xfef08a, 380);
+        vfx.spawnMagicRuneCircle(player.x, player.y, radius, 0xfde047, 860, 2.2);
         vfx.spawnRingWave(player.x, player.y, radius, 0xfde047, 400);
         vfx.spawnRingWave(player.x, player.y, radius * 0.65, 0x4ade80, 320);
-        vfx.spawnBurstParticles(player.x, player.y, 0xfef08a, 20, 140, 1.2);
+        vfx.spawnStarburstFlash(player.x, player.y, 0xfef08a, 3.2, 300, 1.4);
+        vfx.spawnBurstParticles(player.x, player.y, 0xfef08a, 18, 140, 1.2);
+        vfx.spawnImpactLight(player.x, player.y, 0xfef08a, 3.4, 16, 360);
 
         for (const m of monsters) {
           if (!m.isAlive()) continue;
@@ -1453,6 +1458,7 @@ export class SkillSystem {
         const tx = clamp(player.x + Math.cos(aimAngle) * 190, 90, WORLD_WIDTH - 90);
         const ty = clamp(player.y + Math.sin(aimAngle) * 190, 90, WORLD_HEIGHT - 90);
 
+        vfx.spawnMagicRuneCircle(tx, ty, radius, 0xfacc15, 1100, 2.0);
         const offsets: Array<[number, number]> = [
           [0, 0],
           [-75, -45],
@@ -1463,8 +1469,9 @@ export class SkillSystem {
         for (const [ox, oy] of offsets) {
           vfx.spawnHolyPillar(tx + ox, ty + oy, 46, 0xfef08a, 700);
         }
+        vfx.spawnStarburstFlash(tx, ty, 0xfde047, 3.8, 340, 1.6);
         vfx.spawnRingWave(tx, ty, radius, 0xfacc15, 480);
-        vfx.spawnBurstParticles(tx, ty, 0xfde047, 26, 160, 1.3);
+        vfx.spawnBurstParticles(tx, ty, 0xfde047, 22, 160, 1.3);
         vfx.shakeCamera(240, 0.38);
 
         for (const m of monsters) {
@@ -1565,13 +1572,13 @@ export class SkillSystem {
 
     switch (advId) {
       case 'paladin': {
-        // 聖盾領域：展開金色巨盾光幕，為自己與同隊隊友附加 5 秒厚護盾與減傷，並震退嘲諷周圍敵人
+        // 聖盾領域：金色六芒星大法陣＋半透明蜂巢能量穹頂金盾＋升騰金色光羽
         const shieldAmt = Math.round(player.derived.maxHp * 0.45);
         player.grantShield(shieldAmt, 'paladinShield', '聖盾領域', '#fde047', 5000);
+        vfx.spawnShieldDome(player.x, player.y, 240, 0xfacc15, 1600);
         vfx.spawnHolyPillar(player.x, player.y, 70, 0xfacc15, 760);
         vfx.spawnRingWave(player.x, player.y, 240, 0xfde047, 520);
-        vfx.spawnRingWave(player.x, player.y, 160, 0xffffff, 420);
-        vfx.spawnBurstParticles(player.x, player.y, 0xfef08a, 24, 150, 1.3);
+        vfx.spawnBurstParticles(player.x, player.y, 0xfef08a, 22, 150, 1.3);
         vfx.spawnFloatingText(player.x, player.y, '🛡️ 聖盾領域展開！', '#fde047', 21, 3.15);
         vfx.shakeCamera(180, 0.28);
 
@@ -1593,17 +1600,21 @@ export class SkillSystem {
       }
 
       case 'berserker': {
-        // 血怒狂斬：高速揮砍周圍敵人 6 段，造成高額出血爆發與吸血
+        // 血怒狂斬：周身爆發赤黑血氣柱＋6 段交錯猩紅「X 字」巨型光刃連斬
+        vfx.spawnHolyPillar(player.x, player.y, 62, 0xdc2626, 620);
+        vfx.spawnMagicRuneCircle(player.x, player.y, 175, 0xef4444, 1000, 3.2);
         vfx.spawnFloatingText(player.x, player.y, '🩸 血怒狂斬！', '#f87171', 21, 3.15);
         const radius = 175;
         const bleedTick = Math.max(16, Math.round(pAtk * 0.34));
         for (let hit = 0; hit < 6; hit++) {
           this.schedule(hit * 125, () => {
             const angle = aimAngle + (hit % 2 === 0 ? -0.45 : 0.45) + hit * 0.35;
-            vfx.spawnSlashArc(player.x, player.y, angle, 0xef4444, 1.55, 180);
             if (hit % 2 === 0) {
-              vfx.spawnRingWave(player.x, player.y, radius * 0.85, 0xdc2626, 220);
-              vfx.shakeCamera(95, 0.22);
+              vfx.spawnXSlashBurst(player.x, player.y, angle, 0xef4444, 1.6);
+              vfx.spawnRingWave(player.x, player.y, radius * 0.9, 0xdc2626, 240);
+              vfx.shakeCamera(110, 0.26);
+            } else {
+              vfx.spawnSlashArc(player.x, player.y, angle, 0xf97316, 1.55, 190, 0.35);
             }
             for (const m of monsters) {
               if (!m.isAlive()) continue;
@@ -1627,14 +1638,15 @@ export class SkillSystem {
       }
 
       case 'venom_master': {
-        // 萬毒領域：召喚劇毒沼澤領域持續腐蝕並緩速範圍敵人 5 秒
+        // 萬毒領域：旋轉腐蝕毒沼符文陣＋不斷冒起爆裂的發光綠毒氣泡與毒霧
         const tx = clamp(player.x + Math.cos(aimAngle) * 165, 90, WORLD_WIDTH - 90);
         const ty = clamp(player.y + Math.sin(aimAngle) * 165, 90, WORLD_HEIGHT - 90);
         const radius = 195;
         const poisonTick = Math.max(18, Math.round(pAtk * 0.36));
 
-        vfx.spawnGroundZone(tx, ty, radius, 0x10b981, 5000, 'lava');
+        vfx.spawnGroundZone(tx, ty, radius, 0x10b981, 5000, 'poison');
         vfx.spawnRingWave(tx, ty, radius, 0x4ade80, 460);
+        vfx.spawnImpactLight(tx, ty, 0x22c55e, 3.4, 16, 420);
         vfx.spawnFloatingText(tx, ty, '☠️ 萬毒領域！', '#4ade80', 21, 3.15);
 
         this.areaEffects.push({
@@ -1665,7 +1677,9 @@ export class SkillSystem {
       }
 
       case 'shadow_assassin': {
-        // 影分身絕殺：召喚暗影殘影同步閃襲附近目標，造成 4 段必爆連斬
+        // 影分身絕殺：原地消散紫黑分身＋多道全向紫色次元斬光線瞬間切割
+        vfx.spawnShadowCloneFade(player.x, player.y, 0x9333ea);
+        vfx.spawnMagicRuneCircle(player.x, player.y, 150, 0x7c3aed, 760, -3.2);
         vfx.spawnFloatingText(player.x, player.y, '🌑 影分身絕殺！', '#c084fc', 21, 3.15);
         const candidates = monsters
           .filter((m) => m.isAlive() && Math.hypot(m.x - player.x, m.y - player.y) <= 440)
@@ -1676,8 +1690,8 @@ export class SkillSystem {
           );
 
         if (candidates.length === 0) {
+          vfx.spawnXSlashBurst(player.x, player.y, aimAngle, 0xa855f7, 1.5);
           vfx.spawnRingWave(player.x, player.y, 160, 0x9333ea, 380);
-          vfx.spawnBurstParticles(player.x, player.y, 0xa855f7, 20, 140, 1.2);
           break;
         }
 
@@ -1686,9 +1700,9 @@ export class SkillSystem {
             const alive = candidates.filter((c) => c.isAlive());
             const target = alive[i % Math.max(1, alive.length)];
             if (!target) return;
-            vfx.spawnBeamLine(player.x, player.y, target.x, target.y, 0xa855f7, 260);
-            vfx.spawnSlashArc(target.x, target.y, i * 1.4, 0xc084fc, 1.35, 190);
-            vfx.spawnBurstParticles(target.x, target.y, 0x9333ea, 10, 100, 1.15);
+            vfx.spawnShadowCloneFade(target.x + (i % 2 === 0 ? 32 : -32), target.y, 0x7c3aed);
+            vfx.spawnBeamLine(player.x, player.y, target.x, target.y, 0xa855f7, 290, 1.35);
+            vfx.spawnXSlashBurst(target.x, target.y, i * 1.3, 0xc084fc, 1.35);
             hitTarget(target, pAtk, 1, 1.55, player.x, player.y, {
               forceCrit: true,
               knockbackForce: 110,
@@ -1696,14 +1710,15 @@ export class SkillSystem {
             });
           });
         }
-        vfx.shakeCamera(180, 0.28);
+        vfx.shakeCamera(200, 0.3);
         break;
       }
 
       case 'storm_ranger': {
-        // 疾風追蹤箭陣：連續射出 6 波自動追蹤附近敵人的青色風箭
+        // 疾風追蹤箭陣：腳底旋風符文陣＋6 波高速青光風軌追蹤箭
+        vfx.spawnMagicRuneCircle(player.x, player.y, 145, 0x2dd4bf, 950, 3.4);
         vfx.spawnFloatingText(player.x, player.y, '🌪️ 疾風追蹤箭陣！', '#5eead4', 21, 3.15);
-        vfx.spawnRingWave(player.x, player.y, 130, 0x2dd4bf, 360);
+        vfx.spawnRingWave(player.x, player.y, 140, 0x2dd4bf, 360);
         for (let volley = 0; volley < 6; volley++) {
           this.schedule(volley * 95, () => {
             const alive = monsters
@@ -1717,6 +1732,9 @@ export class SkillSystem {
             const angle = target
               ? Math.atan2(target.y - player.y, target.x - player.x)
               : aimAngle + (volley - 2.5) * 0.14;
+            if (target) {
+              vfx.spawnBeamLine(player.x, player.y, target.x, target.y, 0x5eead4, 180, 0.65);
+            }
             projectiles.push(
               new Projectile3D(scene, vfx, {
                 x: player.x + Math.cos(angle) * 24,
@@ -1739,13 +1757,12 @@ export class SkillSystem {
       }
 
       case 'sharpshooter': {
-        // 貫星一擊：蓄力射出超長距離穿透光箭，無視 40% 防禦，對 Boss 額外增傷 40%
+        // 貫星一擊：聚能收縮光環 → 貫穿全場粗壯星藍光柱＋多層音爆氣環＋強震屏
         vfx.spawnFloatingText(player.x, player.y, '🌠 貫星一擊！', '#38bdf8', 22, 3.2);
-        const endX = player.x + Math.cos(aimAngle) * 700;
-        const endY = player.y + Math.sin(aimAngle) * 700;
-        vfx.spawnBeamLine(player.x, player.y, endX, endY, 0x38bdf8, 420);
-        vfx.spawnRingWave(player.x, player.y, 110, 0x7dd3fc, 320);
-        vfx.shakeCamera(220, 0.34);
+        vfx.spawnMagicRuneCircle(player.x, player.y, 120, 0x38bdf8, 680, 3.6);
+        vfx.spawnStarPierceBeam(player.x, player.y, aimAngle, 700, 0x38bdf8);
+        vfx.spawnRingWave(player.x, player.y, 130, 0x7dd3fc, 340);
+        vfx.shakeCamera(280, 0.42);
 
         const dirX = Math.cos(aimAngle);
         const dirY = Math.sin(aimAngle);
@@ -1762,27 +1779,30 @@ export class SkillSystem {
               ignoreDefenseRatio: 0.4,
               knockbackForce: 260,
             });
-            vfx.spawnBurstParticles(m.x, m.y, 0x38bdf8, 12, 115, 1.2);
+            vfx.spawnStarburstFlash(m.x, m.y, 0x38bdf8, 2.8, 260, 1.3);
+            vfx.spawnBurstParticles(m.x, m.y, 0x38bdf8, 12, 125, 1.2);
           }
         }
         break;
       }
 
       case 'summoner': {
-        // 召喚炎魔領主：召喚巨型 3D 炎魔領主持續 15 秒，自動追擊並噴發範圍火焰
+        // 召喚炎魔領主：紫紅召喚法陣與沖天烈焰柱降臨（15s）
         const sx = clamp(player.x + Math.cos(aimAngle) * 90, 90, WORLD_WIDTH - 90);
         const sy = clamp(player.y + Math.sin(aimAngle) * 90, 90, WORLD_HEIGHT - 90);
         this.spawnInfernoLord(scene, sx, sy);
-        vfx.spawnHolyPillar(sx, sy, 75, 0xf97316, 760);
+        vfx.spawnMagicRuneCircle(sx, sy, 195, 0x9333ea, 1600, 2.4);
+        vfx.spawnHolyPillar(sx, sy, 78, 0xf97316, 820);
+        vfx.spawnGroundCracks(sx, sy, 155, 0xf97316);
         vfx.spawnRingWave(sx, sy, 185, 0xef4444, 480);
-        vfx.spawnBurstParticles(sx, sy, 0xfb923c, 26, 160, 1.3);
+        vfx.spawnBurstParticles(sx, sy, 0xfb923c, 22, 160, 1.3);
         vfx.spawnFloatingText(sx, sy, '🔥 召喚炎魔領主（15s）！', '#fb923c', 21, 3.2);
-        vfx.shakeCamera(220, 0.36);
+        vfx.shakeCamera(240, 0.38);
         break;
       }
 
       case 'archmage': {
-        // 終焉雙重隕石：連續砸落兩波超大範圍元素隕石與震屏轟炸
+        // 終焉雙重隕石：巨大旋轉火紅魔法陣＋兩波斜墜燃燒巨隕石＋燃燒焦土
         const tx = clamp(player.x + Math.cos(aimAngle) * 235, 100, WORLD_WIDTH - 100);
         const ty = clamp(player.y + Math.sin(aimAngle) * 235, 100, WORLD_HEIGHT - 100);
         const radius = Math.round(220 * 1.25);
@@ -1792,7 +1812,7 @@ export class SkillSystem {
           const wx = clamp(tx + ox, 95, WORLD_WIDTH - 95);
           const wy = clamp(ty + oy, 95, WORLD_HEIGHT - 95);
           vfx.spawnMeteorStrike(wx, wy, radius, 680, () => {
-            vfx.shakeCamera(260, 0.45);
+            vfx.spawnGroundZone(wx, wy, radius * 0.78, 0xea580c, 3600, 'lava');
             const burnTick = Math.max(18, Math.round(mAtk * 0.34));
             for (const m of monsters) {
               if (!m.isAlive()) continue;
@@ -1818,15 +1838,16 @@ export class SkillSystem {
       }
 
       case 'high_priest': {
-        // 聖光奇蹟：瞬間回復自身與同圖同隊隊友 70% HP 與 40% MP，並清除負面狀態
+        // 聖光奇蹟：全場灑落發光天使金羽與暖白聖光雨＋旋轉治癒光柱
         player.clearNegativeBuffs();
         const hpHeal = Math.round(player.derived.maxHp * 0.7);
         const mpGain = Math.round(player.derived.maxMp * 0.4);
         player.healHp(hpHeal, true, true);
         player.state.mp = Math.min(player.derived.maxMp, player.state.mp + mpGain);
+        vfx.spawnHolyFeatherRain(player.x, player.y, 260, 1700);
         vfx.spawnHolyPillar(player.x, player.y, 76, 0xfef08a, 820);
         vfx.spawnRingWave(player.x, player.y, 260, 0xffffff, 540);
-        vfx.spawnBurstParticles(player.x, player.y, 0xfef08a, 28, 160, 1.35);
+        vfx.spawnStarburstFlash(player.x, player.y, 0xfef08a, 4.0, 380, 1.8);
         vfx.spawnFloatingText(player.x, player.y, `✨ 聖光奇蹟 +${mpGain} MP`, '#fef08a', 21, 3.25);
         ctx.onPriestSupport?.({
           kind: 'holyMiracle',
@@ -1839,9 +1860,10 @@ export class SkillSystem {
       }
 
       case 'inquisitor': {
-        // 天罰光槍陣：在前方區域連續降下 5 道巨型聖光長槍轟炸敵人
+        // 天罰光槍陣：高空金色審判圓陣 → 5 道巨大聖光長槍急速墜落貫穿地面＋十字神聖光爆
         const tx = clamp(player.x + Math.cos(aimAngle) * 210, 95, WORLD_WIDTH - 95);
         const ty = clamp(player.y + Math.sin(aimAngle) * 210, 95, WORLD_HEIGHT - 95);
+        vfx.spawnMagicRuneCircle(tx, ty, 220, 0xf59e0b, 1400, 1.8);
         vfx.spawnFloatingText(player.x, player.y, '⚡ 天罰光槍陣！', '#fbbf24', 22, 3.2);
         const offsets: Array<[number, number]> = [
           [0, 0],
@@ -1854,25 +1876,24 @@ export class SkillSystem {
           this.schedule(idx * 135, () => {
             const sx = clamp(tx + ox, 85, WORLD_WIDTH - 85);
             const sy = clamp(ty + oy, 85, WORLD_HEIGHT - 85);
-            vfx.spawnHolyPillar(sx, sy, 58, 0xf59e0b, 700);
-            vfx.spawnRingWave(sx, sy, 130, 0xfef08a, 380);
-            vfx.spawnBurstParticles(sx, sy, 0xfde047, 16, 130, 1.25);
-            if (idx === 0 || idx === 4) vfx.shakeCamera(160, 0.3);
-            for (const m of monsters) {
-              if (!m.isAlive()) continue;
-              if (Math.hypot(m.x - sx, m.y - sy) <= 135 + m.config.bodyRadius) {
-                hitTarget(
-                  m,
-                  mAtk,
-                  crit + 0.14,
-                  1.55,
-                  sx,
-                  sy,
-                  { knockbackForce: 170, holyBonus: true },
-                  { type: 'weaken', durationMs: 5000, strength: 0.3 },
-                );
+            vfx.spawnLightSpearDrop(sx, sy, 0xf59e0b, 220, () => {
+              if (idx === 0 || idx === 4) vfx.shakeCamera(190, 0.34);
+              for (const m of monsters) {
+                if (!m.isAlive()) continue;
+                if (Math.hypot(m.x - sx, m.y - sy) <= 135 + m.config.bodyRadius) {
+                  hitTarget(
+                    m,
+                    mAtk,
+                    crit + 0.14,
+                    1.55,
+                    sx,
+                    sy,
+                    { knockbackForce: 170, holyBonus: true },
+                    { type: 'weaken', durationMs: 5000, strength: 0.3 },
+                  );
+                }
               }
-            }
+            });
           });
         });
         break;

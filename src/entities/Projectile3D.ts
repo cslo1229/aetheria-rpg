@@ -78,6 +78,8 @@ export class Projectile3D {
   private readonly opts: Projectile3DOptions;
   private readonly hitSet = new Set<Monster3D>();
   private spin = 0;
+  private trailAccumMs = 0;
+  private trailColor = 0xfef3c7;
 
   constructor(
     private readonly scene: THREE.Scene,
@@ -105,25 +107,54 @@ export class Projectile3D {
       case 'pierce_arrow': {
         const col =
           tintColor ??
-          (kind === 'ice_arrow' ? 0x38bdf8 : kind === 'pierce_arrow' ? 0xfde047 : 0xfef3c7);
-        const shaftLen = kind === 'pierce_arrow' ? 1.8 : 1.3;
-        const shaft = new THREE.Mesh(
-          new THREE.CylinderGeometry(0.055, 0.055, shaftLen, 6),
-          new THREE.MeshBasicMaterial({ color: col }),
+          (kind === 'ice_arrow' ? 0x38bdf8 : kind === 'pierce_arrow' ? 0xfde047 : 0x5eead4);
+        this.trailColor = col;
+        const shaftLen = kind === 'pierce_arrow' ? 2.1 : 1.45;
+        // 純白高光箭芯
+        const core = new THREE.Mesh(
+          new THREE.CylinderGeometry(0.045, 0.045, shaftLen, 6),
+          new THREE.MeshBasicMaterial({
+            color: 0xffffff,
+            blending: THREE.AdditiveBlending,
+            transparent: true,
+            opacity: 0.98,
+            depthWrite: false,
+          }),
         );
-        shaft.rotation.z = -Math.PI / 2;
+        core.rotation.z = -Math.PI / 2;
+        // 外層彩色尾焰光帶
+        const glowTail = new THREE.Mesh(
+          new THREE.ConeGeometry(kind === 'pierce_arrow' ? 0.24 : 0.16, shaftLen * 1.45, 8, 1, true),
+          new THREE.MeshBasicMaterial({
+            color: col,
+            transparent: true,
+            opacity: 0.72,
+            blending: THREE.AdditiveBlending,
+            side: THREE.DoubleSide,
+            depthWrite: false,
+          }),
+        );
+        glowTail.rotation.z = Math.PI / 2;
+        glowTail.position.x = -shaftLen * 0.22;
         const tip = new THREE.Mesh(
-          new THREE.ConeGeometry(0.14, 0.36, 6),
-          new THREE.MeshBasicMaterial({ color: 0xffffff }),
+          new THREE.ConeGeometry(0.15, 0.4, 6),
+          new THREE.MeshBasicMaterial({
+            color: 0xffffff,
+            blending: THREE.AdditiveBlending,
+            transparent: true,
+            opacity: 0.96,
+            depthWrite: false,
+          }),
         );
         tip.rotation.z = -Math.PI / 2;
         tip.position.x = shaftLen / 2 + 0.14;
-        this.group.add(shaft, tip);
+        this.group.add(core, glowTail, tip);
         break;
       }
 
       case 'fire_wave': {
-        const arcGeo = new THREE.RingGeometry(0.75, 1.45, 16, 1, -Math.PI * 0.42, Math.PI * 0.84);
+        this.trailColor = 0xf97316;
+        const arcGeo = new THREE.RingGeometry(0.75, 1.65, 18, 1, -Math.PI * 0.44, Math.PI * 0.88);
         arcGeo.rotateX(-Math.PI / 2);
         const arc = new THREE.Mesh(
           arcGeo,
@@ -131,60 +162,101 @@ export class Projectile3D {
             color: 0xf97316,
             transparent: true,
             opacity: 0.92,
+            blending: THREE.AdditiveBlending,
             side: THREE.DoubleSide,
+            depthWrite: false,
           }),
         );
-        const innerGeo = new THREE.RingGeometry(0.55, 0.95, 14, 1, -Math.PI * 0.38, Math.PI * 0.76);
+        const innerGeo = new THREE.RingGeometry(1.15, 1.5, 16, 1, -Math.PI * 0.4, Math.PI * 0.8);
         innerGeo.rotateX(-Math.PI / 2);
         const inner = new THREE.Mesh(
           innerGeo,
           new THREE.MeshBasicMaterial({
-            color: 0xfef08a,
+            color: 0xffffff,
             transparent: true,
-            opacity: 0.95,
+            opacity: 0.96,
+            blending: THREE.AdditiveBlending,
             side: THREE.DoubleSide,
+            depthWrite: false,
           }),
         );
+        inner.position.y = 0.03;
         this.group.add(arc, inner);
         break;
       }
 
       case 'dagger': {
+        this.trailColor = 0x22c55e;
         const blade = new THREE.Mesh(
-          new THREE.OctahedronGeometry(0.32, 0),
-          new THREE.MeshStandardMaterial({
+          new THREE.OctahedronGeometry(0.34, 0),
+          new THREE.MeshBasicMaterial({
             color: 0x4ade80,
-            emissive: 0x16a34a,
-            emissiveIntensity: 0.95,
+            transparent: true,
+            opacity: 0.95,
+            blending: THREE.AdditiveBlending,
+            depthWrite: false,
           }),
         );
-        blade.scale.set(1.9, 0.45, 0.55);
-        this.group.add(blade);
+        blade.scale.set(2.0, 0.45, 0.55);
+        const core = new THREE.Mesh(
+          new THREE.OctahedronGeometry(0.22, 0),
+          new THREE.MeshBasicMaterial({
+            color: 0xffffff,
+            transparent: true,
+            opacity: 0.95,
+            blending: THREE.AdditiveBlending,
+            depthWrite: false,
+          }),
+        );
+        core.scale.set(1.8, 0.35, 0.4);
+        this.group.add(blade, core);
         break;
       }
 
       case 'fireball':
       case 'arcane':
       case 'holy': {
-        const coreColor =
-          kind === 'fireball' ? 0xf97316 : kind === 'holy' ? 0xfde047 : 0x60a5fa;
-        const glowColor =
-          kind === 'fireball' ? 0xfef08a : kind === 'holy' ? 0xffffff : 0xc084fc;
-        const r = kind === 'fireball' ? 0.44 : 0.34;
+        const outerColor =
+          kind === 'fireball' ? 0xf97316 : kind === 'holy' ? 0xfacc15 : 0x60a5fa;
+        this.trailColor = outerColor;
+        const r = kind === 'fireball' ? 0.48 : 0.36;
+        // 內層純白高光核心
         const core = new THREE.Mesh(
-          new THREE.SphereGeometry(r, 12, 10),
-          new THREE.MeshBasicMaterial({ color: coreColor }),
-        );
-        const halo = new THREE.Mesh(
-          new THREE.SphereGeometry(r * 1.45, 10, 8),
+          new THREE.SphereGeometry(r * 0.65, 12, 10),
           new THREE.MeshBasicMaterial({
-            color: glowColor,
+            color: 0xffffff,
             transparent: true,
-            opacity: 0.35,
+            opacity: 0.98,
+            blending: THREE.AdditiveBlending,
             depthWrite: false,
           }),
         );
-        this.group.add(core, halo);
+        // 外層高飽和彩色光暈球
+        const halo = new THREE.Mesh(
+          new THREE.SphereGeometry(r * 1.45, 12, 10),
+          new THREE.MeshBasicMaterial({
+            color: outerColor,
+            transparent: true,
+            opacity: 0.62,
+            blending: THREE.AdditiveBlending,
+            depthWrite: false,
+          }),
+        );
+        // 飛行尾焰錐
+        const tail = new THREE.Mesh(
+          new THREE.ConeGeometry(r * 1.05, r * 3.4, 8, 1, true),
+          new THREE.MeshBasicMaterial({
+            color: outerColor,
+            transparent: true,
+            opacity: 0.48,
+            blending: THREE.AdditiveBlending,
+            side: THREE.DoubleSide,
+            depthWrite: false,
+          }),
+        );
+        tail.rotation.z = Math.PI / 2;
+        tail.position.x = -r * 1.5;
+        this.group.add(core, halo, tail);
         break;
       }
     }
@@ -256,8 +328,21 @@ export class Projectile3D {
 
     this.group.position.copy(logicToWorld3D(this.x, this.y, 1.25));
     if (this.opts.visualKind === 'dagger') {
-      this.spin += dt * 18;
+      this.spin += dt * 20;
       this.group.rotation.y = this.spin;
+    }
+
+    // 發射發光拖尾微粒殘影
+    this.trailAccumMs += deltaMs;
+    if (this.trailAccumMs >= 36) {
+      this.trailAccumMs = 0;
+      const sparkSize =
+        this.opts.visualKind === 'fireball' || this.opts.visualKind === 'fire_wave'
+          ? 0.82
+          : this.opts.visualKind === 'pierce_arrow'
+            ? 0.72
+            : 0.48;
+      this.vfx.spawnTrailSpark(this.x, this.y, this.trailColor, sparkSize, 190, 1.25);
     }
 
     for (const m of monsters) {
@@ -273,6 +358,8 @@ export class Projectile3D {
 
         this.hitSet.add(m);
         const res = this.applyHitToMonster(m, 140);
+        this.vfx.spawnStarburstFlash(this.x, this.y, this.trailColor, res.isCrit ? 2.1 : 1.35, 190, 1.25);
+        this.vfx.spawnBurstParticles(this.x, this.y, this.trailColor, res.isCrit ? 8 : 5, 85, 1.2);
         onHit(m, res.killed);
 
         if (!this.opts.piercing) {
@@ -291,9 +378,16 @@ export class Projectile3D {
   ): void {
     const r = this.opts.aoeRadius ?? 90;
     const col = this.opts.aoeColor ?? 0xf97316;
-    this.vfx.spawnExplosionSphere(this.x, this.y, r * 0.72, col, 320);
-    this.vfx.spawnRingWave(this.x, this.y, r, col, 340);
-    this.vfx.spawnBurstParticles(this.x, this.y, col, 14, 120, 1.1);
+    this.vfx.spawnExplosionSphere(this.x, this.y, r * 0.72, col, 340);
+    this.vfx.spawnRingWave(this.x, this.y, r, col, 360);
+    this.vfx.spawnRingWave(this.x, this.y, r * 0.6, 0xffffff, 260);
+    this.vfx.spawnStarburstFlash(this.x, this.y, col, 2.8, 280, 1.3);
+    this.vfx.spawnBurstParticles(this.x, this.y, col, 14, 130, 1.15);
+    this.vfx.spawnImpactLight(this.x, this.y, col, 3.2, 15, 300);
+
+    if (this.opts.visualKind === 'ice_arrow') {
+      this.vfx.spawnIceSpikeBurst(this.x, this.y, r);
+    }
 
     for (const m of monsters) {
       if (!m.isAlive()) continue;
