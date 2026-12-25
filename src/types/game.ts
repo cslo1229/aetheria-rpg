@@ -642,6 +642,7 @@ export interface NetworkPlayerState {
   maxHp: number;
   mp?: number;
   maxMp?: number;
+  guildName?: string | null;
   guildTag?: string | null;
   guildColor?: string | null;
   equippedGear: Record<GearSlot, GearId | null>;

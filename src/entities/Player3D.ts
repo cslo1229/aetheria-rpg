@@ -46,6 +46,7 @@ export class Player3D {
   public facingAngle = Math.PI / 2;
   public basicAttackCooldownMs = 0;
   public guildHpBonusPct = 0;
+  public guildName: string | null = null;
   public guildTag: string | null = null;
   public guildColor: string | null = null;
 
@@ -214,9 +215,11 @@ export class Player3D {
     guildId: string | null,
     guildTag: string | null,
     guildColor: string | null,
+    guildName: string | null = null,
   ): void {
     const prevHpPct = this.guildHpBonusPct;
     this.guildHpBonusPct = Math.max(0, Math.min(30, hpBonusPct));
+    this.guildName = guildName;
     this.guildTag = guildTag;
     this.guildColor = guildColor;
     this.state.guildId = guildId;

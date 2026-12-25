@@ -333,7 +333,14 @@ export class GameEngine3D {
             guild?.id ?? null,
             guild?.tag ?? null,
             guild?.color ?? null,
+            guild?.name ?? null,
           );
+          if (this.isPlaying) {
+            const localNet = this.buildLocalNetworkState();
+            if (localNet) {
+              this.multiplayer.syncLocalPlayer(localNet, Date.now(), true);
+            }
+          }
           if (guild && this.isPlaying) {
             void GuildSystem.syncMemberProfile({
               name: this.player.state.characterName,
@@ -454,6 +461,7 @@ export class GameEngine3D {
         curGuild.id,
         curGuild.tag,
         curGuild.color,
+        curGuild.name,
       );
       void GuildSystem.syncMemberProfile({
         name: this.player.state.characterName,
@@ -2190,8 +2198,9 @@ export class GameEngine3D {
       maxHp: this.player.derived.maxHp,
       mp: Math.round(this.player.state.mp),
       maxMp: this.player.derived.maxMp,
-      guildTag: gMeta.guildTag,
-      guildColor: gMeta.guildColor,
+      guildName: gMeta.guildName ?? '',
+      guildTag: gMeta.guildTag ?? '',
+      guildColor: gMeta.guildColor ?? '',
       equippedGear: { ...this.player.state.equippedGear },
     };
   }

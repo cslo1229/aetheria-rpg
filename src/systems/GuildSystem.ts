@@ -447,12 +447,18 @@ class GuildSystemService {
     return computeGuildAura(this.guild?.level ?? 0);
   }
 
-  getMyGuildMeta(): { guildId: string | null; guildTag: string | null; guildColor: string | null } {
+  getMyGuildMeta(): {
+    guildId: string | null;
+    guildName: string | null;
+    guildTag: string | null;
+    guildColor: string | null;
+  } {
     if (!this.guild) {
-      return { guildId: null, guildTag: null, guildColor: null };
+      return { guildId: null, guildName: null, guildTag: null, guildColor: null };
     }
     return {
       guildId: this.guild.id,
+      guildName: this.guild.name,
       guildTag: this.guild.tag,
       guildColor: this.guild.color,
     };

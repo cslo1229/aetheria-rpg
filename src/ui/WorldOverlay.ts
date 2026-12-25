@@ -175,21 +175,41 @@ export class WorldOverlay {
       }
     }
 
-    // 1.7 本機玩家頭頂公會稱號（已入會時顯示代表色 [TAG]）
-    if (player && player.guildTag) {
+    // 1.7 本機玩家頭頂雙行名牌（第 1 行：公會名稱［已入會時］；第 2 行：暖金白色 Lv.XX 個人名稱）
+    if (player) {
       if (!this.localPlayerGuildEl) {
         const el = document.createElement('div');
-        el.className = 'world-tag local-player-guild-tag';
+        el.className = 'world-tag local-player-hud';
+        el.innerHTML = `
+          <div class="player-guild-line"></div>
+          <div class="player-name-line self"></div>
+        `;
         this.container.appendChild(el);
         this.localPlayerGuildEl = el;
       }
-      const p = projectToScreen(player.model.getHeadWorldPosition(0.38));
+      const p = projectToScreen(player.model.getHeadWorldPosition(0.36));
       if (p.visible) {
-        const c = player.guildColor || '#f59e0b';
         this.localPlayerGuildEl.style.display = 'flex';
         this.localPlayerGuildEl.style.left = `${p.x}px`;
         this.localPlayerGuildEl.style.top = `${p.y}px`;
-        this.localPlayerGuildEl.innerHTML = `<span class="guild-tag-pill" style="border-color:${c};color:${c};">[${player.guildTag}]</span>`;
+        const gLine = this.localPlayerGuildEl.querySelector('.player-guild-line') as HTMLDivElement;
+        const nLine = this.localPlayerGuildEl.querySelector('.player-name-line') as HTMLDivElement;
+        const guildDisplay =
+          player.guildName && player.guildTag
+            ? `[${player.guildTag}] ${player.guildName}`
+            : player.guildName
+              ? `<${player.guildName}>`
+              : player.guildTag
+                ? `[${player.guildTag}]`
+                : '';
+        if (guildDisplay) {
+          gLine.style.display = 'block';
+          gLine.textContent = guildDisplay;
+          gLine.style.color = player.guildColor || '#f59e0b';
+        } else {
+          gLine.style.display = 'none';
+        }
+        nLine.textContent = `Lv.${player.state.level} ${player.state.characterName}`;
       } else {
         this.localPlayerGuildEl.style.display = 'none';
       }
@@ -197,7 +217,7 @@ export class WorldOverlay {
       this.localPlayerGuildEl.style.display = 'none';
     }
 
-    // 1.8 同圖遠端玩家青綠色名牌、公會標籤、等級與血條
+    // 1.8 同圖遠端玩家雙行名牌（公會名稱＋角色名稱）與血條
     const activeRemoteUids = new Set<string>();
     for (const rp of remotePlayers) {
       activeRemoteUids.add(rp.uid);
@@ -206,21 +226,21 @@ export class WorldOverlay {
         const root = document.createElement('div');
         root.className = 'world-tag remote-player-hud';
         root.innerHTML = `
-          <div class="remote-guild-tag"></div>
-          <div class="remote-player-label"></div>
+          <div class="player-guild-line remote-guild-line"></div>
+          <div class="player-name-line remote-player-label"></div>
           <div class="remote-hp-track"><div class="remote-hp-fill"></div></div>
         `;
         this.container.appendChild(root);
         entry = {
           root,
-          guildTag: root.querySelector('.remote-guild-tag') as HTMLDivElement,
+          guildTag: root.querySelector('.remote-guild-line') as HTMLDivElement,
           label: root.querySelector('.remote-player-label') as HTMLDivElement,
           fill: root.querySelector('.remote-hp-fill') as HTMLDivElement,
         };
         this.remotePlayerEls.set(rp.uid, entry);
       }
 
-      const p = projectToScreen(rp.model.getHeadWorldPosition(0.32));
+      const p = projectToScreen(rp.model.getHeadWorldPosition(0.36));
       if (!p.visible) {
         entry.root.style.display = 'none';
         continue;
@@ -228,16 +248,24 @@ export class WorldOverlay {
       entry.root.style.display = 'flex';
       entry.root.style.left = `${p.x}px`;
       entry.root.style.top = `${p.y}px`;
-      if (rp.guildTag) {
-        const c = rp.guildColor || '#f59e0b';
-        entry.guildTag.style.display = 'inline-block';
-        entry.guildTag.textContent = `[${rp.guildTag}]`;
-        entry.guildTag.style.color = c;
-        entry.guildTag.style.borderColor = c;
+
+      const remoteGuildDisplay =
+        rp.guildName && rp.guildTag
+          ? `[${rp.guildTag}] ${rp.guildName}`
+          : rp.guildName
+            ? `<${rp.guildName}>`
+            : rp.guildTag
+              ? `[${rp.guildTag}]`
+              : '';
+      if (remoteGuildDisplay) {
+        entry.guildTag.style.display = 'block';
+        entry.guildTag.textContent = remoteGuildDisplay;
+        entry.guildTag.style.color = rp.guildColor || '#f59e0b';
       } else {
         entry.guildTag.style.display = 'none';
       }
       entry.label.classList.toggle('party-member', rp.isPartyMember);
+      entry.label.classList.toggle('other-player', !rp.isPartyMember);
       entry.root.classList.toggle('party-member', rp.isPartyMember);
       entry.label.textContent = rp.isPartyMember
         ? `🛡 Lv.${rp.level} ${rp.name}`
@@ -350,7 +378,7 @@ export class WorldOverlay {
 
       let headPos: THREE.Vector3 | null = null;
       if (targetKey === 'local' && player) {
-        headPos = player.model.getHeadWorldPosition(0.55);
+        headPos = player.model.getHeadWorldPosition(0.85);
       } else {
         const rp = remotePlayers.find((r) => r.uid === targetKey);
         if (rp) {

@@ -461,20 +461,27 @@ export class MultiplayerSystem {
   }
 
   /** 100ms 節流＋髒值比對同步本機玩家座標與裝備外觀 */
-  syncLocalPlayer(state: Omit<NetworkPlayerState, 'uid' | 'updatedAt'>, nowMs: number): void {
+  syncLocalPlayer(
+    state: Omit<NetworkPlayerState, 'uid' | 'updatedAt'>,
+    nowMs: number,
+    force = false,
+  ): void {
     const myUid = this.getMyUid();
     const fullState: NetworkPlayerState = {
       ...state,
+      guildName: state.guildName ?? '',
+      guildTag: state.guildTag ?? '',
+      guildColor: state.guildColor ?? '',
       uid: myUid,
       updatedAt: nowMs,
     };
     this.latestLocalState = fullState;
 
     if (!this.isOnline() || !rtdb || !this.currentRoomKey) return;
-    if (nowMs - this.lastPlayerSyncMs < PLAYER_SYNC_INTERVAL_MS) return;
+    if (!force && nowMs - this.lastPlayerSyncMs < PLAYER_SYNC_INTERVAL_MS) return;
 
     const prev = this.lastPlayerPayload;
-    if (prev) {
+    if (!force && prev) {
       const moved = Math.hypot(fullState.x - prev.x, fullState.y - prev.y) > 2;
       const turned = Math.abs(fullState.rotY - prev.rotY) > 0.08;
       const gearChanged =
@@ -493,6 +500,7 @@ export class MultiplayerSystem {
         fullState.level !== prev.level ||
         fullState.name !== prev.name ||
         fullState.advancedClassId !== prev.advancedClassId ||
+        fullState.guildName !== prev.guildName ||
         fullState.guildTag !== prev.guildTag ||
         fullState.guildColor !== prev.guildColor;
       if (!changed) return;
