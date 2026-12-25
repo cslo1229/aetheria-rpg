@@ -46,6 +46,12 @@ export class MenuOverlay {
   private selectedClass: ClassId = 'warrior';
   private selectedGender: Gender = 'male';
   private customName = '';
+  private createNameFeedback: { state: 'idle' | 'checking' | 'ok' | 'error'; text: string } = {
+    state: 'idle',
+    text: '',
+  };
+  private createBusy = false;
+  private lastBackfilledUid: string | null = null;
   private importText = '';
   private statusMsg = '';
   private statusError = false;
@@ -57,6 +63,10 @@ export class MenuOverlay {
   ) {
     AuthSystem.subscribe((snap) => {
       this.authState = snap;
+      if (snap.user?.uid && snap.user.uid !== this.lastBackfilledUid) {
+        this.lastBackfilledUid = snap.user.uid;
+        void SaveSystem.backfillLegacyNamesIfAvailable();
+      }
       if (this.isShown) {
         this.reloadStore();
         this.render();
@@ -453,12 +463,17 @@ export class MenuOverlay {
     });
 
     this.container.querySelector('#btn-confirm-del')?.addEventListener('click', () => {
+      const deletingSlot = this.store.slots[this.activeSlot];
+      const deletingName = deletingSlot?.characterName ?? '';
       SaveSystem.deleteSlot(this.activeSlot);
+      if (deletingName) {
+        void SaveSystem.releaseCharacterName(deletingName, this.activeSlot);
+      }
       void AuthSystem.pushSlotsToCloud();
       this.reloadStore();
       this.viewMode = 'slots';
       this.statusError = false;
-      this.statusMsg = `已刪除角色槽位 ${this.activeSlot}。`;
+      this.statusMsg = `已刪除角色槽位 ${this.activeSlot}，並已釋放角色名稱。`;
       this.render();
     });
 
@@ -570,13 +585,23 @@ export class MenuOverlay {
               type="text"
               id="input-char-name"
               class="char-name-input"
-              maxlength="14"
-              placeholder="輸入角色名稱（可留空）"
+              maxlength="12"
+              placeholder="輸入角色名稱（2–12 字，全服唯一）"
               value="${this.customName.replace(/"/g, '&quot;')}"
             />
             <button id="btn-gender-male" class="btn-classic ${this.selectedGender === 'male' ? 'btn-indigo' : 'btn-wood'}">男角色</button>
             <button id="btn-gender-female" class="btn-classic ${this.selectedGender === 'female' ? 'btn-crimson' : 'btn-wood'}">女角色</button>
           </div>
+          <div
+            id="create-name-feedback"
+            style="min-height:18px;font-size:12px;font-weight:800;margin-top:2px;text-align:center;color:${
+              this.createNameFeedback.state === 'ok'
+                ? '#4ade80'
+                : this.createNameFeedback.state === 'error'
+                  ? '#fca5a5'
+                  : '#fde68a'
+            }"
+          >${this.createNameFeedback.text}</div>
         </div>
 
         <div class="menu-cards">${cardsHtml}</div>
@@ -584,15 +609,47 @@ export class MenuOverlay {
         <div class="menu-footer">
           <div class="menu-actions">
             <button id="btn-back-slots" class="btn-classic btn-wood">← 返回 3 槽位</button>
-            <button id="btn-confirm-create" class="btn-classic btn-crimson">確認建立並進入冒險</button>
+            <button id="btn-confirm-create" class="btn-classic btn-crimson" ${this.createBusy ? 'disabled' : ''}>
+              ${this.createBusy ? '驗證名稱並建立中...' : '確認建立並進入冒險'}
+            </button>
           </div>
         </div>
       </div>
     `;
 
     const nameInput = this.container.querySelector('#input-char-name') as HTMLInputElement | null;
+    const feedbackEl = this.container.querySelector('#create-name-feedback') as HTMLDivElement | null;
+    const confirmBtn = this.container.querySelector('#btn-confirm-create') as HTMLButtonElement | null;
+
+    const setFeedback = (state: 'idle' | 'checking' | 'ok' | 'error', text: string) => {
+      this.createNameFeedback = { state, text };
+      if (!feedbackEl) return;
+      feedbackEl.textContent = text;
+      feedbackEl.style.color =
+        state === 'ok' ? '#4ade80' : state === 'error' ? '#fca5a5' : '#fde68a';
+    };
+
     nameInput?.addEventListener('input', () => {
       this.customName = nameInput.value;
+      if (this.createNameFeedback.state !== 'idle') {
+        setFeedback('idle', '');
+      }
+    });
+
+    nameInput?.addEventListener('blur', async () => {
+      const val = (nameInput.value ?? '').trim();
+      if (!val) {
+        setFeedback('idle', '');
+        return;
+      }
+      setFeedback('checking', '🔍 正在檢查名稱是否可用...');
+      const res = await SaveSystem.checkNameAvailability(val, this.activeSlot);
+      if (nameInput.value.trim() !== val) return;
+      if (res.ok) {
+        setFeedback('ok', `✅ 名稱「${res.displayName}」可用！`);
+      } else {
+        setFeedback('error', `❌ ${res.error}`);
+      }
     });
 
     this.container.querySelector('#btn-gender-male')?.addEventListener('click', () => {
@@ -614,18 +671,46 @@ export class MenuOverlay {
     });
 
     this.container.querySelector('#btn-back-slots')?.addEventListener('click', () => {
+      this.createNameFeedback = { state: 'idle', text: '' };
       this.viewMode = 'slots';
       this.render();
     });
 
-    this.container.querySelector('#btn-confirm-create')?.addEventListener('click', () => {
+    confirmBtn?.addEventListener('click', async () => {
+      if (this.createBusy) return;
+      const rawName = (nameInput?.value ?? this.customName).trim();
+      const v = SaveSystem.validateCharacterName(rawName);
+      if (!v.ok) {
+        setFeedback('error', `❌ ${v.error}`);
+        nameInput?.focus();
+        return;
+      }
+
+      this.createBusy = true;
+      confirmBtn.disabled = true;
+      confirmBtn.textContent = '驗證名稱並建立中...';
+      setFeedback('checking', '🔍 正在驗證全服名稱唯一性...');
+
+      const res = await SaveSystem.reserveCharacterName(v.displayName, this.activeSlot);
+      this.createBusy = false;
+
+      if (!res.ok) {
+        confirmBtn.disabled = false;
+        confirmBtn.textContent = '確認建立並進入冒險';
+        setFeedback('error', `❌ ${res.error}`);
+        nameInput?.focus();
+        return;
+      }
+
+      this.createNameFeedback = { state: 'idle', text: '' };
       const freshSave = SaveSystem.createNewSave(
         this.selectedClass,
         this.selectedGender,
         this.activeSlot,
-        (nameInput?.value ?? this.customName).trim(),
+        res.displayName,
       );
       SaveSystem.writeSlot(this.activeSlot, freshSave);
+      void AuthSystem.pushSlotsToCloud();
       this.hide();
       this.onStartGame(freshSave);
     });

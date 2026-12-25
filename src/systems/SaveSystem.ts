@@ -1,4 +1,6 @@
+import { deleteDoc, doc, getDoc, runTransaction } from 'firebase/firestore';
 import { CLASS_CONFIGS, isAdvancedClassForBase } from '../config/classes';
+import { auth, firestoreDb as db, isFirebaseConfigured } from '../config/firebase';
 import {
   computeDerivedStats,
   LEGACY_SAVE_STORAGE_KEY,
@@ -655,5 +657,183 @@ export class SaveSystem {
       return { ok: false, error: '瀏覽器 localStorage 寫入失敗（空間可能已滿）。' };
     }
     return res;
+  }
+
+  // ==================== 全服帳號／角色名稱唯一性檢查（usernames/{normalizedName}） ====================
+
+  static normalizeCharacterName(raw: string): string {
+    return raw.trim().toLowerCase();
+  }
+
+  static validateCharacterName(
+    raw: string,
+  ): { ok: true; displayName: string; normalizedName: string } | { ok: false; error: string } {
+    const displayName = raw.trim();
+    if (!displayName) {
+      return { ok: false, error: '請輸入角色名稱（2–12 個字元）' };
+    }
+    const charLen = Array.from(displayName).length;
+    if (charLen < 2 || charLen > 12) {
+      return { ok: false, error: '角色名稱長度須為 2–12 個字元' };
+    }
+    // 禁止 Firestore 路徑與特殊控制符號（/ \ . # $ [ ] 等）
+    if (/[/.\\#$[\]\x00-\x1f\x7f]/.test(displayName)) {
+      return { ok: false, error: '名稱不可包含 / . # $ [ ] 等特殊符號' };
+    }
+    const normalizedName = this.normalizeCharacterName(displayName);
+    if (!normalizedName || normalizedName === '__proto__' || normalizedName === 'constructor') {
+      return { ok: false, error: '無效的角色名稱，請換一個名稱' };
+    }
+    return { ok: true, displayName, normalizedName };
+  }
+
+  static isLocalNameTaken(rawName: string, excludeSlotId?: SlotId): boolean {
+    const norm = this.normalizeCharacterName(rawName);
+    if (!norm) return false;
+    const store = this.loadStore().store;
+    for (const sid of [1, 2, 3] as SlotId[]) {
+      if (excludeSlotId && sid === excludeSlotId) continue;
+      const slot = store.slots[sid];
+      if (slot && this.normalizeCharacterName(slot.characterName) === norm) {
+        return true;
+      }
+    }
+    return false;
+  }
+
+  /** 即時檢查名稱是否可用（已登入查 Firestore usernames/；離線查本機槽位） */
+  static async checkNameAvailability(
+    rawName: string,
+    excludeSlotId?: SlotId,
+  ): Promise<{ ok: true; displayName: string; normalizedName: string } | { ok: false; error: string }> {
+    const v = this.validateCharacterName(rawName);
+    if (!v.ok) return v;
+
+    if (this.isLocalNameTaken(v.displayName, excludeSlotId)) {
+      return { ok: false, error: '此名稱與你其他槽位角色重複，請換一個名稱' };
+    }
+
+    const user = auth?.currentUser;
+    if (isFirebaseConfigured && db && user) {
+      try {
+        const snap = await getDoc(doc(db, 'usernames', v.normalizedName));
+        if (snap.exists()) {
+          const data = snap.data() as { uid?: string; slotId?: number };
+          const isSameSlot = data.uid === user.uid && excludeSlotId && data.slotId === excludeSlotId;
+          if (!isSameSlot) {
+            return { ok: false, error: '此名稱已被使用，請換一個名稱' };
+          }
+        }
+      } catch {
+        // 網路或權限短暫異常時不誤判，交由建立時 Transaction 把關
+      }
+    }
+
+    return v;
+  }
+
+  /**
+   * 建立新角色時原子預留全服唯一名稱：
+   * - 已登入：使用 Firestore runTransaction 確保不撞名後寫入 usernames/{normalizedName}
+   * - 離線訪客：檢查本機其餘槽位不重複
+   */
+  static async reserveCharacterName(
+    rawName: string,
+    slotId: SlotId,
+  ): Promise<{ ok: true; displayName: string } | { ok: false; error: string }> {
+    const v = this.validateCharacterName(rawName);
+    if (!v.ok) return v;
+
+    if (this.isLocalNameTaken(v.displayName, slotId)) {
+      return { ok: false, error: '此名稱與你其他槽位角色重複，請換一個名稱' };
+    }
+
+    const user = auth?.currentUser;
+    if (!isFirebaseConfigured || !db || !user) {
+      return { ok: true, displayName: v.displayName };
+    }
+
+    const nameRef = doc(db, 'usernames', v.normalizedName);
+    try {
+      const result = await runTransaction(db, async (tx) => {
+        const snap = await tx.get(nameRef);
+        if (snap.exists()) {
+          const existing = snap.data() as { uid?: string; slotId?: number };
+          if (!(existing.uid === user.uid && existing.slotId === slotId)) {
+            return { ok: false as const, error: '此名稱已被使用，請換一個名稱' };
+          }
+          return { ok: true as const, displayName: v.displayName };
+        }
+        tx.set(nameRef, {
+          uid: user.uid,
+          slotId,
+          displayName: v.displayName,
+          createdAt: Date.now(),
+        });
+        return { ok: true as const, displayName: v.displayName };
+      });
+      return result;
+    } catch (err) {
+      const code = (err as { code?: string })?.code ?? '';
+      if (code === 'permission-denied') {
+        return {
+          ok: false,
+          error: '名稱檢查權限不足（請確認已發佈最新版 firestore.rules）',
+        };
+      }
+      return { ok: false, error: '雲端名稱驗證失敗，請檢查網路後再試' };
+    }
+  }
+
+  /** 刪除角色槽位時釋放屬於自己的名稱索引 */
+  static async releaseCharacterName(rawName: string, slotId: SlotId): Promise<void> {
+    const v = this.validateCharacterName(rawName);
+    if (!v.ok) return;
+    const user = auth?.currentUser;
+    if (!isFirebaseConfigured || !db || !user) return;
+
+    const nameRef = doc(db, 'usernames', v.normalizedName);
+    try {
+      const snap = await getDoc(nameRef);
+      if (!snap.exists()) return;
+      const data = snap.data() as { uid?: string; slotId?: number };
+      if (data.uid === user.uid && (!data.slotId || data.slotId === slotId)) {
+        await deleteDoc(nameRef);
+      }
+    } catch {
+      // ignore cleanup error
+    }
+  }
+
+  /** 舊存檔溫和相容：登入後若舊角色名稱尚未被他人佔用，自動靜默補登錄至 usernames/ */
+  static async backfillLegacyNamesIfAvailable(store?: SaveSlotStore): Promise<void> {
+    const user = auth?.currentUser;
+    if (!isFirebaseConfigured || !db || !user) return;
+    const targetStore = store ?? this.loadStore().store;
+
+    for (const sid of [1, 2, 3] as SlotId[]) {
+      const slot = targetStore.slots[sid];
+      if (!slot) continue;
+      const v = this.validateCharacterName(slot.characterName);
+      if (!v.ok) continue;
+
+      const nameRef = doc(db, 'usernames', v.normalizedName);
+      try {
+        const snap = await getDoc(nameRef);
+        if (snap.exists()) continue;
+        await runTransaction(db, async (tx) => {
+          const latest = await tx.get(nameRef);
+          if (latest.exists()) return;
+          tx.set(nameRef, {
+            uid: user.uid,
+            slotId: sid,
+            displayName: v.displayName,
+            createdAt: Date.now(),
+          });
+        });
+      } catch {
+        // 舊角色絕不因補登錄失敗而被鎖死
+      }
+    }
   }
 }
