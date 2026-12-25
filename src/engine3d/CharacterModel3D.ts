@@ -78,6 +78,7 @@ export class CharacterModel3D {
   private proceduralPlayerChildren: THREE.Object3D[] = [];
   private externalModelGroup: THREE.Group | null = null;
   private priestFeetRing: THREE.Mesh | null = null;
+  private femaleHairPivot: THREE.Group | null = null;
   private bowStringTop: THREE.Mesh | null = null;
   private bowStringBottom: THREE.Mesh | null = null;
   private bowArrowMesh: THREE.Group | null = null;
@@ -1264,9 +1265,11 @@ export class CharacterModel3D {
       box.getCenter(center);
 
       const rawHeight = size.y > 0.01 ? size.y : 2.5;
-      const targetHeight = gender === 'female' ? this.baseHeight * 0.96 : this.baseHeight;
+      const isFemale = gender === 'female';
+      const targetHeight = isFemale ? this.baseHeight * 0.96 : this.baseHeight;
       const uniformScale = targetHeight / rawHeight;
-      const widthScale = gender === 'female' ? uniformScale * 0.95 : uniformScale;
+      // 男角維持標準英挺比例 (1.0)；女角 X/Z 軸略為纖細 (0.91)、Y 軸輕巧 (0.96)
+      const widthScale = isFemale ? uniformScale * 0.91 : uniformScale;
 
       rawModel.scale.set(widthScale, uniformScale, widthScale);
       rawModel.position.set(
@@ -1275,9 +1278,19 @@ export class CharacterModel3D {
         -center.z * widthScale,
       );
 
-      // 2. 註冊所有子網格材質至受擊閃白／隱身／狀態染色管理列表，並為祭司套用聖白金光色調
+      // 2. 註冊所有子網格材質至受擊閃白／隱身／狀態染色管理列表，並套用祭司聖光與女角柔和提亮色調
       const isPriest = classId === 'priest';
-      const warmHolyTint = new THREE.Color(0xfff5d6);
+      const warmHolyTint = new THREE.Color(isFemale ? 0xfff7e6 : 0xfff5d6);
+      const femaleTintByClass: Record<ClassId, { tint: number; blend: number; emissive: number; ei: number }> = {
+        warrior: { tint: 0xffe4e6, blend: 0.24, emissive: 0xf43f5e, ei: 0.06 },
+        thief: { tint: 0xf5d0fe, blend: 0.22, emissive: 0xc084fc, ei: 0.06 },
+        archer: { tint: 0xecfccb, blend: 0.22, emissive: 0x84cc16, ei: 0.06 },
+        wizard: { tint: 0xe0f2fe, blend: 0.26, emissive: 0x38bdf8, ei: 0.08 },
+        priest: { tint: 0xfff1f2, blend: 0.2, emissive: 0xfbbf24, ei: 0.18 },
+      };
+      const fTint = femaleTintByClass[classId];
+      const fTintColor = new THREE.Color(fTint.tint);
+
       rawModel.traverse((child) => {
         const mesh = child as THREE.Mesh;
         if (!mesh.isMesh) return;
@@ -1288,10 +1301,15 @@ export class CharacterModel3D {
         for (const m of mats) {
           if (!(m instanceof THREE.MeshStandardMaterial)) continue;
           if (isPriest) {
-            m.color.lerp(warmHolyTint, 0.56);
-            m.emissive.setHex(0xf59e0b);
-            m.emissiveIntensity = 0.16;
+            m.color.lerp(warmHolyTint, isFemale ? 0.62 : 0.56);
+            m.emissive.setHex(isFemale ? 0xfbbf24 : 0xf59e0b);
+            m.emissiveIntensity = isFemale ? 0.18 : 0.16;
             m.roughness = Math.min(m.roughness, 0.58);
+          } else if (isFemale) {
+            m.color.lerp(fTintColor, fTint.blend);
+            m.emissive.setHex(fTint.emissive);
+            m.emissiveIntensity = Math.max(m.emissiveIntensity, fTint.ei);
+            m.roughness = Math.max(0.38, m.roughness - 0.06);
           }
           this.managedMaterials.push({
             mat: m,
@@ -1341,8 +1359,9 @@ export class CharacterModel3D {
       this.externalModelGroup = wrapper;
       this.bodyGroup.add(wrapper);
 
-      // 6. 綁定 KayKit 骨骼（含 handslot.l / handslot.r）並掛載 5 大職業武器（優先載入武器 .glb，否則使用精緻 3D 武器過渡）
+      // 6. 綁定 KayKit 骨骼（含 head / chest / handslot.l / handslot.r）並掛載男女專屬外觀配件與 5 大職業武器
       this.rigBones = this.bindExternalRigBones(rawModel);
+      this.attachGenderAccessories(classId, gender, this.rigBones, wrapper, targetHeight);
       await this.attachWeaponsToHandSlots(classId, this.rigBones);
       if (this.disposed) {
         disposeObject3D(wrapper);
@@ -1369,6 +1388,157 @@ export class CharacterModel3D {
         `[CharacterModel3D] 無法載入職業模型 ${url}，維持程序化 3D 模型安全降級：`,
         err,
       );
+    }
+  }
+
+  /**
+   * 男女外觀專屬配件：
+   * - 女角：掛載於 head 骨骼（若無則掛在模型頂部）的職業配色高馬尾／雙髮髻＋絲帶蝴蝶結與小花髮飾（隨移動自然擺動）
+   * - 男角：保留俐落造型，於 chest 骨骼微幅強化金屬肩甲英氣感
+   */
+  private attachGenderAccessories(
+    classId: ClassId,
+    gender: Gender,
+    rig: ExternalRigBindings,
+    fallbackParent: THREE.Group,
+    targetHeight: number,
+  ): void {
+    const classStyles: Record<
+      ClassId,
+      { hair: number; ribbon: number; flower: number; metal: number; style: 'ponytail' | 'buns' }
+    > = {
+      warrior: { hair: 0x991b1b, ribbon: 0xf43f5e, flower: 0xfef08a, metal: 0xf59e0b, style: 'ponytail' },
+      thief: { hair: 0x3b0764, ribbon: 0xe879f9, flower: 0x5eead4, metal: 0x34d399, style: 'ponytail' },
+      archer: { hair: 0xb45309, ribbon: 0x4ade80, flower: 0xfef08a, metal: 0x22c55e, style: 'ponytail' },
+      wizard: { hair: 0x1d4ed8, ribbon: 0x38bdf8, flower: 0xf9a8d4, metal: 0x60a5fa, style: 'buns' },
+      priest: { hair: 0xfde68a, ribbon: 0xfb7185, flower: 0xffffff, metal: 0xfacc15, style: 'buns' },
+    };
+    const pal = classStyles[classId];
+
+    if (gender === 'female') {
+      const hairMat = this.makeMat(pal.hair, { roughness: 0.52 });
+      const ribbonMat = this.makeMat(pal.ribbon, {
+        roughness: 0.35,
+        emissive: pal.ribbon,
+        emissiveIntensity: 0.32,
+      });
+      const flowerMat = this.makeMat(pal.flower, {
+        roughness: 0.28,
+        emissive: pal.flower,
+        emissiveIntensity: 0.55,
+      });
+
+      const headHost = rig.head?.bone ?? fallbackParent;
+      const onHeadBone = Boolean(rig.head?.bone);
+      const root = new THREE.Group();
+      root.position.set(0, onHeadBone ? 0.54 : targetHeight * 0.72, onHeadBone ? -0.38 : -0.34);
+      headHost.add(root);
+
+      // 可隨移動擺動的馬尾／絲帶樞軸
+      const hairPivot = new THREE.Group();
+      this.femaleHairPivot = hairPivot;
+      root.add(hairPivot);
+
+      if (pal.style === 'ponytail') {
+        // 飄逸高馬尾（兩段錐體）
+        const upperTail = this.addMesh(
+          hairPivot,
+          new THREE.ConeGeometry(0.18, 0.56, 8),
+          hairMat,
+          0,
+          -0.22,
+          -0.14,
+        );
+        upperTail.rotation.x = Math.PI + 0.38;
+        const lowerTail = this.addMesh(
+          hairPivot,
+          new THREE.ConeGeometry(0.13, 0.44, 7),
+          hairMat,
+          0,
+          -0.56,
+          -0.26,
+        );
+        lowerTail.rotation.x = Math.PI + 0.2;
+      } else {
+        // 法師／祭司：雙側優雅髮髻＋兩束垂墜髮辮
+        for (const sx of [-1, 1]) {
+          this.addMesh(root, new THREE.SphereGeometry(0.17, 10, 8), hairMat, sx * 0.36, 0.08, 0.1);
+          const lock = this.addMesh(
+            hairPivot,
+            new THREE.ConeGeometry(0.095, 0.48, 7),
+            hairMat,
+            sx * 0.34,
+            -0.26,
+            0.02,
+          );
+          lock.rotation.x = Math.PI + 0.16;
+          lock.rotation.z = sx * 0.12;
+        }
+      }
+
+      // 精緻絲帶蝴蝶結（左右雙蝶翼＋兩條飄帶）
+      for (const sx of [-1, 1]) {
+        const wing = this.addMesh(
+          root,
+          new THREE.ConeGeometry(0.13, 0.24, 5),
+          ribbonMat,
+          sx * 0.16,
+          0.08,
+          -0.02,
+          false,
+        );
+        wing.rotation.z = sx * (Math.PI * 0.44);
+        wing.rotation.y = sx * 0.25;
+
+        const tail = this.addMesh(
+          hairPivot,
+          new THREE.BoxGeometry(0.065, 0.42, 0.022),
+          ribbonMat,
+          sx * 0.09,
+          -0.22,
+          -0.06,
+          false,
+        );
+        tail.rotation.z = sx * 0.24;
+        tail.rotation.x = 0.22;
+      }
+      // 蝴蝶結中心花朵／珍珠點綴
+      this.addMesh(root, new THREE.OctahedronGeometry(0.085, 0), flowerMat, 0, 0.08, -0.04, false);
+
+      // 頭側精緻小花髮飾（從前方／側面俯視一樣清楚可辨女角）
+      const sideFlower = new THREE.Group();
+      sideFlower.position.set(0.36, 0.16, 0.22);
+      for (let i = 0; i < 4; i++) {
+        const a = (i / 4) * Math.PI * 2;
+        this.addMesh(
+          sideFlower,
+          new THREE.SphereGeometry(0.055, 6, 6),
+          ribbonMat,
+          Math.cos(a) * 0.055,
+          Math.sin(a) * 0.055,
+          0,
+          false,
+        );
+      }
+      this.addMesh(sideFlower, new THREE.SphereGeometry(0.045, 6, 6), flowerMat, 0, 0, 0.02, false);
+      root.add(sideFlower);
+    } else {
+      // 男角：維持俐落無髮飾造型，於 chest 骨骼加上微幅英氣金屬肩飾
+      const chestHost = rig.chest?.bone;
+      if (chestHost) {
+        const metalMat = this.makeMat(pal.metal, { roughness: 0.32, metalness: 0.72 });
+        for (const sx of [-1, 1]) {
+          const pauldron = this.addMesh(
+            chestHost,
+            new THREE.SphereGeometry(0.15, 8, 6, 0, Math.PI * 2, 0, Math.PI * 0.55),
+            metalMat,
+            sx * 0.34,
+            0.22,
+            0,
+          );
+          pauldron.rotation.z = -sx * 0.35;
+        }
+      }
     }
   }
 
@@ -1703,6 +1873,16 @@ export class CharacterModel3D {
     phase: number,
     punch: number,
   ): void {
+    // 女角馬尾／雙髮辮與絲帶飄帶隨移動自然擺動
+    if (this.femaleHairPivot) {
+      this.femaleHairPivot.rotation.x = isMoving
+        ? 0.34 + Math.sin(phase * 1.6) * 0.16
+        : 0.06 + Math.sin(this.idleTime * 2.4) * 0.04;
+      this.femaleHairPivot.rotation.z = isMoving
+        ? Math.sin(phase) * 0.12
+        : Math.sin(this.idleTime * 1.9) * 0.03;
+    }
+
     // 雙段 V 字形發光弓弦拉滿＋箭矢大幅後拉特效（45° 俯視角清晰可見）
     if (this.bowStringTop && this.bowStringBottom && this.bowStringMat) {
       const pullBack = punch * 0.56;
