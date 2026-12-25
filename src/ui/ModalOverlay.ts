@@ -1191,6 +1191,8 @@ export class ModalOverlay {
 
   private renderSkillTree(s: HudSnapshot): void {
     const cls = CLASS_CONFIGS[s.classId];
+    const adv = s.advancedClassId ? ADVANCED_CLASS_CONFIGS[s.advancedClassId] : null;
+    const treeTitle = adv ? `${adv.name} · 技能樹` : `${cls.name} · 5 階技能樹`;
     const skills = getSkillsForClass(s.classId);
     const activeSkill = skills[this.selectedSkillTier - 1] ?? skills[0];
     const activeLv = s.skillLevels[activeSkill.id] ?? 0;
@@ -1222,11 +1224,44 @@ export class ModalOverlay {
       })
       .join('');
 
+    const advSectionHtml = adv
+      ? `
+        <div class="adv-skilltree-section">
+          <div class="adv-skilltree-header">
+            <span style="font-weight:900;color:#92400e;font-size:14.5px">👑 二轉專屬區塊 — ${adv.name}（${adv.roleLabel}）</span>
+            <span class="adv-unlocked-pill">✅ 已解鎖</span>
+          </div>
+          <div class="adv-skilltree-grid">
+            <div class="adv-skilltree-card">
+              <div style="font-size:12.5px;font-weight:900;color:#b45309">🌟 二轉被動天賦：${adv.passiveTitle}</div>
+              <div style="font-size:12.5px;color:#381e10;line-height:1.5;margin-top:3px">${adv.passiveDesc}</div>
+              <div style="font-size:11px;font-weight:800;color:#1e7d5d;margin-top:4px">狀態：常駐生效（無需裝備）</div>
+            </div>
+            <div class="adv-skilltree-card adv-ult-card">
+              <div class="promo-ult-icon">${getSkillIconSvg(adv.ultimateId)}</div>
+              <div style="flex:1;min-width:0">
+                <div style="display:flex;justify-content:space-between;align-items:center;flex-wrap:wrap;gap:4px">
+                  <strong style="font-size:13.5px;color:#9e2219">⚡ 二轉專屬奧義 [R]：${adv.ultimateName}</strong>
+                  <span style="font-size:11px;font-weight:800;color:#78350f">耗魔 ${adv.ultimateMpCost} MP ｜ 冷卻 ${Math.round(adv.ultimateCooldownMs / 1000)} 秒</span>
+                </div>
+                <div style="font-size:12.5px;color:#381e10;line-height:1.5;margin-top:3px">${adv.ultimateDesc}</div>
+                <div style="font-size:11px;font-weight:800;color:#b45309;margin-top:4px">已解鎖・固定裝備於快捷鍵 [R] 與手機金邊奧義鍵</div>
+              </div>
+            </div>
+          </div>
+        </div>
+      `
+      : `
+        <div class="adv-skilltree-hint">
+          ✨ 達 Lv.${ADVANCED_PROMOTE_LEVEL} 可找晨光鎮「轉職導師 瑟蘭」解鎖二轉專屬被動與奧義（快捷鍵 R）
+        </div>
+      `;
+
     this.container.innerHTML = `
       <div class="modal-backdrop" id="modal-bg">
         <div class="scroll-modal" id="modal-card">
           <div class="scroll-modal-header">
-            <h2>✦ ${cls.name}・5 階技能樹（可用 SP：${s.skillPoints} ｜ 角色 Lv.${s.level}）</h2>
+            <h2>✦ ${treeTitle}（可用 SP：${s.skillPoints} ｜ 角色 Lv.${s.level}）</h2>
             <button class="btn-classic btn-crimson" id="btn-modal-close">關閉</button>
           </div>
           <div class="scroll-modal-body">
@@ -1270,6 +1305,8 @@ export class ModalOverlay {
                   .join('')}
               </div>
             </div>
+
+            ${advSectionHtml}
           </div>
         </div>
       </div>

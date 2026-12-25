@@ -190,11 +190,11 @@ export class HudOverlay {
 
   private buildDom(): void {
     const touchArcCoords: Array<{ right: number; bottom: number }> = [
-      { right: 108, bottom: 10 },
-      { right: 94, bottom: 84 },
-      { right: 20, bottom: 112 },
-      { right: 162, bottom: 92 },
-      { right: 100, bottom: 152 },
+      { right: 92, bottom: 8 },
+      { right: 84, bottom: 68 },
+      { right: 18, bottom: 90 },
+      { right: 146, bottom: 68 },
+      { right: 86, bottom: 128 },
     ];
 
     this.container.innerHTML = `
@@ -269,7 +269,7 @@ export class HudOverlay {
         <div class="boss-warn-bar" id="boss-warn" style="display:none"></div>
       </div>
 
-      <div class="hud-right-stack">
+      <div class="hud-right-stack" id="hud-right-stack">
         <div class="hud-top-right">
           <div class="hud-btn-wrap">
             <button class="btn-classic btn-jade" id="btn-hud-party" data-tooltip="即時 4 人組隊・共享經驗與共闖魔塔｜快捷鍵 P">👥 組隊 (P)</button>
@@ -283,7 +283,7 @@ export class HudOverlay {
             <button class="btn-classic btn-gold" id="btn-hud-mail" data-tooltip="好友郵箱（送裝／貨到付款）與全服拍賣行｜快捷鍵 M">✉ 郵箱/拍賣 (M)</button>
             <span class="hud-badge sp" id="badge-mail" style="display:none">1</span>
           </div>
-          <button class="btn-classic btn-gold" id="btn-hud-rank" data-tooltip="全服榮耀排行榜（魔塔層數／戰力／炎龍速刷）">🏆 排行</button>
+          <button class="btn-classic btn-gold hud-secondary-btn" id="btn-hud-rank" data-tooltip="全服榮耀排行榜（魔塔層數／戰力／炎龍速刷）">🏆 排行</button>
           <div class="hud-btn-wrap">
             <button class="btn-classic btn-jade" id="btn-hud-quests" data-tooltip="委託佈告欄・查看進度與領獎｜快捷鍵 L">委託 (L)</button>
             <span class="hud-badge sp" id="badge-quest" style="display:none">!</span>
@@ -296,10 +296,11 @@ export class HudOverlay {
             <button class="btn-classic btn-gold" id="btn-hud-char" data-tooltip="角色屬性配點、裝備詞條、背包與共用倉庫｜快捷鍵 C">角色／背包 (C)</button>
             <span class="hud-badge stat" id="badge-stat" style="display:none">+5</span>
           </div>
-          <button class="btn-classic btn-wood" id="btn-hud-save" data-tooltip="手動存檔、雲端同步與匯出／匯入存檔碼">存檔</button>
-          <button class="btn-classic btn-wood" id="btn-hud-touch" data-tooltip="切換電腦鍵鼠介面 / 手機觸控介面">觸控: 關</button>
-          <button class="btn-classic btn-wood" id="btn-hud-guide" data-tooltip="展開／收合電腦操作速查卡｜快捷鍵 H">? 操作</button>
-          <button class="btn-classic btn-indigo" id="btn-hud-menu" data-tooltip="自動存檔並返回主選單（切換角色槽位／帳號）">主選單</button>
+          <button class="btn-classic btn-wood hud-secondary-btn" id="btn-hud-save" data-tooltip="手動存檔、雲端同步與匯出／匯入存檔碼">存檔</button>
+          <button class="btn-classic btn-wood hud-secondary-btn" id="btn-hud-touch" data-tooltip="切換電腦鍵鼠介面 / 手機觸控介面">觸控: 關</button>
+          <button class="btn-classic btn-wood hud-secondary-btn" id="btn-hud-guide" data-tooltip="展開／收合電腦操作速查卡｜快捷鍵 H">? 操作</button>
+          <button class="btn-classic btn-indigo hud-secondary-btn" id="btn-hud-menu" data-tooltip="自動存檔並返回主選單（切換角色槽位／帳號）">主選單</button>
+          <button class="btn-classic btn-wood hud-more-btn" id="btn-hud-more" type="button">☰ 功能</button>
         </div>
 
         <div class="camera-dock" aria-label="3D 鏡頭與氛圍控制">
@@ -413,7 +414,7 @@ export class HudOverlay {
             </button>`,
             )
             .join('')}
-          <button class="touch-btn touch-ult" id="touch-ult" style="right:24px;bottom:238px;display:none">
+          <button class="touch-btn touch-ult" id="touch-ult" style="right:20px;bottom:148px;display:none">
             <div class="touch-icon-wrap">${getActionIconSvg('lock')}</div>
             <span class="t-name">奧義</span>
             <div class="slot-cd-mask" style="--cd-deg:0deg"></div>
@@ -587,6 +588,21 @@ export class HudOverlay {
     });
     this.container.querySelector('#btn-hud-save')?.addEventListener('click', () => {
       EventBus.emit(GAME_EVENTS.OPEN_SAVE_MANAGER);
+    });
+    const rightStackEl = this.container.querySelector('#hud-right-stack') as HTMLDivElement | null;
+    const moreBtnEl = this.container.querySelector('#btn-hud-more') as HTMLButtonElement | null;
+    moreBtnEl?.addEventListener('click', () => {
+      if (!rightStackEl) return;
+      const open = rightStackEl.classList.toggle('mobile-more-open');
+      moreBtnEl.textContent = open ? '✕ 收合' : '☰ 功能';
+    });
+    rightStackEl?.querySelectorAll('.hud-secondary-btn').forEach((btn) => {
+      btn.addEventListener('click', () => {
+        if (rightStackEl.classList.contains('mobile-more-open')) {
+          rightStackEl.classList.remove('mobile-more-open');
+          if (moreBtnEl) moreBtnEl.textContent = '☰ 功能';
+        }
+      });
     });
     this.touchToggleBtn.addEventListener('click', () => {
       this.touchEnabled = !this.touchEnabled;

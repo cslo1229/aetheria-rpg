@@ -3948,3 +3948,230 @@ body {
   box-shadow: 0 0 10px rgba(250, 204, 21, 0.55);
 }
 
+/* ==================== 技能樹：二轉專屬區塊 ==================== */
+.adv-skilltree-section {
+  margin-top: 10px;
+  padding: 10px 12px;
+  border-radius: 11px;
+  background: linear-gradient(180deg, rgba(254, 243, 199, 0.96), rgba(253, 230, 138, 0.78));
+  border: 2px solid #eab308;
+  box-shadow: 0 0 14px rgba(250, 204, 21, 0.35), inset 0 1px 0 rgba(255, 255, 255, 0.75);
+  display: flex;
+  flex-direction: column;
+  gap: 8px;
+}
+
+.adv-skilltree-header {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  flex-wrap: wrap;
+  gap: 6px;
+}
+
+.adv-unlocked-pill {
+  padding: 2px 8px;
+  border-radius: 999px;
+  background: #15803d;
+  color: #ecfdf5;
+  font-size: 11px;
+  font-weight: 900;
+}
+
+.adv-skilltree-grid {
+  display: grid;
+  grid-template-columns: repeat(auto-fit, minmax(230px, 1fr));
+  gap: 8px;
+}
+
+.adv-skilltree-card {
+  background: rgba(255, 251, 235, 0.92);
+  border: 1.5px solid rgba(217, 119, 6, 0.45);
+  border-radius: 9px;
+  padding: 8px 10px;
+}
+
+.adv-skilltree-card.adv-ult-card {
+  display: flex;
+  align-items: flex-start;
+  gap: 10px;
+  border-color: #d97706;
+}
+
+.adv-skilltree-hint {
+  margin-top: 8px;
+  padding: 7px 11px;
+  border-radius: 8px;
+  background: rgba(254, 243, 199, 0.72);
+  border: 1.5px dashed #d97706;
+  color: #78350f;
+  font-size: 12px;
+  font-weight: 800;
+  text-align: center;
+}
+
+/* ==================== 觸控技能盤防重疊重排（總高度 <= 202px） ==================== */
+.touch-right-arc {
+  width: 264px;
+  height: 206px;
+}
+
+.touch-atk {
+  right: 6px;
+  bottom: 6px;
+  width: 74px;
+  height: 74px;
+}
+
+.touch-skill {
+  width: 50px;
+  height: 50px;
+}
+
+.touch-btn.touch-ult {
+  width: 54px;
+  height: 54px;
+}
+
+.touch-interact {
+  right: 152px;
+  bottom: 6px;
+  width: 52px;
+  height: 52px;
+}
+
+.touch-pot {
+  width: 42px;
+  height: 42px;
+}
+
+.touch-pot-hp {
+  right: 212px;
+  bottom: 12px;
+}
+
+.touch-pot-mp {
+  right: 212px;
+  bottom: 64px;
+}
+
+/* 預設（電腦端）隱藏手機「☰ 功能」收合鈕 */
+.hud-more-btn {
+  display: none;
+}
+
+/* ==================== 手機橫屏零重疊優化（max-height: 540px） ==================== */
+@media (max-height: 540px) {
+  /* 1. 小地圖固定最右上角（總高約 70px，絕不往下壓） */
+  .minimap-wrap {
+    position: fixed;
+    top: max(5px, env(safe-area-inset-top));
+    right: max(5px, env(safe-area-inset-right));
+    width: 108px;
+    padding: 2px 3px 3px;
+    border-width: 1.5px;
+    z-index: 18;
+  }
+
+  #hud-minimap {
+    width: 100px;
+    height: 48px;
+  }
+
+  .minimap-title {
+    font-size: 9px;
+    padding-bottom: 1px;
+  }
+
+  /* 2. 右上主功能列緊湊橫排於小地圖正左方（頂部高度嚴格 <= 74px） */
+  .hud-right-stack {
+    top: max(5px, env(safe-area-inset-top));
+    right: calc(max(5px, env(safe-area-inset-right)) + 114px);
+    gap: 3px;
+    align-items: flex-end;
+    z-index: 19;
+  }
+
+  .hud-top-right {
+    flex-wrap: nowrap;
+    justify-content: flex-end;
+    gap: 3px;
+    max-width: calc(100vw - 340px);
+  }
+
+  .hud-top-right .btn-classic {
+    padding: 3px 6px;
+    font-size: 10px;
+    white-space: nowrap;
+  }
+
+  .hud-more-btn {
+    display: inline-flex;
+    align-items: center;
+    justify-content: center;
+  }
+
+  /* 次要按鈕與鏡頭條預設收合，點「☰ 功能」才浮動展開，絕不推擠小地圖與技能圈 */
+  .hud-right-stack .hud-secondary-btn,
+  .hud-right-stack .camera-dock {
+    display: none;
+  }
+
+  .hud-right-stack.mobile-more-open .hud-top-right {
+    flex-wrap: wrap;
+    background: rgba(34, 18, 9, 0.92);
+    border: 1.5px solid var(--gold-mid);
+    border-radius: 10px;
+    padding: 5px;
+    box-shadow: 0 6px 18px rgba(0, 0, 0, 0.55);
+  }
+
+  .hud-right-stack.mobile-more-open .hud-secondary-btn {
+    display: inline-flex;
+  }
+
+  .hud-right-stack.mobile-more-open .camera-dock {
+    display: flex;
+    padding: 3px 5px;
+    gap: 3px;
+  }
+
+  /* 在線人數與回城捲軸改置於小地圖左側第二細列（總頂部高度仍 <= 72px） */
+  .minimap-row {
+    gap: 4px;
+    align-items: center;
+  }
+
+  .minimap-side-col {
+    flex-direction: row;
+    align-items: center;
+    gap: 4px;
+  }
+
+  .autosave-pill {
+    display: none;
+  }
+
+  .btn-recall {
+    flex-direction: row;
+    gap: 3px;
+    padding: 2px 6px;
+    font-size: 9.5px;
+  }
+
+  .recall-svg-mini {
+    width: 17px;
+    height: 17px;
+    border-radius: 4px;
+  }
+
+  /* 3. 右下角觸控技能盤：完整收納在螢幕下半部（總高 ~168px），與小地圖保持超過 100px 安全間距 */
+  .touch-right-arc {
+    right: max(8px, env(safe-area-inset-right));
+    bottom: max(6px, env(safe-area-inset-bottom));
+    transform: scale(0.82);
+    transform-origin: bottom right;
+  }
+}
+
+
