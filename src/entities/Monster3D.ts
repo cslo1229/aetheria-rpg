@@ -722,6 +722,7 @@ export class Monster3D {
     const tx = player.x;
     const ty = player.y;
     this.facingAngle = Math.atan2(ty - this.y, tx - this.x);
+    this.lungeTimerMs = 260;
     this.castSeq += 1;
     this.castTx = tx;
     this.castTy = ty;

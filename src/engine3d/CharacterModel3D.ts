@@ -3,7 +3,12 @@ import { GEAR_CONFIGS } from '../config/gear';
 import { ClassId, GearId, GearSlot, Gender, MonsterId, NpcId } from '../types/game';
 import { getTerrainHeight, WORLD_SCALE } from './CoordUtils';
 import { disposeObject3D } from './DisposeUtils';
-import { ModelRegistry, PLAYER_CLASS_MODELS, PLAYER_WEAPON_MODEL_OVERRIDES } from './ModelRegistry';
+import {
+  ModelRegistry,
+  MONSTER_MODELS,
+  PLAYER_CLASS_MODELS,
+  PLAYER_WEAPON_MODEL_OVERRIDES,
+} from './ModelRegistry';
 
 export type CharacterModelKind =
   | { type: 'player'; classId: ClassId; gender: Gender }
@@ -158,6 +163,11 @@ export class CharacterModel3D {
       this.baseHeight = 2.35;
       shadowR = 0.72;
       this.buildSkeleton();
+    }
+
+    if (kind.type === 'monster') {
+      this.proceduralPlayerChildren = [...this.bodyGroup.children];
+      void this.loadExternalMonsterModel(kind.monsterId);
     }
 
     const shadowGeo = new THREE.CircleGeometry(shadowR, 22);
@@ -1381,6 +1391,115 @@ export class CharacterModel3D {
     }
   }
 
+  /** 非同步載入怪物／三大魔王外部 .glb 模型（自動正規化高度、保留原貼圖原色、套用內建動畫或 KayKit 骨架解除 T-Pose） */
+  private async loadExternalMonsterModel(monsterId: MonsterId): Promise<void> {
+    const cfg = MONSTER_MODELS[monsterId];
+    if (!cfg) return;
+
+    try {
+      const { scene: rawModel, animations } = await ModelRegistry.loadSkinnedModel(cfg.url);
+      if (this.disposed) {
+        disposeObject3D(rawModel);
+        return;
+      }
+
+      // 1. 自動依 BoundingBox 縮放至合理高度，腳底精準貼齊 y = 0
+      rawModel.updateMatrixWorld(true);
+      const box = new THREE.Box3().setFromObject(rawModel);
+      const size = new THREE.Vector3();
+      const center = new THREE.Vector3();
+      box.getSize(size);
+      box.getCenter(center);
+
+      const rawHeight = size.y > 0.01 ? size.y : 2.0;
+      const scale = cfg.targetHeight / rawHeight;
+      rawModel.scale.setScalar(scale);
+      rawModel.position.set(
+        -center.x * scale,
+        -box.min.y * scale,
+        -center.z * scale,
+      );
+
+      // 2. 嚴格保留原貼圖清晰原色並註冊材質以支援受擊閃白與異常狀態染色
+      rawModel.traverse((child) => {
+        const mesh = child as THREE.Mesh;
+        if (!mesh.isMesh) return;
+        mesh.castShadow = true;
+        mesh.receiveShadow = true;
+
+        const mats = Array.isArray(mesh.material) ? mesh.material : [mesh.material];
+        for (const m of mats) {
+          if (!(m instanceof THREE.MeshStandardMaterial)) continue;
+          m.color.setHex(0xffffff);
+          m.emissive.setHex(0x000000);
+          m.emissiveIntensity = 0;
+          this.managedMaterials.push({
+            mat: m,
+            baseColor: m.color.clone(),
+            baseEmissive: m.emissive.clone(),
+            baseEmissiveIntensity: 0,
+            baseOpacity: m.opacity,
+          });
+        }
+      });
+
+      // 3. 隱藏舊程序化身體（保留 this.group 上的 bossAuraRing 與陰影）
+      for (const child of this.proceduralPlayerChildren) {
+        child.visible = false;
+      }
+
+      const wrapper = new THREE.Group();
+      wrapper.add(rawModel);
+      this.externalModelGroup = wrapper;
+      this.bodyGroup.add(wrapper);
+
+      // 4. KayKit 骷髏系掛載專屬武器／魔王王冠並解除 T-Pose；Quaternius 怪物綁定內建 AnimationMixer
+      if (cfg.isKayKitSkeleton) {
+        this.rigBones = this.bindExternalRigBones(rawModel);
+        if (monsterId === 'skeleton') {
+          if (this.rigBones.handSlotR) this.rigBones.handSlotR.add(this.buildHandSword());
+          if (this.rigBones.handSlotL) this.rigBones.handSlotL.add(this.buildHandShield());
+        } else if (monsterId === 'boss_lich') {
+          if (this.rigBones.handSlotR) this.rigBones.handSlotR.add(this.buildHandStaff());
+          // 古墓骸骨魔王頭頂漂浮紅金王冠光環
+          const crownMat = this.makeMat(0xfacc15, {
+            emissive: 0xdc2626,
+            emissiveIntensity: 0.75,
+            metalness: 0.72,
+          });
+          const crown = this.addMesh(
+            wrapper,
+            new THREE.TorusGeometry(0.52, 0.075, 8, 20),
+            crownMat,
+            0,
+            cfg.targetHeight + 0.14,
+            0,
+            false,
+          );
+          crown.rotation.x = Math.PI / 2;
+        }
+      }
+
+      if (animations.length > 0) {
+        this.bindExternalAnimations(rawModel, animations);
+      } else if (!this.rigBones) {
+        this.rigBones = this.bindExternalRigBones(rawModel);
+      }
+
+      if (this.opacityMultiplier !== 1) {
+        this.setOpacity(this.opacityMultiplier);
+      }
+      if (this.hitFlashTimerMs <= 0) {
+        this.applyTintVisual();
+      }
+    } catch (err) {
+      console.warn(
+        `[CharacterModel3D] 無法載入怪物模型 ${cfg.url}，維持程序化 3D 模型安全降級：`,
+        err,
+      );
+    }
+  }
+
   /**
    * 男女外觀專屬配件：
    * - 女角：掛載於 head 骨骼（若無則掛在模型頂部）的職業配色高馬尾／雙髮髻＋絲帶蝴蝶結與小花髮飾（隨移動自然擺動）
@@ -1755,13 +1874,13 @@ export class CharacterModel3D {
     const matchClip = (pattern: RegExp): THREE.AnimationClip | undefined =>
       animations.find((c) => pattern.test(c.name));
 
-    const idleClip = matchClip(/idle|stand|breath/i) ?? animations[0];
-    const walkClip = matchClip(/run|walk|move|jog/i);
+    const idleClip = matchClip(/flying_idle|idle|stand|breath/i) ?? animations[0];
+    const walkClip = matchClip(/fast_flying|run|walk|move|jog/i);
     const attackClip =
       this.playerClassId === 'archer'
         ? matchClip(/ranged_bow_release|ranged_bow_draw|bow|shoot|attack|cast/i)
-        : matchClip(/attack|slice|slash|shoot|cast|spell|swing|melee/i);
-    const hitClip = matchClip(/hit|damage|hurt/i);
+        : matchClip(/headbutt|bite|punch|weapon|attack|slice|slash|shoot|cast|spell|swing|melee/i);
+    const hitClip = matchClip(/hitreact|hitrecieve|hit|damage|hurt/i);
     const deathClip = matchClip(/death|die/i);
 
     if (idleClip) {
@@ -2102,6 +2221,9 @@ export class CharacterModel3D {
       }
       if (this.priestFeetRing) {
         this.priestFeetRing.rotation.z += dt * 1.2;
+      }
+      if (this.bossAuraRing) {
+        this.bossAuraRing.rotation.z -= dt * 1.6;
       }
 
       const sScale = Math.max(0.76, 1 - this.bodyGroup.position.y * 0.32);

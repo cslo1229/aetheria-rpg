@@ -385,6 +385,28 @@ export class WorldBuilder3D {
     return tex;
   }
 
+  private placeEnvProp(
+    epoch: number,
+    mapId: MapId,
+    filename: string,
+    lx: number,
+    ly: number,
+    targetHeight: number,
+    rotY = 0,
+    yOffset = -0.05,
+  ): void {
+    void ModelRegistry.loadEnvProp(`/assets/models/env/${filename}`, targetHeight).then((obj) => {
+      if (!obj || epoch !== this.mapLoadEpoch || !this.mapRoot) {
+        if (obj) disposeObject3D(obj);
+        return;
+      }
+      const wy = getTerrainHeight(lx, ly, mapId);
+      obj.position.set(lx * WORLD_SCALE, wy + yOffset, ly * WORLD_SCALE);
+      obj.rotation.y = rotY;
+      this.mapRoot.add(obj);
+    });
+  }
+
   // ==================== MAP 1: 晨光鎮與微風荒野 ====================
 
   private buildDawnTownMap(): void {
@@ -397,6 +419,7 @@ export class WorldBuilder3D {
     this.buildTorchesAndLamps();
     this.buildRuinsAltar();
     this.buildTreesAndRocks(epoch);
+    this.decorateDawnTownEnv(epoch);
     this.buildAmbientPetals();
   }
 
@@ -843,75 +866,72 @@ export class WorldBuilder3D {
       { lx: 1940, ly: 1520, scale: 1.25, kind: 'pine' },
     ];
 
-    const trunkMat = new THREE.MeshStandardMaterial({ color: 0x6b4423, roughness: 0.9 });
-    const pineMat = new THREE.MeshStandardMaterial({ color: 0x2d7a46, roughness: 0.82 });
-    const oakMat = new THREE.MeshStandardMaterial({ color: 0x4ca649, roughness: 0.8 });
-    const blossomMat = new THREE.MeshStandardMaterial({ color: 0xffa8c5, roughness: 0.72 });
+    const pineModels = ['Tree_3_A_Color1.gltf', 'Tree_3_B_Color1.gltf', 'Tree_3_C_Color1.gltf'];
+    const oakModels = ['Tree_1_A_Color1.gltf', 'Tree_1_B_Color1.gltf', 'Tree_1_C_Color1.gltf'];
+    const blossomModels = ['Tree_2_A_Color1.gltf', 'Tree_2_B_Color1.gltf', 'Tree_2_C_Color1.gltf'];
 
-    for (const t of trees) {
-      const key = t.kind === 'pine' ? 'tree_pine' : t.kind === 'blossom' ? 'tree_blossom' : 'tree_oak';
-      void ModelRegistry.tryLoadOrFallback(key, () => {
-        const g = new THREE.Group();
-        const trunk = new THREE.Mesh(new THREE.CylinderGeometry(0.24, 0.38, 1.9, 7), trunkMat);
-        trunk.position.y = 0.95;
-        trunk.castShadow = true;
-        g.add(trunk);
+    trees.forEach((t, idx) => {
+      const pool = t.kind === 'pine' ? pineModels : t.kind === 'blossom' ? blossomModels : oakModels;
+      const file = pool[idx % pool.length];
+      this.placeEnvProp(epoch, 'dawn_town', file, t.lx, t.ly, 5.4 * t.scale, idx * 1.17);
+    });
 
-        if (t.kind === 'pine') {
-          const c1 = new THREE.Mesh(new THREE.ConeGeometry(1.75, 2.5, 7), pineMat);
-          c1.position.y = 2.6;
-          c1.castShadow = true;
-          const c2 = new THREE.Mesh(new THREE.ConeGeometry(1.3, 2.2, 7), pineMat);
-          c2.position.y = 4.0;
-          c2.castShadow = true;
-          g.add(c1, c2);
-        } else {
-          const crownMat = t.kind === 'blossom' ? blossomMat : oakMat;
-          const main = new THREE.Mesh(new THREE.DodecahedronGeometry(1.55, 0), crownMat);
-          main.position.y = 2.9;
-          main.castShadow = true;
-          const side1 = new THREE.Mesh(new THREE.DodecahedronGeometry(1.05, 0), crownMat);
-          side1.position.set(0.95, 2.45, 0.45);
-          side1.castShadow = true;
-          const side2 = new THREE.Mesh(new THREE.DodecahedronGeometry(0.95, 0), crownMat);
-          side2.position.set(-0.9, 2.55, -0.35);
-          side2.castShadow = true;
-          g.add(main, side1, side2);
-        }
-        return g;
-      }).then((obj) => {
-        if (epoch !== this.mapLoadEpoch || !this.mapRoot) {
-          disposeObject3D(obj);
-          return;
-        }
-        const wy = getTerrainHeight(t.lx, t.ly, 'dawn_town');
-        obj.position.set(t.lx * WORLD_SCALE, wy - 0.08, t.ly * WORLD_SCALE);
-        obj.scale.setScalar(t.scale);
-        this.mapRoot.add(obj);
-      });
-    }
-
-    const rockGeo = new THREE.DodecahedronGeometry(0.85, 0);
-    const rockMat = new THREE.MeshStandardMaterial({ color: 0x80878f, roughness: 0.92 });
-    const rocks: Array<[number, number, number]> = [
-      [1420, 740, 0.95],
-      [1720, 1080, 1.15],
-      [2080, 620, 1.05],
-      [2340, 960, 1.2],
-      [2600, 720, 1.3],
-      [2880, 1340, 1.25],
-      [3020, 820, 1.1],
+    const bushModels = ['Bush_1_A_Color1.gltf', 'Bush_1_B_Color1.gltf', 'Bush_2_A_Color1.gltf', 'Bush_3_A_Color1.gltf'];
+    const bushes: Array<[number, number, number]> = [
+      [1210, 680, 1.3],
+      [1230, 1120, 1.4],
+      [1540, 560, 1.5],
+      [1680, 1260, 1.4],
+      [2010, 740, 1.5],
+      [2240, 1240, 1.35],
+      [260, 640, 1.25],
+      [260, 1080, 1.25],
     ];
-    for (const [lx, ly, sc] of rocks) {
-      const rock = new THREE.Mesh(rockGeo, rockMat);
-      const wy = getTerrainHeight(lx, ly, 'dawn_town');
-      rock.position.set(lx * WORLD_SCALE, wy + 0.38 * sc, ly * WORLD_SCALE);
-      rock.scale.set(sc * 1.2, sc * 0.85, sc);
-      rock.rotation.set(0.3, lx * 0.01, 0.2);
-      rock.castShadow = true;
-      rock.receiveShadow = true;
-      this.root.add(rock);
-    }
+    bushes.forEach(([lx, ly, h], i) => {
+      this.placeEnvProp(epoch, 'dawn_town', bushModels[i % bushModels.length], lx, ly, h, i * 0.9);
+    });
+
+    const rockModels = ['Rock_1_A_Color1.gltf', 'Rock_1_B_Color1.gltf', 'Rock_1_C_Color1.gltf', 'Rock_1_D_Color1.gltf'];
+    const rocks: Array<[number, number, number]> = [
+      [1420, 740, 1.7],
+      [1720, 1080, 2.0],
+      [2080, 620, 1.85],
+      [2340, 960, 2.1],
+      [2600, 720, 2.3],
+      [2880, 1340, 2.2],
+      [3020, 820, 1.9],
+    ];
+    rocks.forEach(([lx, ly, h], i) => {
+      this.placeEnvProp(epoch, 'dawn_town', rockModels[i % rockModels.length], lx, ly, h, i * 1.3);
+    });
+  }
+
+  /** 晨光鎮與古墓星壇 KayKit 地城／市集精緻 3D 佈景（嚴格避開出生點、NPC、傳送陣與礦脈） */
+  private decorateDawnTownEnv(epoch: number): void {
+    // 城門兩側衛兵戰旗與石柱
+    this.placeEnvProp(epoch, 'dawn_town', 'banner_blue.gltf', 980, 725, 3.6, -Math.PI / 2);
+    this.placeEnvProp(epoch, 'dawn_town', 'banner_blue.gltf', 980, 1075, 3.6, -Math.PI / 2);
+    this.placeEnvProp(epoch, 'dawn_town', 'banner_shield_yellow.gltf', 1085, 725, 3.6, Math.PI / 2);
+    this.placeEnvProp(epoch, 'dawn_town', 'banner_shield_yellow.gltf', 1085, 1075, 3.6, Math.PI / 2);
+
+    // 鎮內廣場市集裝飾：長桌、疊放木箱、燭台與紅藍旗幟
+    this.placeEnvProp(epoch, 'dawn_town', 'table_long_decorated_A.gltf', 300, 815, 1.45, Math.PI / 2);
+    this.placeEnvProp(epoch, 'dawn_town', 'box_stacked.gltf', 815, 680, 1.85, 0.35);
+    this.placeEnvProp(epoch, 'dawn_town', 'box_small_decorated.gltf', 340, 690, 1.1, -0.4);
+    this.placeEnvProp(epoch, 'dawn_town', 'candle_thin_lit.gltf', 300, 815, 1.05, 0, 1.15);
+    this.placeEnvProp(epoch, 'dawn_town', 'banner_patternA_red.gltf', 495, 625, 3.3, 0);
+    this.placeEnvProp(epoch, 'dawn_town', 'banner_patternA_red.gltf', 655, 625, 3.3, 0);
+    this.placeEnvProp(epoch, 'dawn_town', 'pillar.gltf', 280, 610, 4.2, 0);
+    this.placeEnvProp(epoch, 'dawn_town', 'pillar.gltf', 910, 610, 4.2, 0);
+    this.placeEnvProp(epoch, 'dawn_town', 'wall_gated.gltf', 165, 900, 4.4, Math.PI / 2);
+
+    // 古墓東壇：殘破古牆、石柱與枯木
+    this.placeEnvProp(epoch, 'dawn_town', 'pillar.gltf', 2560, 620, 4.8, 0.2);
+    this.placeEnvProp(epoch, 'dawn_town', 'pillar.gltf', 2560, 1180, 4.8, -0.2);
+    this.placeEnvProp(epoch, 'dawn_town', 'wall_cracked.gltf', 2680, 520, 4.0, 0.15);
+    this.placeEnvProp(epoch, 'dawn_town', 'wall_cracked.gltf', 2680, 1280, 4.0, -0.15);
+    this.placeEnvProp(epoch, 'dawn_town', 'Tree_Bare_1_A_Color1.gltf', 2740, 620, 5.2, 0.8);
+    this.placeEnvProp(epoch, 'dawn_town', 'Tree_Bare_1_B_Color1.gltf', 2980, 1220, 5.4, 2.1);
   }
 
   private buildTownMarketProps(): void {
@@ -1278,6 +1298,41 @@ export class WorldBuilder3D {
         mode: 'snow',
       });
     }
+
+    // 7. KayKit 針葉松林、冰原巨岩、營地戰旗與古蹟石柱
+    const epoch = this.mapLoadEpoch;
+    const frostTrees: Array<[number, number, string, number]> = [
+      [680, 420, 'Tree_4_A_Color1.gltf', 5.8],
+      [960, 1340, 'Tree_4_B_Color1.gltf', 6.1],
+      [1260, 440, 'Tree_3_A_Color1.gltf', 5.6],
+      [1520, 1280, 'Tree_4_C_Color1.gltf', 6.0],
+      [1880, 430, 'Tree_3_B_Color1.gltf', 5.9],
+      [2120, 1340, 'Tree_4_A_Color1.gltf', 6.2],
+      [2440, 460, 'Tree_Bare_2_A_Color1.gltf', 5.5],
+      [2560, 1360, 'Tree_Bare_2_B_Color1.gltf', 5.4],
+    ];
+    frostTrees.forEach(([lx, ly, file, h], i) => {
+      this.placeEnvProp(epoch, 'frost_plains', file, lx, ly, h, i * 1.05);
+    });
+
+    const frostRocks: Array<[number, number, string, number]> = [
+      [740, 960, 'Rock_2_A_Color1.gltf', 2.2],
+      [1120, 620, 'Rock_2_B_Color1.gltf', 2.5],
+      [1640, 1020, 'Rock_2_C_Color1.gltf', 2.3],
+      [2260, 740, 'Rock_3_A_Color1.gltf', 2.6],
+      [2480, 1120, 'Rock_3_B_Color1.gltf', 2.4],
+    ];
+    frostRocks.forEach(([lx, ly, file, h], i) => {
+      this.placeEnvProp(epoch, 'frost_plains', file, lx, ly, h, i * 1.4);
+    });
+
+    // 雪原營地旗幟與物資箱 + 寒冰龍巢石柱
+    this.placeEnvProp(epoch, 'frost_plains', 'banner_blue.gltf', 460, 760, 3.6, Math.PI / 2);
+    this.placeEnvProp(epoch, 'frost_plains', 'banner_thin_white.gltf', 460, 1040, 3.6, Math.PI / 2);
+    this.placeEnvProp(epoch, 'frost_plains', 'box_stacked.gltf', 240, 760, 1.8, 0.3);
+    this.placeEnvProp(epoch, 'frost_plains', 'pillar.gltf', 2520, 700, 4.8, 0);
+    this.placeEnvProp(epoch, 'frost_plains', 'pillar.gltf', 2520, 1100, 4.8, 0);
+    this.placeEnvProp(epoch, 'frost_plains', 'wall_cracked.gltf', 2620, 560, 4.0, 0.25);
   }
 
   // ==================== MAP 3: 熔岩深淵 (Lv.20–35) ====================
@@ -1475,6 +1530,30 @@ export class WorldBuilder3D {
         mode: 'ember',
       });
     }
+
+    // 7. KayKit 深淵暗岩、焦枯巨木、殘破地城石牆與赤紅戰旗
+    const epoch = this.mapLoadEpoch;
+    const moltenProps: Array<[number, number, string, number, number]> = [
+      [440, 740, 'banner_patternA_red.gltf', 3.7, Math.PI / 2],
+      [440, 1060, 'banner_patternA_red.gltf', 3.7, Math.PI / 2],
+      [780, 520, 'Tree_Bare_1_A_Color1.gltf', 5.2, 0.4],
+      [1180, 1340, 'Tree_Bare_2_A_Color1.gltf', 5.6, 1.7],
+      [1620, 480, 'Tree_Bare_1_B_Color1.gltf', 5.4, 2.3],
+      [2160, 1340, 'Tree_Bare_2_B_Color1.gltf', 5.5, 0.9],
+      [920, 780, 'Rock_3_A_Color1.gltf', 2.6, 0.6],
+      [1460, 1140, 'Rock_3_B_Color1.gltf', 2.8, 1.9],
+      [1940, 680, 'Rock_3_C_Color1.gltf', 2.7, 2.5],
+      [2340, 1040, 'Rock_3_A_Color1.gltf', 2.9, 0.2],
+      [1340, 620, 'pillar.gltf', 5.0, 0],
+      [1340, 1180, 'pillar.gltf', 5.0, 0],
+      [2040, 520, 'wall_cracked.gltf', 4.2, 0.2],
+      [2040, 1280, 'wall_cracked.gltf', 4.2, -0.2],
+      [2460, 640, 'wall_crossing.gltf', 4.4, 0.4],
+      [2460, 1160, 'table_long_broken.gltf', 1.6, -0.3],
+    ];
+    for (const [lx, ly, file, h, rot] of moltenProps) {
+      this.placeEnvProp(epoch, 'molten_abyss', file, lx, ly, h, rot);
+    }
   }
 
   // ==================== 地圖 4：無盡魔塔（1–50 層圓形 3D 古代遺跡擂台） ====================
@@ -1594,6 +1673,28 @@ export class WorldBuilder3D {
           phase: i * 1.1,
         });
       }
+    }
+
+    // 環繞擂台外緣配置 KayKit 地城石柱、殘牆與戰旗（位於安全戰鬥圈外側，不遮擋走位）
+    const epoch = this.mapLoadEpoch;
+    const outerProps = 12;
+    for (let i = 0; i < outerProps; i++) {
+      const ang = ((i + 0.5) / outerProps) * Math.PI * 2;
+      const distLogic = TOWER_ARENA_RADIUS + 46;
+      const lx = TOWER_ARENA_CENTER.x + Math.cos(ang) * distLogic;
+      const ly = TOWER_ARENA_CENTER.y + Math.sin(ang) * distLogic;
+      const faceCenter = Math.atan2(TOWER_ARENA_CENTER.x - lx, TOWER_ARENA_CENTER.y - ly);
+
+      const file =
+        i % 4 === 0
+          ? 'wall_gated.gltf'
+          : i % 4 === 2
+            ? 'wall_cracked.gltf'
+            : i % 2 === 1
+              ? 'banner_patternA_red.gltf'
+              : 'pillar.gltf';
+      const h = file.startsWith('banner') ? 4.0 : 4.8;
+      this.placeEnvProp(epoch, 'endless_tower', file, lx, ly, h, faceCenter, 0.15);
     }
 
     // 浮空魔塔紫色能量粒子（上升效果）

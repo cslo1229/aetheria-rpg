@@ -3,6 +3,7 @@ import * as THREE from 'three';
 /**
  * 深度釋放 Three.js Object3D 樹下所有 Geometry、Material 與動態 Texture，
  * 透過 Set 去重確保共用幾何／材質只會 dispose 一次，避免切換地圖時手機記憶體洩漏與掉幀。
+ * 若資源標記了 `userData.__sharedCache = true`（來自 ModelRegistry 快取模板），則保留不釋放以免破壞跨地圖重用。
  */
 export function disposeObject3D(root: THREE.Object3D): void {
   const geometries = new Set<THREE.BufferGeometry>();
@@ -14,20 +15,31 @@ export function disposeObject3D(root: THREE.Object3D): void {
       geometry?: THREE.BufferGeometry;
       material?: THREE.Material | THREE.Material[];
     };
-    if (meshLike.geometry && typeof meshLike.geometry.dispose === 'function') {
+    if (
+      meshLike.geometry &&
+      typeof meshLike.geometry.dispose === 'function' &&
+      !meshLike.geometry.userData?.__sharedCache
+    ) {
       geometries.add(meshLike.geometry);
     }
     if (meshLike.material) {
       const mats = Array.isArray(meshLike.material) ? meshLike.material : [meshLike.material];
       for (const mat of mats) {
-        if (!mat) continue;
+        if (!mat || mat.userData?.__sharedCache) continue;
         materials.add(mat);
         const std = mat as THREE.MeshStandardMaterial;
-        if (std.map) textures.add(std.map);
-        if (std.emissiveMap) textures.add(std.emissiveMap);
-        if (std.normalMap) textures.add(std.normalMap);
-        if (std.roughnessMap) textures.add(std.roughnessMap);
-        if (std.alphaMap) textures.add(std.alphaMap);
+        const texCandidates = [
+          std.map,
+          std.emissiveMap,
+          std.normalMap,
+          std.roughnessMap,
+          std.alphaMap,
+        ];
+        for (const tex of texCandidates) {
+          if (tex && !tex.userData?.__sharedCache) {
+            textures.add(tex);
+          }
+        }
       }
     }
   });
