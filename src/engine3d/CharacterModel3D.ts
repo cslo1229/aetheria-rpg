@@ -78,7 +78,8 @@ export class CharacterModel3D {
   private proceduralPlayerChildren: THREE.Object3D[] = [];
   private externalModelGroup: THREE.Group | null = null;
   private priestFeetRing: THREE.Mesh | null = null;
-  private bowStringMesh: THREE.Mesh | null = null;
+  private bowStringTop: THREE.Mesh | null = null;
+  private bowStringBottom: THREE.Mesh | null = null;
   private bowArrowMesh: THREE.Group | null = null;
   private bowStringMat: THREE.MeshStandardMaterial | null = null;
   private mixer: THREE.AnimationMixer | null = null;
@@ -1431,67 +1432,73 @@ export class CharacterModel3D {
     }
   }
 
-  /** 弓箭手左手長弓（於 handslot.l 本地座標：+Z 上下弓臂、+Y 朝前方、含可拉伸發光弓弦與搭弦光箭） */
+  /** 弓箭手左手長弓（於 handslot.l 本地座標：+Z 上下弓臂、+Y 朝前方、含雙段 V 字形拉伸發光弓弦與搭弦光箭） */
   private buildHandBow(): THREE.Group {
     const bow = new THREE.Group();
-    const woodMat = this.makeMat(0x7c3f1d, { roughness: 0.62 });
-    const trimMat = this.makeMat(0xf59e0b, { roughness: 0.35, metalness: 0.65 });
+    const woodMat = this.makeMat(0x8a451e, { roughness: 0.55 });
+    const trimMat = this.makeMat(0xfbbf24, { roughness: 0.3, metalness: 0.72, emissive: 0xd97706, emissiveIntensity: 0.25 });
     const gripMat = this.makeMat(0x3b2314, { roughness: 0.85 });
 
-    // 主弓臂弧線（沿 Y-Z 平面垂直張開，弓背朝向 +Y 前方）
-    const arcGeo = new THREE.TorusGeometry(0.56, 0.042, 8, 20, Math.PI * 0.96);
+    // 主弓臂弧線（加大至半徑 0.72，45° 俯視角下清晰醒目）
+    const arcGeo = new THREE.TorusGeometry(0.72, 0.052, 8, 22, Math.PI * 0.96);
     const arc = this.addMesh(bow, arcGeo, woodMat, 0, -0.04, 0);
     arc.rotation.y = Math.PI / 2;
     arc.rotation.x = -Math.PI * 0.48;
 
     // 皮革握把與上下金飾弓梢
-    const grip = this.addMesh(bow, new THREE.CylinderGeometry(0.052, 0.052, 0.22, 8), gripMat, 0, 0.5, 0);
+    const grip = this.addMesh(bow, new THREE.CylinderGeometry(0.062, 0.062, 0.26, 8), gripMat, 0, 0.66, 0);
     grip.rotation.x = Math.PI / 2;
-    this.addMesh(bow, new THREE.ConeGeometry(0.055, 0.14, 6), trimMat, 0, -0.02, 0.58);
-    const tipBottom = this.addMesh(bow, new THREE.ConeGeometry(0.055, 0.14, 6), trimMat, 0, -0.02, -0.58);
+    this.addMesh(bow, new THREE.ConeGeometry(0.068, 0.16, 6), trimMat, 0, -0.02, 0.74);
+    const tipBottom = this.addMesh(bow, new THREE.ConeGeometry(0.068, 0.16, 6), trimMat, 0, -0.02, -0.74);
     tipBottom.rotation.x = Math.PI;
 
-    // 發光弓弦（拉弓時動態後拉並增強輝光）
+    // 雙段 V 字形發光弓弦（拉弓時從上下弓梢向後折成明顯 V 字並強烈發光）
     const stringMat = this.makeMat(0x67e8f9, {
       emissive: 0x22d3ee,
-      emissiveIntensity: 0.8,
-      roughness: 0.25,
+      emissiveIntensity: 0.95,
+      roughness: 0.2,
     });
     this.bowStringMat = stringMat;
-    const stringGeo = new THREE.CylinderGeometry(0.015, 0.015, 1.08, 6);
-    stringGeo.rotateX(Math.PI / 2);
-    this.bowStringMesh = this.addMesh(bow, stringGeo, stringMat, 0, -0.05, 0, false);
 
-    // 搭在弓弦上的箭矢（箭頭指向 +Y 前方）
+    // 上弦（樞軸位於上弓梢 z=+0.72，向下延伸至中點 z=0）
+    const topGeo = new THREE.CylinderGeometry(0.018, 0.018, 0.72, 6);
+    topGeo.rotateX(Math.PI / 2);
+    topGeo.translate(0, 0, -0.36);
+    this.bowStringTop = this.addMesh(bow, topGeo, stringMat, 0, -0.04, 0.72, false);
+
+    // 下弦（樞軸位於下弓梢 z=-0.72，向上延伸至中點 z=0）
+    const botGeo = new THREE.CylinderGeometry(0.018, 0.018, 0.72, 6);
+    botGeo.rotateX(Math.PI / 2);
+    botGeo.translate(0, 0, 0.36);
+    this.bowStringBottom = this.addMesh(bow, botGeo, stringMat, 0, -0.04, -0.72, false);
+
+    // 搭在弓弦上的發光光箭（箭頭指向 +Y 前方，拉弓時向後大幅拉出）
     const arrow = new THREE.Group();
-    arrow.position.set(0, 0.22, 0);
-    const shaft = this.addMesh(arrow, new THREE.CylinderGeometry(0.018, 0.018, 0.78, 6), woodMat, 0, 0, 0, false);
-    const tip = this.addMesh(
+    arrow.position.set(0, 0.34, 0);
+    this.addMesh(arrow, new THREE.CylinderGeometry(0.022, 0.022, 1.02, 6), woodMat, 0, 0, 0, false);
+    this.addMesh(
       arrow,
-      new THREE.ConeGeometry(0.052, 0.16, 6),
-      this.makeMat(0x5eead4, { emissive: 0x14b8a6, emissiveIntensity: 0.95, metalness: 0.5 }),
+      new THREE.ConeGeometry(0.068, 0.2, 6),
+      this.makeMat(0x5eead4, { emissive: 0x14b8a6, emissiveIntensity: 1.35, metalness: 0.45 }),
       0,
-      0.42,
+      0.54,
       0,
       false,
     );
-    const fletch = this.addMesh(
+    this.addMesh(
       arrow,
-      new THREE.BoxGeometry(0.09, 0.14, 0.02),
-      this.makeMat(0xfef08a, { emissive: 0xfacc15, emissiveIntensity: 0.45 }),
+      new THREE.BoxGeometry(0.11, 0.16, 0.025),
+      this.makeMat(0xfef08a, { emissive: 0xfacc15, emissiveIntensity: 0.75 }),
       0,
-      -0.34,
+      -0.44,
       0,
       false,
     );
-    void shaft;
-    void tip;
-    void fletch;
     this.bowArrowMesh = arrow;
     bow.add(arrow);
 
     // 讓握把正好貼合手掌中心，弓弧自然朝前
-    bow.position.set(0, -0.44, 0);
+    bow.position.set(0, -0.62, 0);
     return bow;
   }
 
@@ -1696,17 +1703,26 @@ export class CharacterModel3D {
     phase: number,
     punch: number,
   ): void {
-    // 弓弦拉滿發光＋箭矢後拉特效（無論走 AnimationMixer 或程序化骨骼都同步觸發）
-    if (this.bowStringMesh && this.bowStringMat) {
-      this.bowStringMesh.position.y = -0.05 - punch * 0.22;
-      this.bowStringMesh.scale.set(1 + punch * 0.35, 1 + punch * 0.12, 1);
+    // 雙段 V 字形發光弓弦拉滿＋箭矢大幅後拉特效（45° 俯視角清晰可見）
+    if (this.bowStringTop && this.bowStringBottom && this.bowStringMat) {
+      const pullBack = punch * 0.56;
+      const halfSpan = 0.72;
+      const segLen = Math.hypot(halfSpan, pullBack);
+      const bendAngle = Math.atan2(pullBack, halfSpan);
+      const scaleZ = segLen / halfSpan;
+
+      this.bowStringTop.rotation.x = -bendAngle;
+      this.bowStringTop.scale.set(1 + punch * 0.45, 1 + punch * 0.45, scaleZ);
+      this.bowStringBottom.rotation.x = bendAngle;
+      this.bowStringBottom.scale.set(1 + punch * 0.45, 1 + punch * 0.45, scaleZ);
+
       if (this.hitFlashTimerMs <= 0 && this.statusTintColor === null) {
-        this.bowStringMat.emissiveIntensity = 0.8 + punch * 1.9;
+        this.bowStringMat.emissiveIntensity = 0.95 + punch * 2.4;
       }
     }
     if (this.bowArrowMesh) {
-      this.bowArrowMesh.position.y = 0.22 - punch * 0.22;
-      this.bowArrowMesh.scale.setScalar(1 + punch * 0.14);
+      this.bowArrowMesh.position.y = 0.34 - punch * 0.54;
+      this.bowArrowMesh.scale.setScalar(1 + punch * 0.22);
     }
 
     // 情況 A：.glb 內建動畫剪輯（透過 THREE.AnimationMixer 驅動）
@@ -1743,11 +1759,11 @@ export class CharacterModel3D {
     const hop = isMoving ? Math.abs(Math.sin(phase)) * 0.14 : Math.sin(this.idleTime * 2.6) * 0.02;
     this.bodyGroup.position.y = Math.max(0, hop);
     // 弓手射箭帶輕微後坐力回彈；近戰／法系帶前衝揮擊感
-    this.bodyGroup.position.z = isArcher ? -punch * 0.12 : punch * 0.16;
+    this.bodyGroup.position.z = isArcher ? -punch * 0.14 : punch * 0.16;
 
     if (this.externalModelGroup) {
       this.externalModelGroup.rotation.x = isArcher
-        ? -punch * 0.08 + (isMoving ? 0.05 : 0)
+        ? -punch * 0.1 + (isMoving ? 0.05 : 0)
         : punch * 0.18 + (isMoving ? 0.06 : 0);
       this.externalModelGroup.rotation.z = isMoving ? Math.sin(phase) * 0.04 : 0;
     }
@@ -1759,21 +1775,22 @@ export class CharacterModel3D {
       this.applyBoneOffset(this.rigBones.upperLegR, swing, 0, 0);
 
       if (isArcher) {
-        // 弓箭手專屬：左手舉弓瞄準正前方（-Z 旋轉向 +Z 世界前方），右手拉弦後撤＋上身微側
-        const leftLower = 0.68 * (1 - punch * 0.85);
-        const leftAimFwd = -0.35 - punch * 0.95 + (1 - punch) * swing * 0.35;
+        // 弓箭手滿弓側身瞄準姿態（經 Ranger.glb 骨骼矩陣驗證）：
+        // 左肩前推直伸舉弓指向正前方 (+Z)，右肘高抬後拉並屈肘拉弦至胸前／臉頰
+        const leftLower = 0.65 * (1 - punch) + 0.15 * punch;
+        const leftAimFwd = -0.32 * (1 - punch) - 0.85 * punch + (1 - punch) * swing * 0.35;
         this.applyBoneOffset(this.rigBones.upperArmL, leftLower, 0, leftAimFwd);
-        this.applyBoneOffset(this.rigBones.lowerArmL, 0, 0, -0.12 * (1 - punch));
+        this.applyBoneOffset(this.rigBones.lowerArmL, 0, 0, -0.14 * (1 - punch));
 
-        // 右手：待機垂放，拉弓時抬起並向胸口／臉頰後拉弓弦
-        const rightLower = -0.82 * (1 - punch * 0.78);
-        const rightDrawFwd = 0.25 + punch * 0.65 - (1 - punch) * swing * 0.4;
-        this.applyBoneOffset(this.rigBones.upperArmR, rightLower, -punch * 0.35, rightDrawFwd);
-        this.applyBoneOffset(this.rigBones.lowerArmR, 0, 0, 0.2 + punch * 1.15);
+        const rightLower = -0.82 * (1 - punch) - 0.2 * punch;
+        const rightDrawFwd = 0.22 * (1 - punch) + 0.55 * punch - (1 - punch) * swing * 0.4;
+        this.applyBoneOffset(this.rigBones.upperArmR, rightLower, 0, rightDrawFwd);
+        this.applyBoneOffset(this.rigBones.lowerArmR, 0, 0, 0.22 * (1 - punch) + 1.92 * punch);
 
-        this.applyBoneOffset(this.rigBones.spine, breath - punch * 0.06, -punch * 0.28, 0);
-        this.applyBoneOffset(this.rigBones.chest, breath * 0.6, -punch * 0.22, 0);
-        this.applyBoneOffset(this.rigBones.head, -breath * 0.4, punch * 0.42, 0);
+        // 上半身側轉 40° 呈現經典拉弓側身架勢，頭部回轉盯緊前方目標
+        this.applyBoneOffset(this.rigBones.spine, breath - punch * 0.06, -punch * 0.35, 0);
+        this.applyBoneOffset(this.rigBones.chest, breath * 0.6, -punch * 0.35, 0);
+        this.applyBoneOffset(this.rigBones.head, -breath * 0.4, punch * 0.7, 0);
       } else {
         // 近戰／法系：自然垂放雙臂（upperArmL rx>0 向下、upperArmR rx<0 向下）＋跑步擺臂＋右手揮砍／施法
         this.applyBoneOffset(this.rigBones.upperArmL, 0.82, 0, -0.18 + swing * 0.45 - punch * 0.2);

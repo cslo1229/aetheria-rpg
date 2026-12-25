@@ -58,7 +58,7 @@ export class Player3D {
   private walkPhase = 0;
   private isMoving = false;
   private swingTimerMs = 0;
-  private readonly swingDurationMs = 200;
+  private swingDurationMs = 220;
   private knockbackTimerMs = 0;
   private knockVx = 0;
   private knockVy = 0;
@@ -340,6 +340,7 @@ export class Player3D {
   }
 
   triggerWeaponSwing(): void {
+    this.swingDurationMs = this.state.classId === 'archer' ? 360 : 220;
     this.swingTimerMs = this.swingDurationMs;
   }
 
@@ -472,8 +473,22 @@ export class Player3D {
     }
 
     this.walkPhase += deltaMs * (this.isMoving ? 0.017 : 0.0035);
-    const attackPunch =
-      this.swingTimerMs > 0 ? Math.sin((1 - this.swingTimerMs / this.swingDurationMs) * Math.PI) : 0;
+    let attackPunch = 0;
+    if (this.swingTimerMs > 0) {
+      const progress = 1 - this.swingTimerMs / Math.max(1, this.swingDurationMs);
+      if (this.state.classId === 'archer') {
+        // 弓箭手三段式：快速拉弓 (0~40%) → 滿弓定格 (40~72%) → 鬆弦回彈 (72~100%)
+        if (progress < 0.4) {
+          attackPunch = progress / 0.4;
+        } else if (progress < 0.72) {
+          attackPunch = 1;
+        } else {
+          attackPunch = Math.max(0, 1 - (progress - 0.72) / 0.28);
+        }
+      } else {
+        attackPunch = Math.sin(progress * Math.PI);
+      }
+    }
 
     this.model.syncTransform(this.x, this.y, this.facingAngle, deltaMs, {
       isMoving: this.isMoving,

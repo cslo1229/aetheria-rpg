@@ -147,7 +147,7 @@ export class RemotePlayer3D {
   }
 
   triggerAttackSwing(): void {
-    this.swingTimerMs = 220;
+    this.swingTimerMs = this.classId === 'archer' ? 360 : 220;
   }
 
   update(deltaMs: number): void {
@@ -170,8 +170,16 @@ export class RemotePlayer3D {
 
     let attackPunch = 0;
     if (this.swingTimerMs > 0) {
+      const total = this.classId === 'archer' ? 360 : 220;
       this.swingTimerMs = Math.max(0, this.swingTimerMs - deltaMs);
-      attackPunch = Math.sin((this.swingTimerMs / 220) * Math.PI);
+      const progress = 1 - this.swingTimerMs / total;
+      if (this.classId === 'archer') {
+        if (progress < 0.4) attackPunch = progress / 0.4;
+        else if (progress < 0.72) attackPunch = 1;
+        else attackPunch = Math.max(0, 1 - (progress - 0.72) / 0.28);
+      } else {
+        attackPunch = Math.sin(progress * Math.PI);
+      }
     }
 
     this.model.syncTransform(this.x, this.y, this.facingAngle, deltaMs, {
