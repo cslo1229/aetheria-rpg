@@ -1,4 +1,4 @@
-import { CLASS_CONFIGS, getClassTextureKey, getGenderLabel } from '../config/classes';
+import { ADVANCED_CLASS_CONFIGS, CLASS_CONFIGS, getClassTextureKey, getGenderLabel } from '../config/classes';
 import { WORLD_HEIGHT, WORLD_WIDTH } from '../config/gameConfig';
 import { MAP_CONFIGS } from '../config/mapConfig';
 import { QUEST_LIST } from '../config/quests';
@@ -6,6 +6,7 @@ import { SpriteTextureFactory } from '../engine3d/SpriteTextureFactory';
 import { EventBus, GAME_EVENTS } from '../systems/EventBus';
 import { HudSnapshot, MinimapSnapshot } from '../types/game';
 import { ChatOverlay } from './ChatOverlay';
+import { getActionIconSvg, getAttackIconSvg, getSkillIconSvg } from './SkillIcons';
 
 /**
  * 遊戲中 HTML/CSS HUD 覆蓋層：
@@ -107,13 +108,16 @@ export class HudOverlay {
   private joyZone!: HTMLDivElement;
   private joyKnob!: HTMLDivElement;
   private joyPointerId: number | null = null;
+  private touchAtkIconEl!: HTMLDivElement;
   private touchSkillBtns: Array<{
     root: HTMLButtonElement;
+    iconEl: HTMLDivElement;
     nameEl: HTMLSpanElement;
     cdEl: HTMLDivElement;
   }> = [];
   private touchUltBtn!: {
     root: HTMLButtonElement;
+    iconEl: HTMLDivElement;
     nameEl: HTMLSpanElement;
     cdEl: HTMLDivElement;
   };
@@ -362,7 +366,7 @@ export class HudOverlay {
             (i) => `
           <button class="skill-slot" data-slot="${i}" data-tooltip="技能槽 ${i + 1}（左鍵點擊或按 ${i + 1} 施放）">
             <span class="slot-key">${i + 1}</span>
-            <div class="slot-orb">鎖</div>
+            <div class="slot-orb">${getActionIconSvg('lock')}</div>
             <div class="slot-sub">T${i + 1}</div>
             <div class="slot-cd-mask" style="--cd-deg:0deg"></div>
           </button>`,
@@ -370,20 +374,22 @@ export class HudOverlay {
           .join('')}
         <button class="skill-slot ultimate-slot" id="slot-ultimate" style="display:none" data-tooltip="二轉專屬奧義（左鍵點擊或按 R 施放）">
           <span class="slot-key">R</span>
-          <div class="slot-orb">奧</div>
+          <div class="slot-orb">${getActionIconSvg('lock')}</div>
           <div class="slot-sub">奧義</div>
           <div class="slot-cd-mask" style="--cd-deg:0deg"></div>
         </button>
         <div class="hotbar-sep"></div>
         <button class="skill-slot potion-slot-hp" id="slot-hp-pot" data-tooltip="飲用補血紅藥水（左鍵點擊或按 6）">
           <span class="slot-key">6</span>
-          <div id="desk-hp-label" style="font-size:12px;font-weight:900;color:#ffe4e6">紅藥水</div>
-          <div class="slot-sub" id="desk-hp-count">x3</div>
+          <div class="slot-orb potion-orb">${getActionIconSvg('hp_potion')}</div>
+          <div id="desk-hp-label" class="sr-only">紅藥水</div>
+          <div class="slot-sub potion-count-badge" id="desk-hp-count">×3</div>
         </button>
         <button class="skill-slot potion-slot-mp" id="slot-mp-pot" data-tooltip="飲用補魔藍藥水（左鍵點擊或按 7）">
           <span class="slot-key">7</span>
-          <div id="desk-mp-label" style="font-size:12px;font-weight:900;color:#dbeafe">藍藥水</div>
-          <div class="slot-sub" id="desk-mp-count">x3</div>
+          <div class="slot-orb potion-orb">${getActionIconSvg('mp_potion')}</div>
+          <div id="desk-mp-label" class="sr-only">藍藥水</div>
+          <div class="slot-sub potion-count-badge" id="desk-mp-count">×3</div>
         </button>
       </div>
 
@@ -393,25 +399,37 @@ export class HudOverlay {
         </div>
 
         <div class="touch-right-arc">
-          <button class="touch-btn touch-atk" id="touch-atk">普攻</button>
+          <button class="touch-btn touch-atk" id="touch-atk" aria-label="普通攻擊">
+            <div class="touch-icon-wrap" id="touch-atk-icon">${getAttackIconSvg('warrior')}</div>
+            <span class="touch-mini-label">普攻</span>
+          </button>
           ${touchArcCoords
             .map(
               (p, idx) => `
             <button class="touch-btn touch-skill" data-touch-slot="${idx}" style="right:${p.right}px;bottom:${p.bottom}px">
-              <span class="t-name">T${idx + 1}</span>
-              <span style="font-size:9px;color:#fde68a">${idx + 1}</span>
+              <div class="touch-icon-wrap">${getActionIconSvg('lock')}</div>
+              <span class="t-name"></span>
               <div class="slot-cd-mask" style="--cd-deg:0deg"></div>
             </button>`,
             )
             .join('')}
           <button class="touch-btn touch-ult" id="touch-ult" style="right:24px;bottom:238px;display:none">
+            <div class="touch-icon-wrap">${getActionIconSvg('lock')}</div>
             <span class="t-name">奧義</span>
-            <span style="font-size:9px;color:#fef08a;font-weight:900">R</span>
             <div class="slot-cd-mask" style="--cd-deg:0deg"></div>
           </button>
-          <button class="touch-btn touch-interact" id="touch-interact">互動<br/>採集</button>
-          <button class="touch-btn touch-pot touch-pot-hp" id="touch-hp">紅<br/><span id="touch-hp-cnt">x3</span></button>
-          <button class="touch-btn touch-pot touch-pot-mp" id="touch-mp">藍<br/><span id="touch-mp-cnt">x3</span></button>
+          <button class="touch-btn touch-interact" id="touch-interact" aria-label="互動／採集">
+            <div class="touch-icon-wrap">${getActionIconSvg('interact')}</div>
+            <span class="touch-mini-label">互動</span>
+          </button>
+          <button class="touch-btn touch-pot touch-pot-hp" id="touch-hp" aria-label="紅藥水">
+            <div class="touch-icon-wrap">${getActionIconSvg('hp_potion')}</div>
+            <span class="touch-pot-cnt" id="touch-hp-cnt">×3</span>
+          </button>
+          <button class="touch-btn touch-pot touch-pot-mp" id="touch-mp" aria-label="藍藥水">
+            <div class="touch-icon-wrap">${getActionIconSvg('mp_potion')}</div>
+            <span class="touch-pot-cnt" id="touch-mp-cnt">×3</span>
+          </button>
         </div>
       </div>
     `;
@@ -515,6 +533,7 @@ export class HudOverlay {
     });
     this.touchUltBtn = {
       root: touchUltRoot,
+      iconEl: touchUltRoot.querySelector('.touch-icon-wrap') as HTMLDivElement,
       nameEl: touchUltRoot.querySelector('.t-name') as HTMLSpanElement,
       cdEl: touchUltRoot.querySelector('.slot-cd-mask') as HTMLDivElement,
     };
@@ -617,6 +636,7 @@ export class HudOverlay {
     this.joyZone = this.container.querySelector('#joy-zone') as HTMLDivElement;
     this.joyKnob = this.container.querySelector('#joy-knob') as HTMLDivElement;
     this.touchInteractBtn = this.container.querySelector('#touch-interact') as HTMLButtonElement;
+    this.touchAtkIconEl = this.container.querySelector('#touch-atk-icon') as HTMLDivElement;
     this.touchHpText = this.container.querySelector('#touch-hp-cnt') as HTMLSpanElement;
     this.touchMpText = this.container.querySelector('#touch-mp-cnt') as HTMLSpanElement;
 
@@ -645,6 +665,7 @@ export class HudOverlay {
       });
       this.touchSkillBtns.push({
         root: btn,
+        iconEl: btn.querySelector('.touch-icon-wrap') as HTMLDivElement,
         nameEl: btn.querySelector('.t-name') as HTMLSpanElement,
         cdEl: btn.querySelector('.slot-cd-mask') as HTMLDivElement,
       });
@@ -1133,10 +1154,10 @@ export class HudOverlay {
       } else if (s.recallCooldownMs > 0) {
         const sec = Math.ceil(s.recallCooldownMs / 1000);
         this.recallBtn.disabled = true;
-        this.recallBtn.innerHTML = `🌀 冷卻<br/><span>${sec}s</span>`;
+        this.recallBtn.innerHTML = `<span class="recall-svg-mini">${getActionIconSvg('recall')}</span><span>${sec}s</span>`;
       } else {
         this.recallBtn.disabled = false;
-        this.recallBtn.innerHTML = `🌀 回城<br/><span>(T)</span>`;
+        this.recallBtn.innerHTML = `<span class="recall-svg-mini">${getActionIconSvg('recall')}</span><span>回城(T)</span>`;
       }
     }
 
@@ -1220,6 +1241,12 @@ export class HudOverlay {
       )
       .join('');
 
+    // 手機端普攻鍵依職業切換專屬武器 SVG 圖示
+    if (this.touchAtkIconEl.dataset.iconKey !== s.classId) {
+      this.touchAtkIconEl.dataset.iconKey = s.classId;
+      this.touchAtkIconEl.innerHTML = getAttackIconSvg(s.classId);
+    }
+
     s.skillSlots.forEach((slot, idx) => {
       const ratio =
         slot.cooldownTotalMs > 0
@@ -1229,15 +1256,18 @@ export class HudOverlay {
       const onCd = slot.cooldownRemainingMs > 50;
       const lowMp = slot.unlocked && s.mp < slot.mpCost;
       const cdStr = onCd ? `${(slot.cooldownRemainingMs / 1000).toFixed(1)}` : '';
-      const hex = `#${slot.iconColor.toString(16).padStart(6, '0')}`;
+      const iconKey = slot.unlocked && slot.skillId ? slot.skillId : 'lock';
+      const iconSvg = slot.unlocked && slot.skillId ? getSkillIconSvg(slot.skillId) : getActionIconSvg('lock');
 
       const desk = this.desktopSlots[idx];
       if (desk) {
         desk.root.classList.toggle('locked', !slot.unlocked);
         desk.root.classList.toggle('low-mp', lowMp);
-        desk.orb.style.background = slot.unlocked ? hex : '#2b1a10';
-        desk.orb.textContent = slot.unlocked ? slot.shortName : '鎖';
-        desk.sub.textContent = slot.unlocked ? `${slot.mpCost} MP` : `T${slot.tier} 鎖`;
+        if (desk.orb.dataset.iconKey !== iconKey) {
+          desk.orb.dataset.iconKey = iconKey;
+          desk.orb.innerHTML = iconSvg;
+        }
+        desk.sub.textContent = slot.unlocked ? `${slot.mpCost} MP` : `T${slot.tier}`;
         desk.sub.style.color = lowMp ? '#7dd3fc' : slot.unlocked ? '#fde68a' : '#a89074';
         desk.cd.style.setProperty('--cd-deg', `${deg}deg`);
         desk.cd.textContent = cdStr;
@@ -1249,8 +1279,12 @@ export class HudOverlay {
       const touch = this.touchSkillBtns[idx];
       if (touch) {
         touch.root.classList.toggle('locked', !slot.unlocked);
-        touch.root.style.background = slot.unlocked ? (lowMp ? '#1e293b' : hex) : '#2a180d';
-        touch.nameEl.textContent = slot.unlocked ? slot.shortName : '鎖';
+        touch.root.classList.toggle('low-mp', lowMp);
+        if (touch.iconEl.dataset.iconKey !== iconKey) {
+          touch.iconEl.dataset.iconKey = iconKey;
+          touch.iconEl.innerHTML = iconSvg;
+        }
+        touch.nameEl.textContent = slot.unlocked ? slot.shortName : '';
         touch.cdEl.style.setProperty('--cd-deg', `${deg}deg`);
         touch.cdEl.textContent = cdStr;
       }
@@ -1267,12 +1301,15 @@ export class HudOverlay {
       const onCd = ult.cooldownRemainingMs > 50;
       const lowMp = s.mp < ult.mpCost;
       const cdStr = onCd ? `${(ult.cooldownRemainingMs / 1000).toFixed(1)}` : '';
-      const hex = `#${ult.iconColor.toString(16).padStart(6, '0')}`;
+      const ultIconId = ult.advancedClassId ? ADVANCED_CLASS_CONFIGS[ult.advancedClassId]?.ultimateId ?? 'lock' : 'lock';
+      const ultSvg = getSkillIconSvg(ultIconId);
 
       this.desktopUltSlot.root.style.display = 'flex';
       this.desktopUltSlot.root.classList.toggle('low-mp', lowMp);
-      this.desktopUltSlot.orb.style.background = hex;
-      this.desktopUltSlot.orb.textContent = ult.shortName;
+      if (this.desktopUltSlot.orb.dataset.iconKey !== ultIconId) {
+        this.desktopUltSlot.orb.dataset.iconKey = ultIconId;
+        this.desktopUltSlot.orb.innerHTML = ultSvg;
+      }
       this.desktopUltSlot.sub.textContent = `${ult.mpCost} MP`;
       this.desktopUltSlot.sub.style.color = lowMp ? '#7dd3fc' : '#fde047';
       this.desktopUltSlot.cd.style.setProperty('--cd-deg', `${deg}deg`);
@@ -1280,7 +1317,11 @@ export class HudOverlay {
       this.desktopUltSlot.root.dataset.tooltip = `★ 二轉奧義【${ult.name}】（耗魔 ${ult.mpCost} MP）｜${ult.description}｜左鍵點擊或按 R 施放`;
 
       this.touchUltBtn.root.style.display = 'flex';
-      this.touchUltBtn.root.style.background = lowMp ? '#1e293b' : hex;
+      this.touchUltBtn.root.classList.toggle('low-mp', lowMp);
+      if (this.touchUltBtn.iconEl.dataset.iconKey !== ultIconId) {
+        this.touchUltBtn.iconEl.dataset.iconKey = ultIconId;
+        this.touchUltBtn.iconEl.innerHTML = ultSvg;
+      }
       this.touchUltBtn.nameEl.textContent = ult.shortName;
       this.touchUltBtn.cdEl.style.setProperty('--cd-deg', `${deg}deg`);
       this.touchUltBtn.cdEl.textContent = cdStr;
@@ -1293,12 +1334,12 @@ export class HudOverlay {
     const mpTotal = s.inventory.items.mp_potion + s.inventory.items.mp_potion_lg;
     const usingLgHp = s.level >= 10 && s.inventory.items.hp_potion_lg > 0;
     const usingLgMp = s.level >= 10 && s.inventory.items.mp_potion_lg > 0;
-    this.desktopHpLabel.textContent = usingLgHp ? '高級紅' : '紅藥水';
-    this.desktopMpLabel.textContent = usingLgMp ? '高級藍' : '藍藥水';
-    this.desktopHpCount.textContent = `x${hpTotal}`;
-    this.desktopMpCount.textContent = `x${mpTotal}`;
-    this.touchHpText.textContent = `x${hpTotal}`;
-    this.touchMpText.textContent = `x${mpTotal}`;
+    this.desktopHpLabel.textContent = usingLgHp ? '高級紅藥水' : '紅藥水';
+    this.desktopMpLabel.textContent = usingLgMp ? '高級藍藥水' : '藍藥水';
+    this.desktopHpCount.textContent = `×${hpTotal}`;
+    this.desktopMpCount.textContent = `×${mpTotal}`;
+    this.touchHpText.textContent = `×${hpTotal}`;
+    this.touchMpText.textContent = `×${mpTotal}`;
     this.touchInteractBtn.classList.toggle('active', Boolean(s.nearbyPrompt));
 
     if (s.miningProgress !== null && !this.isModalOpen) {

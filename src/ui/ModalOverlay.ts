@@ -22,6 +22,7 @@ import { ITEM_CONFIGS } from '../config/items';
 import { MAP_CONFIGS, MAP_LIST } from '../config/mapConfig';
 import { QUEST_LIST } from '../config/quests';
 import { getSkillsForClass, getSkillUnlockCheck, MAX_SKILL_LEVEL } from '../config/skills';
+import { getSkillIconSvg } from './SkillIcons';
 import { formatStarDisplay, getTrialOreLabel, TRIAL_STAGES } from '../config/trials';
 import {
   computeWeaponTotalAttack,
@@ -1202,15 +1203,15 @@ export class ModalOverlay {
       .map((sk) => {
         const lv = s.skillLevels[sk.id] ?? 0;
         const unlocked = lv > 0;
+        const maxed = lv >= MAX_SKILL_LEVEL;
         const selected = sk.tier === activeSkill.tier;
-        const hex = `#${sk.iconColor.toString(16).padStart(6, '0')}`;
         const slotIdx = s.skillSlots.findIndex((sl) => sl.skillId === sk.id);
         return `
-          <div class="skill-node-card ${unlocked ? 'unlocked' : ''} ${selected ? 'selected' : ''}" data-tier="${sk.tier}">
+          <div class="skill-node-card ${unlocked ? 'unlocked' : ''} ${maxed ? 'maxed' : ''} ${selected ? 'selected' : ''}" data-tier="${sk.tier}">
             <div style="font-size:11px;font-weight:800;color:#6b4b32">T${sk.tier}（Lv.${sk.unlockLevel}+）</div>
-            <div class="skill-node-orb" style="background:${unlocked ? hex : '#6b5b4a'}">${sk.shortName}</div>
+            <div class="skill-node-orb ${unlocked ? 'is-unlocked' : 'is-locked'} ${maxed ? 'is-maxed' : ''}">${getSkillIconSvg(sk.id)}</div>
             <div style="font-weight:800;font-size:13px">${sk.name}</div>
-            <div style="font-size:12px;font-weight:800;color:${unlocked ? '#1e7d5d' : '#9e2219'}">
+            <div style="font-size:12px;font-weight:800;color:${maxed ? '#b45309' : unlocked ? '#1e7d5d' : '#9e2219'}">
               ${unlocked ? `Lv.${lv} / ${MAX_SKILL_LEVEL}` : '未解鎖'}
             </div>
             <div style="font-size:11px;color:#1f4b87;font-weight:700">
@@ -3873,10 +3874,13 @@ export class ModalOverlay {
               <div style="color:#4b3320;margin-top:2px">${b.passiveDesc}</div>
             </div>
 
-            <div style="background:rgba(245,158,11,0.12);border:1px solid rgba(217,119,6,0.35);border-radius:8px;padding:7px 9px;font-size:12.5px;line-height:1.55">
-              <div style="font-weight:900;color:#b45309">⚡ 二轉奧義 [R]：${b.ultimateName}</div>
-              <div style="font-size:11px;color:#78350f;margin:2px 0">耗魔 ${b.ultimateMpCost} MP ｜ 冷卻 ${cdSec} 秒</div>
-              <div style="color:#4b3320">${b.ultimateDesc}</div>
+            <div style="background:rgba(245,158,11,0.12);border:1px solid rgba(217,119,6,0.35);border-radius:8px;padding:7px 9px;font-size:12.5px;line-height:1.55;display:flex;align-items:flex-start;gap:9px">
+              <div class="promo-ult-icon">${getSkillIconSvg(b.ultimateId)}</div>
+              <div style="flex:1;min-width:0">
+                <div style="font-weight:900;color:#b45309">⚡ 二轉奧義 [R]：${b.ultimateName}</div>
+                <div style="font-size:11px;color:#78350f;margin:2px 0">耗魔 ${b.ultimateMpCost} MP ｜ 冷卻 ${cdSec} 秒</div>
+                <div style="color:#4b3320">${b.ultimateDesc}</div>
+              </div>
             </div>
 
             <div style="font-size:12px;color:#5c422c;line-height:1.5">
