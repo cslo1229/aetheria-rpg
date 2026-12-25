@@ -3,7 +3,7 @@ import { GEAR_CONFIGS } from '../config/gear';
 import { ClassId, GearId, GearSlot, Gender, MonsterId, NpcId } from '../types/game';
 import { getTerrainHeight, WORLD_SCALE } from './CoordUtils';
 import { disposeObject3D } from './DisposeUtils';
-import { ModelRegistry, PLAYER_CLASS_MODELS } from './ModelRegistry';
+import { ModelRegistry, PLAYER_CLASS_MODELS, PLAYER_WEAPON_MODEL_OVERRIDES } from './ModelRegistry';
 
 export type CharacterModelKind =
   | { type: 'player'; classId: ClassId; gender: Gender }
@@ -28,10 +28,13 @@ interface ExternalRigBindings {
   upperLegR: RigBoneBinding | null;
   upperArmL: RigBoneBinding | null;
   upperArmR: RigBoneBinding | null;
+  lowerArmL: RigBoneBinding | null;
   lowerArmR: RigBoneBinding | null;
   spine: RigBoneBinding | null;
   chest: RigBoneBinding | null;
   head: RigBoneBinding | null;
+  handSlotL: THREE.Object3D | null;
+  handSlotR: THREE.Object3D | null;
 }
 
 type ClipSlot = 'idle' | 'walk' | 'attack' | 'hit' | 'death';
@@ -42,6 +45,7 @@ const _tmpQuat = new THREE.Quaternion();
 /**
  * 全 3D 關節奇幻角色模型（CharacterModel3D）：
  * - 5 大職業玩家支援 KayKit Adventurers .glb 外部模型非同步載入與骨架克隆（載入中或失敗優雅降級至程序化 3D 模型）
+ * - 自動偵測 handslot.l / handslot.r 骨骼掛載職業武器，並為弓箭手實作拉弓射箭＋弓弦發光動畫
  * - 動態披風與頭飾／披甲／飾品 3D 冰霜／烈焰發光外觀、祭司專屬聖光環
  * - 治療師／鐵匠／雜貨商 3D NPC
  * - 全 11 種怪物與 3 大世界魔王（古墓骸骨魔王、寒冰魔龍、深淵炎龍）
@@ -69,10 +73,14 @@ export class CharacterModel3D {
   private bossAuraRing: THREE.Mesh | null = null;
   private isFloatingBoss = false;
 
-  // 外部 .glb 角色模型與動畫控制
+  // 外部 .glb 角色模型、武器掛載與動畫控制
+  private playerClassId: ClassId | null = null;
   private proceduralPlayerChildren: THREE.Object3D[] = [];
   private externalModelGroup: THREE.Group | null = null;
   private priestFeetRing: THREE.Mesh | null = null;
+  private bowStringMesh: THREE.Mesh | null = null;
+  private bowArrowMesh: THREE.Group | null = null;
+  private bowStringMat: THREE.MeshStandardMaterial | null = null;
   private mixer: THREE.AnimationMixer | null = null;
   private clipActions: Partial<Record<ClipSlot, THREE.AnimationAction>> = {};
   private activeClipSlot: ClipSlot | null = null;
@@ -93,6 +101,7 @@ export class CharacterModel3D {
 
     let shadowR = 0.78;
     if (kind.type === 'player') {
+      this.playerClassId = kind.classId;
       this.baseHeight = 2.45;
       this.buildHumanoidPlayer(kind.classId, kind.gender);
       this.proceduralPlayerChildren = [...this.bodyGroup.children];
@@ -1331,11 +1340,20 @@ export class CharacterModel3D {
       this.externalModelGroup = wrapper;
       this.bodyGroup.add(wrapper);
 
-      // 6. 綁定內建 AnimationMixer 動畫剪輯（若 .glb 無內建動畫則綁定 KayKit 骨架做流暢步態／攻擊回退）
-      if (animations.length > 0) {
-        this.bindExternalAnimations(rawModel, animations);
-      } else {
-        this.rigBones = this.bindExternalRigBones(rawModel);
+      // 6. 綁定 KayKit 骨骼（含 handslot.l / handslot.r）並掛載 5 大職業武器（優先載入武器 .glb，否則使用精緻 3D 武器過渡）
+      this.rigBones = this.bindExternalRigBones(rawModel);
+      await this.attachWeaponsToHandSlots(classId, this.rigBones);
+      if (this.disposed) {
+        disposeObject3D(wrapper);
+        return;
+      }
+
+      // 7. 合併角色內建與外部動作庫剪輯（如 Rig_Medium_CombatRanged.glb）；無內建剪輯時自動啟用骨骼動作與拉弓動畫
+      const extraClips = await ModelRegistry.loadExtraAnimations(classId);
+      if (this.disposed) return;
+      const allClips = [...animations, ...extraClips];
+      if (allClips.length > 0) {
+        this.bindExternalAnimations(rawModel, allClips);
       }
 
       // 同步目前隱身透明度與異常染色狀態
@@ -1353,6 +1371,212 @@ export class CharacterModel3D {
     }
   }
 
+  /** 將對應職業武器掛載至 KayKit 骨架 handslot.l / handslot.r（支援 .glb 覆寫與精緻程序化過渡武器） */
+  private async attachWeaponsToHandSlots(
+    classId: ClassId,
+    rig: ExternalRigBindings,
+  ): Promise<void> {
+    const overrides = PLAYER_WEAPON_MODEL_OVERRIDES[classId];
+
+    const mountToSlot = async (
+      slot: THREE.Object3D | null,
+      overrideCfg: { url: string; scale?: number; position?: [number, number, number]; rotation?: [number, number, number] } | undefined,
+      buildFallback: () => THREE.Object3D,
+    ): Promise<void> => {
+      if (!slot) return;
+      const extWeapon = await ModelRegistry.tryLoadWeaponModel(overrideCfg);
+      if (this.disposed) {
+        if (extWeapon) disposeObject3D(extWeapon);
+        return;
+      }
+      if (extWeapon) {
+        extWeapon.traverse((child) => {
+          const mesh = child as THREE.Mesh;
+          if (!mesh.isMesh) return;
+          const mats = Array.isArray(mesh.material) ? mesh.material : [mesh.material];
+          for (const m of mats) {
+            if (!(m instanceof THREE.MeshStandardMaterial)) continue;
+            this.managedMaterials.push({
+              mat: m,
+              baseColor: m.color.clone(),
+              baseEmissive: m.emissive.clone(),
+              baseEmissiveIntensity: m.emissiveIntensity,
+              baseOpacity: m.opacity,
+            });
+          }
+        });
+        slot.add(extWeapon);
+      } else {
+        slot.add(buildFallback());
+      }
+    };
+
+    if (classId === 'archer') {
+      // 弓箭手：左手持精緻 3D 長弓＋發光弓弦＋箭矢（handslot.l：+Y 為前方、+Z 為上方）
+      await mountToSlot(rig.handSlotL, overrides?.leftHand, () => this.buildHandBow());
+    } else if (classId === 'warrior') {
+      // 戰士：右手長劍、左手騎士盾
+      await mountToSlot(rig.handSlotR, overrides?.rightHand, () => this.buildHandSword());
+      await mountToSlot(rig.handSlotL, overrides?.leftHand, () => this.buildHandShield());
+    } else if (classId === 'thief') {
+      // 盜賊：雙手暗影淬毒匕首
+      await mountToSlot(rig.handSlotR, overrides?.rightHand, () => this.buildHandDagger(1));
+      await mountToSlot(rig.handSlotL, overrides?.leftHand, () => this.buildHandDagger(-1));
+    } else if (classId === 'wizard') {
+      // 法師：右手奧術星晶法杖
+      await mountToSlot(rig.handSlotR, overrides?.rightHand, () => this.buildHandStaff());
+    } else if (classId === 'priest') {
+      // 祭司：右手聖光日輪權杖
+      await mountToSlot(rig.handSlotR, overrides?.rightHand, () => this.buildHandScepter());
+    }
+  }
+
+  /** 弓箭手左手長弓（於 handslot.l 本地座標：+Z 上下弓臂、+Y 朝前方、含可拉伸發光弓弦與搭弦光箭） */
+  private buildHandBow(): THREE.Group {
+    const bow = new THREE.Group();
+    const woodMat = this.makeMat(0x7c3f1d, { roughness: 0.62 });
+    const trimMat = this.makeMat(0xf59e0b, { roughness: 0.35, metalness: 0.65 });
+    const gripMat = this.makeMat(0x3b2314, { roughness: 0.85 });
+
+    // 主弓臂弧線（沿 Y-Z 平面垂直張開，弓背朝向 +Y 前方）
+    const arcGeo = new THREE.TorusGeometry(0.56, 0.042, 8, 20, Math.PI * 0.96);
+    const arc = this.addMesh(bow, arcGeo, woodMat, 0, -0.04, 0);
+    arc.rotation.y = Math.PI / 2;
+    arc.rotation.x = -Math.PI * 0.48;
+
+    // 皮革握把與上下金飾弓梢
+    const grip = this.addMesh(bow, new THREE.CylinderGeometry(0.052, 0.052, 0.22, 8), gripMat, 0, 0.5, 0);
+    grip.rotation.x = Math.PI / 2;
+    this.addMesh(bow, new THREE.ConeGeometry(0.055, 0.14, 6), trimMat, 0, -0.02, 0.58);
+    const tipBottom = this.addMesh(bow, new THREE.ConeGeometry(0.055, 0.14, 6), trimMat, 0, -0.02, -0.58);
+    tipBottom.rotation.x = Math.PI;
+
+    // 發光弓弦（拉弓時動態後拉並增強輝光）
+    const stringMat = this.makeMat(0x67e8f9, {
+      emissive: 0x22d3ee,
+      emissiveIntensity: 0.8,
+      roughness: 0.25,
+    });
+    this.bowStringMat = stringMat;
+    const stringGeo = new THREE.CylinderGeometry(0.015, 0.015, 1.08, 6);
+    stringGeo.rotateX(Math.PI / 2);
+    this.bowStringMesh = this.addMesh(bow, stringGeo, stringMat, 0, -0.05, 0, false);
+
+    // 搭在弓弦上的箭矢（箭頭指向 +Y 前方）
+    const arrow = new THREE.Group();
+    arrow.position.set(0, 0.22, 0);
+    const shaft = this.addMesh(arrow, new THREE.CylinderGeometry(0.018, 0.018, 0.78, 6), woodMat, 0, 0, 0, false);
+    const tip = this.addMesh(
+      arrow,
+      new THREE.ConeGeometry(0.052, 0.16, 6),
+      this.makeMat(0x5eead4, { emissive: 0x14b8a6, emissiveIntensity: 0.95, metalness: 0.5 }),
+      0,
+      0.42,
+      0,
+      false,
+    );
+    const fletch = this.addMesh(
+      arrow,
+      new THREE.BoxGeometry(0.09, 0.14, 0.02),
+      this.makeMat(0xfef08a, { emissive: 0xfacc15, emissiveIntensity: 0.45 }),
+      0,
+      -0.34,
+      0,
+      false,
+    );
+    void shaft;
+    void tip;
+    void fletch;
+    this.bowArrowMesh = arrow;
+    bow.add(arrow);
+
+    // 讓握把正好貼合手掌中心，弓弧自然朝前
+    bow.position.set(0, -0.44, 0);
+    return bow;
+  }
+
+  /** 戰士右手騎士長劍（handslot.r：劍身朝 +Z 上方並微向前傾） */
+  private buildHandSword(): THREE.Group {
+    const sword = new THREE.Group();
+    const bladeMat = this.makeMat(0xe2e8f0, { roughness: 0.22, metalness: 0.82 });
+    const guardMat = this.makeMat(0xf59e0b, { roughness: 0.35, metalness: 0.7 });
+    const gripMat = this.makeMat(0x451a03, { roughness: 0.8 });
+
+    const grip = this.addMesh(sword, new THREE.CylinderGeometry(0.04, 0.045, 0.24, 8), gripMat, 0, 0, 0);
+    grip.rotation.x = Math.PI / 2;
+    this.addMesh(sword, new THREE.BoxGeometry(0.32, 0.07, 0.06), guardMat, 0, 0, 0.14);
+    this.addMesh(sword, new THREE.BoxGeometry(0.11, 0.04, 0.92), bladeMat, 0, 0, 0.62);
+    const tip = this.addMesh(sword, new THREE.ConeGeometry(0.075, 0.2, 4), bladeMat, 0, 0, 1.16);
+    tip.rotation.x = Math.PI / 2;
+
+    sword.rotation.x = 0.22;
+    return sword;
+  }
+
+  /** 戰士左手皇家騎士盾 */
+  private buildHandShield(): THREE.Group {
+    const shield = new THREE.Group();
+    const rimMat = this.makeMat(0xf59e0b, { roughness: 0.35, metalness: 0.72 });
+    const faceMat = this.makeMat(0x1d4ed8, { roughness: 0.45, metalness: 0.35 });
+    const crestMat = this.makeMat(0xfef08a, { emissive: 0xeab308, emissiveIntensity: 0.55 });
+
+    this.addMesh(shield, new THREE.BoxGeometry(0.56, 0.08, 0.7), rimMat, 0, 0.1, 0);
+    this.addMesh(shield, new THREE.BoxGeometry(0.46, 0.09, 0.58), faceMat, 0, 0.12, 0);
+    this.addMesh(shield, new THREE.OctahedronGeometry(0.11, 0), crestMat, 0, 0.17, 0.05);
+    return shield;
+  }
+
+  /** 盜賊雙手暗影淬毒匕首 */
+  private buildHandDagger(side: -1 | 1): THREE.Group {
+    const dagger = new THREE.Group();
+    const bladeMat = this.makeMat(0x334155, {
+      roughness: 0.28,
+      metalness: 0.78,
+      emissive: 0x10b981,
+      emissiveIntensity: 0.45,
+    });
+    const guardMat = this.makeMat(0x1e293b, { roughness: 0.5, metalness: 0.5 });
+
+    const grip = this.addMesh(dagger, new THREE.CylinderGeometry(0.032, 0.035, 0.18, 7), guardMat, 0, 0, 0);
+    grip.rotation.x = Math.PI / 2;
+    this.addMesh(dagger, new THREE.BoxGeometry(0.16, 0.05, 0.04), guardMat, 0, 0, 0.1);
+    const blade = this.addMesh(dagger, new THREE.ConeGeometry(0.052, 0.52, 4), bladeMat, 0, 0, 0.38);
+    blade.rotation.x = Math.PI / 2;
+
+    dagger.rotation.x = 0.35;
+    dagger.rotation.z = side * 0.15;
+    return dagger;
+  }
+
+  /** 法師右手奧術星晶法杖 */
+  private buildHandStaff(): THREE.Group {
+    const staff = new THREE.Group();
+    const woodMat = this.makeMat(0x581c87, { roughness: 0.55 });
+    const goldMat = this.makeMat(0xf59e0b, { roughness: 0.32, metalness: 0.7 });
+    const orbMat = this.makeMat(0x38bdf8, { emissive: 0x6366f1, emissiveIntensity: 1.15, roughness: 0.18 });
+
+    const shaft = this.addMesh(staff, new THREE.CylinderGeometry(0.042, 0.048, 1.55, 8), woodMat, 0, 0, 0.42);
+    shaft.rotation.x = Math.PI / 2;
+    this.addMesh(staff, new THREE.TorusGeometry(0.14, 0.032, 8, 14), goldMat, 0, 0, 1.2);
+    this.addMesh(staff, new THREE.OctahedronGeometry(0.14, 0), orbMat, 0, 0, 1.28, false);
+    staff.rotation.x = 0.18;
+    return staff;
+  }
+
+  /** 祭司右手聖光日輪權杖 */
+  private buildHandScepter(): THREE.Group {
+    const scepter = new THREE.Group();
+    const goldMat = this.makeMat(0xf59e0b, { roughness: 0.3, metalness: 0.78 });
+    const holyMat = this.makeMat(0xfef08a, { emissive: 0xfacc15, emissiveIntensity: 1.1, roughness: 0.2 });
+
+    const shaft = this.addMesh(scepter, new THREE.CylinderGeometry(0.04, 0.046, 1.48, 8), goldMat, 0, 0, 0.38);
+    shaft.rotation.x = Math.PI / 2;
+    this.addMesh(scepter, new THREE.TorusGeometry(0.18, 0.036, 8, 16), holyMat, 0, 0, 1.2, false);
+    this.addMesh(scepter, new THREE.OctahedronGeometry(0.1, 0), holyMat, 0, 0, 1.2, false);
+    scepter.rotation.x = 0.18;
+    return scepter;
+  }
+
   private bindExternalAnimations(
     modelRoot: THREE.Object3D,
     animations: THREE.AnimationClip[],
@@ -1366,7 +1590,10 @@ export class CharacterModel3D {
 
     const idleClip = matchClip(/idle|stand|breath/i) ?? animations[0];
     const walkClip = matchClip(/run|walk|move|jog/i);
-    const attackClip = matchClip(/attack|slice|slash|shoot|cast|spell|swing|melee/i);
+    const attackClip =
+      this.playerClassId === 'archer'
+        ? matchClip(/ranged_bow_release|ranged_bow_draw|bow|shoot|attack|cast/i)
+        : matchClip(/attack|slice|slash|shoot|cast|spell|swing|melee/i);
     const hitClip = matchClip(/hit|damage|hurt/i);
     const deathClip = matchClip(/death|die/i);
 
@@ -1434,15 +1661,20 @@ export class CharacterModel3D {
       const bone = byName.get(name.toLowerCase());
       return bone ? { bone, baseQuat: bone.quaternion.clone() } : null;
     };
+    const handSlotL = byName.get('handslot.l') ?? byName.get('hand.l') ?? null;
+    const handSlotR = byName.get('handslot.r') ?? byName.get('hand.r') ?? null;
     return {
       upperLegL: grab('upperleg.l'),
       upperLegR: grab('upperleg.r'),
       upperArmL: grab('upperarm.l'),
       upperArmR: grab('upperarm.r'),
+      lowerArmL: grab('lowerarm.l'),
       lowerArmR: grab('lowerarm.r'),
       spine: grab('spine'),
       chest: grab('chest'),
       head: grab('head'),
+      handSlotL,
+      handSlotR,
     };
   }
 
@@ -1464,6 +1696,19 @@ export class CharacterModel3D {
     phase: number,
     punch: number,
   ): void {
+    // 弓弦拉滿發光＋箭矢後拉特效（無論走 AnimationMixer 或程序化骨骼都同步觸發）
+    if (this.bowStringMesh && this.bowStringMat) {
+      this.bowStringMesh.position.y = -0.05 - punch * 0.22;
+      this.bowStringMesh.scale.set(1 + punch * 0.35, 1 + punch * 0.12, 1);
+      if (this.hitFlashTimerMs <= 0 && this.statusTintColor === null) {
+        this.bowStringMat.emissiveIntensity = 0.8 + punch * 1.9;
+      }
+    }
+    if (this.bowArrowMesh) {
+      this.bowArrowMesh.position.y = 0.22 - punch * 0.22;
+      this.bowArrowMesh.scale.setScalar(1 + punch * 0.14);
+    }
+
     // 情況 A：.glb 內建動畫剪輯（透過 THREE.AnimationMixer 驅動）
     if (this.mixer) {
       const attackJustStarted = punch > 0.25 && this.lastAttackPunch <= 0.25;
@@ -1494,12 +1739,16 @@ export class CharacterModel3D {
     }
 
     // 情況 B：無內建剪輯時平滑降級（微幅步態彈跳＋攻擊傾角＋KayKit 骨架肢體擺動）
+    const isArcher = this.playerClassId === 'archer';
     const hop = isMoving ? Math.abs(Math.sin(phase)) * 0.14 : Math.sin(this.idleTime * 2.6) * 0.02;
     this.bodyGroup.position.y = Math.max(0, hop);
-    this.bodyGroup.position.z = punch * 0.16;
+    // 弓手射箭帶輕微後坐力回彈；近戰／法系帶前衝揮擊感
+    this.bodyGroup.position.z = isArcher ? -punch * 0.12 : punch * 0.16;
 
     if (this.externalModelGroup) {
-      this.externalModelGroup.rotation.x = punch * 0.18 + (isMoving ? 0.06 : 0);
+      this.externalModelGroup.rotation.x = isArcher
+        ? -punch * 0.08 + (isMoving ? 0.05 : 0)
+        : punch * 0.18 + (isMoving ? 0.06 : 0);
       this.externalModelGroup.rotation.z = isMoving ? Math.sin(phase) * 0.04 : 0;
     }
 
@@ -1508,18 +1757,38 @@ export class CharacterModel3D {
       const breath = Math.sin(this.idleTime * 2.6) * 0.035;
       this.applyBoneOffset(this.rigBones.upperLegL, -swing, 0, 0);
       this.applyBoneOffset(this.rigBones.upperLegR, swing, 0, 0);
-      // 放鬆雙臂並隨跑步與揮武動作擺動
-      this.applyBoneOffset(this.rigBones.upperArmL, 0.25, 0, -0.32 + swing * 0.48);
-      this.applyBoneOffset(
-        this.rigBones.upperArmR,
-        0.25 - punch * 0.85,
-        punch * 0.45,
-        0.32 - swing * 0.48 - punch * 0.65,
-      );
-      this.applyBoneOffset(this.rigBones.lowerArmR, 0, 0, -0.18 - punch * 0.45);
-      this.applyBoneOffset(this.rigBones.spine, breath + punch * 0.1, punch * 0.22, 0);
-      this.applyBoneOffset(this.rigBones.chest, breath * 0.6, punch * 0.18, 0);
-      this.applyBoneOffset(this.rigBones.head, -breath * 0.5, -punch * 0.15, 0);
+
+      if (isArcher) {
+        // 弓箭手專屬：左手舉弓瞄準正前方（-Z 旋轉向 +Z 世界前方），右手拉弦後撤＋上身微側
+        const leftLower = 0.68 * (1 - punch * 0.85);
+        const leftAimFwd = -0.35 - punch * 0.95 + (1 - punch) * swing * 0.35;
+        this.applyBoneOffset(this.rigBones.upperArmL, leftLower, 0, leftAimFwd);
+        this.applyBoneOffset(this.rigBones.lowerArmL, 0, 0, -0.12 * (1 - punch));
+
+        // 右手：待機垂放，拉弓時抬起並向胸口／臉頰後拉弓弦
+        const rightLower = -0.82 * (1 - punch * 0.78);
+        const rightDrawFwd = 0.25 + punch * 0.65 - (1 - punch) * swing * 0.4;
+        this.applyBoneOffset(this.rigBones.upperArmR, rightLower, -punch * 0.35, rightDrawFwd);
+        this.applyBoneOffset(this.rigBones.lowerArmR, 0, 0, 0.2 + punch * 1.15);
+
+        this.applyBoneOffset(this.rigBones.spine, breath - punch * 0.06, -punch * 0.28, 0);
+        this.applyBoneOffset(this.rigBones.chest, breath * 0.6, -punch * 0.22, 0);
+        this.applyBoneOffset(this.rigBones.head, -breath * 0.4, punch * 0.42, 0);
+      } else {
+        // 近戰／法系：自然垂放雙臂（upperArmL rx>0 向下、upperArmR rx<0 向下）＋跑步擺臂＋右手揮砍／施法
+        this.applyBoneOffset(this.rigBones.upperArmL, 0.82, 0, -0.18 + swing * 0.45 - punch * 0.2);
+        this.applyBoneOffset(this.rigBones.lowerArmL, 0, 0, -0.22);
+        this.applyBoneOffset(
+          this.rigBones.upperArmR,
+          -0.82 * (1 - punch * 0.75),
+          punch * 0.4,
+          0.18 - swing * 0.45 + punch * 1.15,
+        );
+        this.applyBoneOffset(this.rigBones.lowerArmR, 0, 0, 0.22 + punch * 0.55);
+        this.applyBoneOffset(this.rigBones.spine, breath + punch * 0.1, punch * 0.24, 0);
+        this.applyBoneOffset(this.rigBones.chest, breath * 0.6, punch * 0.18, 0);
+        this.applyBoneOffset(this.rigBones.head, -breath * 0.5, -punch * 0.16, 0);
+      }
     }
   }
 
