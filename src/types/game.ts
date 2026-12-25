@@ -616,6 +616,25 @@ export interface HudSnapshot {
   minimap: MinimapSnapshot;
   nearbyPrompt: string | null;
   miningProgress: number | null;
+  autoBattle: AutoBattleSnapshot;
+}
+
+export interface AutoBattleSettings {
+  autoSkills: boolean;
+  hpThresholdPct: number;
+  mpThresholdPct: number;
+  dodgeBossAoe: boolean;
+}
+
+export interface AutoBattleSnapshot {
+  enabled: boolean;
+  pausedByManual: boolean;
+  inSafeZone: boolean;
+  elapsedSec: number;
+  kills: number;
+  expGained: number;
+  goldGained: number;
+  settings: AutoBattleSettings;
 }
 
 export interface CraftResult {

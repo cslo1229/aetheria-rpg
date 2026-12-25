@@ -49,6 +49,7 @@ import { RemotePlayer3D } from '../entities/RemotePlayer3D';
 import { ResourceNode3D } from '../entities/ResourceNode3D';
 import { AudioSystem } from '../systems/AudioSystem';
 import { AuthSystem } from '../systems/AuthSystem';
+import { AutoBattleSystem } from '../systems/AutoBattleSystem';
 import { CraftingSystem } from '../systems/CraftingSystem';
 import { EventBus, GAME_EVENTS } from '../systems/EventBus';
 import { GUILD_CREATE_COST, GUILD_DONATE_CONFIGS, GuildSystem } from '../systems/GuildSystem';
@@ -63,6 +64,7 @@ import { SharedStashSystem } from '../systems/SharedStashSystem';
 import { ShopPotionKind, ShopSystem } from '../systems/ShopSystem';
 import { SkillHitPayload, SkillSystem } from '../systems/SkillSystem';
 import {
+  AutoBattleSettings,
   BossHudSnapshot,
   ChatChannel,
   ClassId,
@@ -220,6 +222,8 @@ export class GameEngine3D {
   private lastAutoMoveDist = Infinity;
   private lastHoverPickMs = 0;
   private hoverCursorMode: 'default' | 'attack' | 'interact' = 'default';
+  private autoBattle = new AutoBattleSystem();
+  private autoBattleHudTickMs = 0;
 
   private onFrameOverlay?: (data: ProjectedWorldEntities) => void;
   private onReturnMenu?: () => void;
@@ -869,6 +873,10 @@ export class GameEngine3D {
         this.handleRecallTown();
         return;
       }
+      if (code === 'KeyB') {
+        this.toggleAutoBattle();
+        return;
+      }
       if (code === 'KeyJ') this.performBasicAttack(this.getAutoAimAngle());
       else if (code === 'KeyR') this.castUltimate(this.getAutoAimAngle());
       else if (code === 'Digit1') this.castSkillSlot(0, this.getAutoAimAngle());
@@ -972,6 +980,7 @@ export class GameEngine3D {
       if (this.miningSystem.isMining()) this.miningSystem.cancel();
       this.clearClickActions(true);
       this.clickMoveTarget = { x: picked.x, y: picked.y };
+      this.autoBattle.notifyManualInput(1500);
       this.vfx.spawnClickMoveMarker(picked.x, picked.y);
     });
 
@@ -2103,8 +2112,19 @@ export class GameEngine3D {
     });
 
     EventBus.on(GAME_EVENTS.ACTION_RETURN_MENU, () => {
+      this.autoBattle.setEnabled(false);
       this.pendingReforge = null;
       this.stopToMenu();
+    });
+
+    EventBus.on(GAME_EVENTS.ACTION_TOGGLE_AUTO_BATTLE, () => {
+      this.toggleAutoBattle();
+    });
+
+    EventBus.on(GAME_EVENTS.ACTION_UPDATE_AUTO_BATTLE_SETTINGS, (payload: unknown) => {
+      const patch = (payload ?? {}) as Partial<AutoBattleSettings>;
+      this.autoBattle.updateSettings(patch);
+      this.emitHudSnapshot();
     });
 
     EventBus.on(GAME_EVENTS.CHAT_INPUT_FOCUS, (payload: unknown) => {
@@ -2651,6 +2671,9 @@ export class GameEngine3D {
 
   private handleRecallTown(): void {
     if (!this.player || this.isModalOpen) return;
+    if (this.autoBattle.isEnabled()) {
+      this.autoBattle.setEnabled(false);
+    }
     if (this.trialRun.active) {
       this.exitTrialToTown('retreat');
       return;
@@ -2665,6 +2688,29 @@ export class GameEngine3D {
     }
     this.recallCooldownMs = RECALL_COOLDOWN_MS;
     this.teleportToMap('dawn_town', true);
+  }
+
+  private isPlayerInSafeZone(): boolean {
+    if (!this.player) return true;
+    if (this.towerRun.active || this.trialRun.active) return false;
+    return this.currentMapId === 'dawn_town' && this.player.x <= MAP_CONFIGS[this.currentMapId].safeZoneRightX;
+  }
+
+  private toggleAutoBattle(): void {
+    if (!this.player || !this.isPlaying) return;
+    const enabled = this.autoBattle.toggle();
+    this.clearClickActions(false);
+    if (enabled) {
+      if (this.isPlayerInSafeZone()) {
+        this.emitToast('⚔ 已開啟自動掛機（離開安全區或進入魔塔／試煉即可自動戰鬥）', '#fde68a');
+      } else {
+        this.emitToast('⚔ 自動掛機已啟動！手動移動時將自動暫停 1.5 秒（按 B 可關閉）', '#fde047');
+      }
+    } else {
+      this.player.stopMovement();
+      this.emitToast('已關閉自動掛機。', '#cbd5e1');
+    }
+    this.emitHudSnapshot();
   }
 
   private getAutoAimAngle(): number {
@@ -2685,8 +2731,8 @@ export class GameEngine3D {
     return this.player.facingAngle;
   }
 
-  private castSkillSlot(slotIndex: number, aimAngle: number): void {
-    if (!this.player) return;
+  private castSkillSlot(slotIndex: number, aimAngle: number): boolean {
+    if (!this.player) return false;
     if (this.miningSystem.isMining()) this.miningSystem.cancel();
 
     const skillId = this.player.state.skillSlots[slotIndex];
@@ -2728,15 +2774,16 @@ export class GameEngine3D {
       if (res.reason === 'low_mp') {
         EventBus.emit(GAME_EVENTS.SKILL_MP_FLASH, { slotIndex });
       }
-      if (res.message) {
+      if (res.message && !this.autoBattle.isEnabled()) {
         this.emitToast(res.message, res.reason === 'low_mp' ? '#60a5fa' : '#fca5a5');
       }
     }
     this.emitHudSnapshot();
+    return res.cast;
   }
 
-  private castUltimate(aimAngle: number): void {
-    if (!this.player) return;
+  private castUltimate(aimAngle: number): boolean {
+    if (!this.player) return false;
     if (this.miningSystem.isMining()) this.miningSystem.cancel();
 
     const res = this.skillSystem.castUltimate({
@@ -2772,10 +2819,11 @@ export class GameEngine3D {
       else if (adv === 'inquisitor') this.audio.playSfx('thunder');
       else this.audio.playSfx('levelUp');
       if (res.message) this.emitToast(res.message, '#fde047');
-    } else if (res.message) {
+    } else if (res.message && !this.autoBattle.isEnabled()) {
       this.emitToast(res.message, res.reason === 'low_mp' ? '#60a5fa' : '#fca5a5');
     }
     this.emitHudSnapshot();
+    return res.cast;
   }
 
   private performBasicAttack(angle: number): void {
@@ -2942,6 +2990,7 @@ export class GameEngine3D {
     const goldGain = Math.max(1, Math.round(baseGold * (1 + guildGoldPct / 100)));
     this.player.addGold(goldGain);
     const leveledUp = this.player.addExp(expGain);
+    this.autoBattle.recordKill(expGain, goldGain);
     const bonusParts: string[] = [];
     if (partyPct > 0) bonusParts.push(`組隊+${partyPct}%`);
     if (guildExpPct > 0) bonusParts.push(`公會+${guildExpPct}%`);
@@ -3131,6 +3180,7 @@ export class GameEngine3D {
     const goldGain = Math.max(1, Math.round(baseGold * (1 + guildGoldPct / 100)));
     this.player.addGold(goldGain);
     const leveledUp = this.player.addExp(expGain);
+    this.autoBattle.recordKill(expGain, goldGain);
 
     const bonusParts: string[] = [];
     if (partyPct > 0) bonusParts.push(`組隊+${partyPct}%`);
@@ -4286,6 +4336,7 @@ export class GameEngine3D {
         if (hasManualMove) {
           // 鍵盤 WASD／方向鍵或觸控搖桿隨時立即接管控制，取消滑鼠自動尋路與自動追打
           this.clearClickActions(true);
+          this.autoBattle.notifyManualInput(1500);
           const worldDir = this.cameraController.screenInputToWorldDir(sx, sy);
           this.player.setMovement(worldDir.x, worldDir.y, sx);
         } else if (this.pendingInteractTarget) {
@@ -4339,8 +4390,68 @@ export class GameEngine3D {
           if (status !== 'moving') {
             this.clickMoveTarget = null;
           }
-        } else {
+        } else if (!this.autoBattle.isEnabled()) {
           this.player.stopMovement();
+        }
+
+        // 自動掛機 AI（支援野外、無盡魔塔、試煉關卡；手動移動時自動暫停 1.5 秒仍維持自動喝水）
+        if (this.autoBattle.isEnabled()) {
+          const myParty = this.partySystem.getParty();
+          const myUid = this.multiplayer.getMyUid();
+          let teammateLowHp = false;
+          if (myParty) {
+            for (const mem of Object.values(myParty.members)) {
+              if (mem.uid === myUid || mem.mapId !== this.currentMapId) continue;
+              if (mem.maxHp > 0 && mem.hp / mem.maxHp < 0.6) {
+                teammateLowHp = true;
+                break;
+              }
+            }
+          }
+          this.autoBattle.update(deltaMs, {
+            player: this.player,
+            monsters: this.monsters,
+            lootDrops: this.lootDrops,
+            skillSystem: this.skillSystem,
+            cameraYaw: this.cameraController.yaw,
+            inSafeZone: this.isPlayerInSafeZone(),
+            teammateLowHp,
+            onMoveToward: (tx, ty, stopDist, dt) => {
+              this.driveAutoMovementToward(tx, ty, stopDist, dt);
+            },
+            onMoveDirection: (dirX, dirY) => {
+              this.player?.setMovement(dirX, dirY);
+            },
+            onBasicAttack: (aimAngle) => {
+              this.performBasicAttack(aimAngle);
+            },
+            onCastSkillSlot: (slotIndex, aimAngle) => this.castSkillSlot(slotIndex, aimAngle),
+            onCastUltimate: (aimAngle) => this.castUltimate(aimAngle),
+            onUseHpPotion: () => {
+              if (!this.player) return false;
+              const res = this.player.useHpPotion();
+              if (res.used) {
+                this.audio.playSfx('heal');
+                this.emitHudSnapshot();
+              }
+              return res.used;
+            },
+            onUseMpPotion: () => {
+              if (!this.player) return false;
+              const res = this.player.useMpPotion();
+              if (res.used) {
+                this.audio.playSfx('heal');
+                this.emitHudSnapshot();
+              }
+              return res.used;
+            },
+          });
+
+          this.autoBattleHudTickMs += deltaMs;
+          if (this.autoBattleHudTickMs >= 1000) {
+            this.autoBattleHudTickMs = 0;
+            this.emitHudSnapshot();
+          }
         }
       } else {
         this.player.stopMovement();
@@ -4452,6 +4563,7 @@ export class GameEngine3D {
                 }
               }
               if (hit.died) {
+                this.autoBattle.setEnabled(false);
                 this.miningSystem.cancel();
                 if (this.towerRun.active) {
                   this.retreatFromTower('death');
@@ -4863,6 +4975,7 @@ export class GameEngine3D {
       },
       nearbyPrompt,
       miningProgress: this.miningSystem.getProgress(),
+      autoBattle: this.autoBattle.getSnapshot(),
     };
 
     EventBus.emit(GAME_EVENTS.HUD_UPDATE, snapshot);

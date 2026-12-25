@@ -4193,5 +4193,155 @@ body {
   border: 1.5px solid rgba(217, 119, 6, 0.45);
 }
 
+/* ==================== 自動掛機（Auto Battle）精簡控制列 ==================== */
+.autobattle-dock {
+  position: absolute;
+  left: max(12px, env(safe-area-inset-left));
+  top: max(122px, calc(116px + env(safe-area-inset-top)));
+  z-index: 33;
+  display: flex;
+  flex-direction: column;
+  align-items: flex-start;
+  gap: 4px;
+  pointer-events: none;
+}
+
+.autobattle-btn-row {
+  display: inline-flex;
+  align-items: center;
+  gap: 4px;
+  pointer-events: auto;
+}
+
+.autobattle-btn,
+.autobattle-gear-btn {
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  gap: 4px;
+  padding: 5px 10px;
+  border-radius: 999px;
+  background: rgba(43, 21, 10, 0.88);
+  border: 1.5px solid var(--gold-mid);
+  color: #fef3c7;
+  font-size: 11.5px;
+  font-weight: 800;
+  cursor: pointer;
+  box-shadow: 0 3px 10px rgba(0, 0, 0, 0.42);
+  transition: transform 0.08s ease, box-shadow 0.2s ease, border-color 0.2s ease;
+}
+
+.autobattle-gear-btn {
+  width: 28px;
+  height: 28px;
+  padding: 0;
+  font-size: 13px;
+}
+
+.autobattle-btn:active,
+.autobattle-gear-btn:active {
+  transform: scale(0.94);
+}
+
+.autobattle-btn.active {
+  background: linear-gradient(180deg, rgba(146, 64, 14, 0.94), rgba(69, 26, 3, 0.95));
+  border-color: #fde047;
+  color: #fef08a;
+  animation: autoBattleGlow 1.8s ease-in-out infinite;
+}
+
+@keyframes autoBattleGlow {
+  0%,
+  100% {
+    box-shadow: 0 0 6px rgba(250, 204, 21, 0.55), inset 0 0 4px rgba(254, 240, 138, 0.25);
+  }
+  50% {
+    box-shadow: 0 0 15px rgba(250, 204, 21, 0.92), inset 0 0 8px rgba(254, 240, 138, 0.48);
+  }
+}
+
+.autobattle-stats-bar {
+  pointer-events: none;
+  padding: 2px 8px;
+  border-radius: 6px;
+  background: rgba(24, 12, 6, 0.78);
+  border: 1px solid rgba(250, 204, 21, 0.45);
+  color: #fef3c7;
+  font-size: 10.5px;
+  font-weight: 800;
+  white-space: nowrap;
+  text-shadow: 0 1px 2px #000;
+}
+
+.autobattle-popover {
+  pointer-events: auto;
+  width: 224px;
+  padding: 9px 11px;
+  border-radius: 10px;
+  background: rgba(246, 232, 203, 0.96);
+  border: 2px solid var(--gold-mid);
+  box-shadow: 0 8px 22px rgba(0, 0, 0, 0.52);
+  color: #381e10;
+  font-size: 11.5px;
+  display: flex;
+  flex-direction: column;
+  gap: 6px;
+}
+
+.autobattle-pop-title {
+  font-weight: 900;
+  font-size: 12px;
+  color: #92400e;
+  border-bottom: 1px solid rgba(146, 64, 14, 0.25);
+  padding-bottom: 4px;
+}
+
+.autobattle-opt-row {
+  display: flex;
+  align-items: center;
+  gap: 6px;
+  font-weight: 800;
+  cursor: pointer;
+}
+
+.autobattle-range-row {
+  display: flex;
+  flex-direction: column;
+  gap: 2px;
+  font-weight: 800;
+  font-size: 11px;
+}
+
+.autobattle-range-row input[type='range'] {
+  width: 100%;
+  accent-color: #b45309;
+  cursor: pointer;
+}
+
+/* 手機橫屏／觸控模式：緊貼左上「聊天」按鈕正右側，絕不干擾左下搖桿、右上小地圖與右下技能盤 */
+@media (max-height: 540px) {
+  .autobattle-dock {
+    top: max(104px, calc(98px + env(safe-area-inset-top)));
+    left: max(84px, calc(78px + env(safe-area-inset-left)));
+  }
+
+  .autobattle-btn {
+    padding: 4px 8px;
+    font-size: 10.5px;
+  }
+
+  .autobattle-gear-btn {
+    width: 24px;
+    height: 24px;
+    font-size: 11.5px;
+  }
+
+  .autobattle-stats-bar {
+    font-size: 9.5px;
+    padding: 1.5px 6px;
+  }
+}
+
+
 
 

@@ -147,6 +147,12 @@ export class Monster3D {
     return this.state !== 'DEAD';
   }
 
+  /** 回傳目前正在讀條的 Boss 紅圈危險區（供自動掛機紅圈閃避判定） */
+  getActiveDangerZone(): { x: number; y: number; radius: number } | null {
+    if (!this.isAlive() || !this.castingLabel || this.castRadius <= 0) return null;
+    return { x: this.castTx, y: this.castTy, radius: this.castRadius };
+  }
+
   recordAttacker(uid: string, nowMs = Date.now()): void {
     if (!uid) return;
     this.recentAttackers.set(uid, nowMs);

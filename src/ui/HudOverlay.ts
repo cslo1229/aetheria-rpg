@@ -57,6 +57,17 @@ export class HudOverlay {
   private pcGuideCard!: HTMLDivElement;
   private tooltipEl!: HTMLDivElement;
 
+  private autoBattleBtn!: HTMLButtonElement;
+  private autoBattleGearBtn!: HTMLButtonElement;
+  private autoBattleStatsEl!: HTMLDivElement;
+  private autoBattlePopoverEl!: HTMLDivElement;
+  private abOptSkills!: HTMLInputElement;
+  private abOptDodge!: HTMLInputElement;
+  private abOptHp!: HTMLInputElement;
+  private abOptMp!: HTMLInputElement;
+  private abHpValEl!: HTMLElement;
+  private abMpValEl!: HTMLElement;
+
   private bossWrap!: HTMLDivElement;
   private bossTitle!: HTMLDivElement;
   private bossHpFill!: HTMLDivElement;
@@ -231,6 +242,50 @@ export class HudOverlay {
             </div>
           </div>
           <div class="hud-res-row" id="hud-res">銀兩 80 G ｜ 鐵0 銀0 晶0 ｜ SP 0</div>
+        </div>
+      </div>
+
+      <div class="autobattle-dock" id="autobattle-dock">
+        <div class="autobattle-btn-row">
+          <button
+            type="button"
+            class="autobattle-btn"
+            id="btn-autobattle-toggle"
+            data-tooltip="開啟／關閉自動掛機戰鬥（支援野外、無盡魔塔與試煉關卡）｜快捷鍵 B"
+          >
+            ⚔ 自動掛機
+          </button>
+          <button
+            type="button"
+            class="autobattle-gear-btn"
+            id="btn-autobattle-gear"
+            data-tooltip="自動掛機設定（技能循環、喝水門檻、紅圈閃避）"
+            aria-label="自動掛機設定"
+          >
+            ⚙
+          </button>
+        </div>
+        <div class="autobattle-stats-bar" id="autobattle-stats" style="display:none">
+          掛機 00:00｜擊殺 0｜+0 EXP｜+0G
+        </div>
+        <div class="autobattle-popover" id="autobattle-popover" style="display:none">
+          <div class="autobattle-pop-title">⚙ 自動掛機設定</div>
+          <label class="autobattle-opt-row">
+            <input type="checkbox" id="ab-opt-skills" checked />
+            <span>自動施放技能與二轉奧義</span>
+          </label>
+          <label class="autobattle-opt-row">
+            <input type="checkbox" id="ab-opt-dodge" checked />
+            <span>自動閃避 Boss 紅圈大招</span>
+          </label>
+          <div class="autobattle-range-row">
+            <span>紅水門檻：HP &lt; <strong id="ab-hp-val">50</strong>%</span>
+            <input type="range" id="ab-opt-hp" min="20" max="80" step="5" value="50" />
+          </div>
+          <div class="autobattle-range-row">
+            <span>藍水門檻：MP &lt; <strong id="ab-mp-val">30</strong>%</span>
+            <input type="range" id="ab-opt-mp" min="15" max="75" step="5" value="30" />
+          </div>
         </div>
       </div>
 
@@ -469,6 +524,45 @@ export class HudOverlay {
     this.pcGuideBtn = this.container.querySelector('#btn-hud-guide') as HTMLButtonElement;
     this.pcGuideCard = this.container.querySelector('#pc-guide-card') as HTMLDivElement;
     this.tooltipEl = this.container.querySelector('#hud-tooltip') as HTMLDivElement;
+
+    this.autoBattleBtn = this.container.querySelector('#btn-autobattle-toggle') as HTMLButtonElement;
+    this.autoBattleGearBtn = this.container.querySelector('#btn-autobattle-gear') as HTMLButtonElement;
+    this.autoBattleStatsEl = this.container.querySelector('#autobattle-stats') as HTMLDivElement;
+    this.autoBattlePopoverEl = this.container.querySelector('#autobattle-popover') as HTMLDivElement;
+    this.abOptSkills = this.container.querySelector('#ab-opt-skills') as HTMLInputElement;
+    this.abOptDodge = this.container.querySelector('#ab-opt-dodge') as HTMLInputElement;
+    this.abOptHp = this.container.querySelector('#ab-opt-hp') as HTMLInputElement;
+    this.abOptMp = this.container.querySelector('#ab-opt-mp') as HTMLInputElement;
+    this.abHpValEl = this.container.querySelector('#ab-hp-val') as HTMLElement;
+    this.abMpValEl = this.container.querySelector('#ab-mp-val') as HTMLElement;
+
+    this.autoBattleBtn.addEventListener('click', () => {
+      EventBus.emit(GAME_EVENTS.ACTION_TOGGLE_AUTO_BATTLE);
+    });
+    this.autoBattleGearBtn.addEventListener('click', () => {
+      const open = this.autoBattlePopoverEl.style.display === 'none';
+      this.autoBattlePopoverEl.style.display = open ? 'flex' : 'none';
+    });
+    this.abOptSkills.addEventListener('change', () => {
+      EventBus.emit(GAME_EVENTS.ACTION_UPDATE_AUTO_BATTLE_SETTINGS, {
+        autoSkills: this.abOptSkills.checked,
+      });
+    });
+    this.abOptDodge.addEventListener('change', () => {
+      EventBus.emit(GAME_EVENTS.ACTION_UPDATE_AUTO_BATTLE_SETTINGS, {
+        dodgeBossAoe: this.abOptDodge.checked,
+      });
+    });
+    this.abOptHp.addEventListener('input', () => {
+      const v = Number(this.abOptHp.value);
+      this.abHpValEl.textContent = `${v}`;
+      EventBus.emit(GAME_EVENTS.ACTION_UPDATE_AUTO_BATTLE_SETTINGS, { hpThresholdPct: v });
+    });
+    this.abOptMp.addEventListener('input', () => {
+      const v = Number(this.abOptMp.value);
+      this.abMpValEl.textContent = `${v}`;
+      EventBus.emit(GAME_EVENTS.ACTION_UPDATE_AUTO_BATTLE_SETTINGS, { mpThresholdPct: v });
+    });
 
     this.towerWrap = this.container.querySelector('#tower-hud') as HTMLDivElement;
     this.towerTitle = this.container.querySelector('#tower-hud-title') as HTMLDivElement;
@@ -1042,6 +1136,41 @@ export class HudOverlay {
     this.expFill.style.width = `${Math.max(0, Math.min(100, (safeExp / safeExpToNext) * 100))}%`;
     this.expText.textContent = `${safeExp} / ${safeExpToNext}`;
     this.resRow.textContent = `銀兩 ${s.gold}G ｜ 鐵${s.inventory.items.iron_ore} 銀${s.inventory.items.mithril_ore} 晶${s.inventory.items.dragon_crystal} ｜ SP ${s.skillPoints}`;
+
+    // 自動掛機按鈕狀態、即時統計條與設定同步
+    const ab = s.autoBattle;
+    this.autoBattleBtn.classList.toggle('active', ab.enabled);
+    this.autoBattleBtn.textContent = ab.enabled
+      ? ab.pausedByManual
+        ? '⚔ 掛機(手動)'
+        : '⚔ 掛機中'
+      : '⚔ 自動掛機';
+    if (ab.enabled) {
+      this.autoBattleStatsEl.style.display = 'block';
+      if (ab.inSafeZone) {
+        this.autoBattleStatsEl.textContent = '安全區待機・離開安全區或進入魔塔／試煉自動開打';
+      } else {
+        const mm = String(Math.floor(ab.elapsedSec / 60)).padStart(2, '0');
+        const ss = String(ab.elapsedSec % 60).padStart(2, '0');
+        this.autoBattleStatsEl.textContent = `掛機 ${mm}:${ss}｜擊殺 ${ab.kills}｜+${ab.expGained.toLocaleString()} EXP｜+${ab.goldGained.toLocaleString()}G`;
+      }
+    } else {
+      this.autoBattleStatsEl.style.display = 'none';
+    }
+    if (this.abOptSkills.checked !== ab.settings.autoSkills) {
+      this.abOptSkills.checked = ab.settings.autoSkills;
+    }
+    if (this.abOptDodge.checked !== ab.settings.dodgeBossAoe) {
+      this.abOptDodge.checked = ab.settings.dodgeBossAoe;
+    }
+    if (Number(this.abOptHp.value) !== ab.settings.hpThresholdPct) {
+      this.abOptHp.value = `${ab.settings.hpThresholdPct}`;
+      this.abHpValEl.textContent = `${ab.settings.hpThresholdPct}`;
+    }
+    if (Number(this.abOptMp.value) !== ab.settings.mpThresholdPct) {
+      this.abOptMp.value = `${ab.settings.mpThresholdPct}`;
+      this.abMpValEl.textContent = `${ab.settings.mpThresholdPct}`;
+    }
 
     // 右上角公會徽章（會長／副會長顯示待審核人數；其餘成員不干擾）
     if (s.guild && (s.guild.myRole === 'leader' || s.guild.myRole === 'officer') && s.guild.pendingCount > 0) {

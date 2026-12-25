@@ -61,6 +61,8 @@ export const GAME_EVENTS = {
   ACTION_TOGGLE_AUDIO: 'action:toggle_audio',
   ACTION_CYCLE_DAYTIME: 'action:cycle_daytime',
   ACTION_IMPORT_CURRENT_SLOT: 'action:import_current_slot',
+  ACTION_TOGGLE_AUTO_BATTLE: 'action:toggle_auto_battle',
+  ACTION_UPDATE_AUTO_BATTLE_SETTINGS: 'action:update_auto_battle_settings',
 
   ACTION_PARTY_CREATE: 'action:party_create',
   ACTION_PARTY_JOIN_CODE: 'action:party_join_code',
