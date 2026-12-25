@@ -3,6 +3,7 @@ import { GEAR_CONFIGS } from '../config/gear';
 import { ClassId, GearId, GearSlot, Gender, MonsterId, NpcId } from '../types/game';
 import { getTerrainHeight, WORLD_SCALE } from './CoordUtils';
 import { disposeObject3D } from './DisposeUtils';
+import { ModelRegistry, PLAYER_CLASS_MODELS } from './ModelRegistry';
 
 export type CharacterModelKind =
   | { type: 'player'; classId: ClassId; gender: Gender }
@@ -17,9 +18,31 @@ interface ManagedMaterial {
   baseOpacity: number;
 }
 
+interface RigBoneBinding {
+  bone: THREE.Object3D;
+  baseQuat: THREE.Quaternion;
+}
+
+interface ExternalRigBindings {
+  upperLegL: RigBoneBinding | null;
+  upperLegR: RigBoneBinding | null;
+  upperArmL: RigBoneBinding | null;
+  upperArmR: RigBoneBinding | null;
+  lowerArmR: RigBoneBinding | null;
+  spine: RigBoneBinding | null;
+  chest: RigBoneBinding | null;
+  head: RigBoneBinding | null;
+}
+
+type ClipSlot = 'idle' | 'walk' | 'attack' | 'hit' | 'death';
+
+const _tmpEuler = new THREE.Euler(0, 0, 0, 'XYZ');
+const _tmpQuat = new THREE.Quaternion();
+
 /**
  * 全 3D 關節奇幻角色模型（CharacterModel3D）：
- * - 5 大職業 × 男／女、動態披風與頭飾／披甲／飾品 3D 冰霜／烈焰發光外觀
+ * - 5 大職業玩家支援 KayKit Adventurers .glb 外部模型非同步載入與骨架克隆（載入中或失敗優雅降級至程序化 3D 模型）
+ * - 動態披風與頭飾／披甲／飾品 3D 冰霜／烈焰發光外觀、祭司專屬聖光環
  * - 治療師／鐵匠／雜貨商 3D NPC
  * - 全 11 種怪物與 3 大世界魔王（古墓骸骨魔王、寒冰魔龍、深淵炎龍）
  */
@@ -46,6 +69,17 @@ export class CharacterModel3D {
   private bossAuraRing: THREE.Mesh | null = null;
   private isFloatingBoss = false;
 
+  // 外部 .glb 角色模型與動畫控制
+  private proceduralPlayerChildren: THREE.Object3D[] = [];
+  private externalModelGroup: THREE.Group | null = null;
+  private priestFeetRing: THREE.Mesh | null = null;
+  private mixer: THREE.AnimationMixer | null = null;
+  private clipActions: Partial<Record<ClipSlot, THREE.AnimationAction>> = {};
+  private activeClipSlot: ClipSlot | null = null;
+  private lastAttackPunch = 0;
+  private rigBones: ExternalRigBindings | null = null;
+  private disposed = false;
+
   private managedMaterials: ManagedMaterial[] = [];
   private currentYaw = 0;
   private hitFlashTimerMs = 0;
@@ -59,8 +93,10 @@ export class CharacterModel3D {
 
     let shadowR = 0.78;
     if (kind.type === 'player') {
-      this.baseHeight = 2.38;
+      this.baseHeight = 2.45;
       this.buildHumanoidPlayer(kind.classId, kind.gender);
+      this.proceduralPlayerChildren = [...this.bodyGroup.children];
+      void this.loadExternalPlayerModel(kind.classId, kind.gender);
     } else if (kind.type === 'npc') {
       this.baseHeight = 2.4;
       this.buildNpc(kind.npcId);
@@ -1193,6 +1229,298 @@ export class CharacterModel3D {
       entry.mat.emissive.setHex(0xffffff);
       entry.mat.emissiveIntensity = 0.88;
     }
+    if (this.clipActions.hit) {
+      this.playOneShotClip('hit');
+    }
+  }
+
+  private async loadExternalPlayerModel(classId: ClassId, gender: Gender): Promise<void> {
+    const url = PLAYER_CLASS_MODELS[classId];
+    if (!url) return;
+
+    try {
+      const { scene: rawModel, animations } = await ModelRegistry.loadSkinnedModel(url);
+      if (this.disposed) {
+        disposeObject3D(rawModel);
+        return;
+      }
+
+      // 1. 計算原始 BoundingBox 並正規化高度至與現有角色一致，腳底精準貼齊 y = 0
+      rawModel.updateMatrixWorld(true);
+      const box = new THREE.Box3().setFromObject(rawModel);
+      const size = new THREE.Vector3();
+      const center = new THREE.Vector3();
+      box.getSize(size);
+      box.getCenter(center);
+
+      const rawHeight = size.y > 0.01 ? size.y : 2.5;
+      const targetHeight = gender === 'female' ? this.baseHeight * 0.96 : this.baseHeight;
+      const uniformScale = targetHeight / rawHeight;
+      const widthScale = gender === 'female' ? uniformScale * 0.95 : uniformScale;
+
+      rawModel.scale.set(widthScale, uniformScale, widthScale);
+      rawModel.position.set(
+        -center.x * widthScale,
+        -box.min.y * uniformScale,
+        -center.z * widthScale,
+      );
+
+      // 2. 註冊所有子網格材質至受擊閃白／隱身／狀態染色管理列表，並為祭司套用聖白金光色調
+      const isPriest = classId === 'priest';
+      const warmHolyTint = new THREE.Color(0xfff5d6);
+      rawModel.traverse((child) => {
+        const mesh = child as THREE.Mesh;
+        if (!mesh.isMesh) return;
+        mesh.castShadow = true;
+        mesh.receiveShadow = true;
+
+        const mats = Array.isArray(mesh.material) ? mesh.material : [mesh.material];
+        for (const m of mats) {
+          if (!(m instanceof THREE.MeshStandardMaterial)) continue;
+          if (isPriest) {
+            m.color.lerp(warmHolyTint, 0.56);
+            m.emissive.setHex(0xf59e0b);
+            m.emissiveIntensity = 0.16;
+            m.roughness = Math.min(m.roughness, 0.58);
+          }
+          this.managedMaterials.push({
+            mat: m,
+            baseColor: m.color.clone(),
+            baseEmissive: m.emissive.clone(),
+            baseEmissiveIntensity: m.emissiveIntensity,
+            baseOpacity: m.opacity,
+          });
+        }
+      });
+
+      // 3. 祭司額外配置腳底旋轉聖光法環，與法師作明顯視覺區分
+      if (isPriest && !this.priestFeetRing) {
+        const ringGeo = new THREE.RingGeometry(0.62, 0.84, 28);
+        ringGeo.rotateX(-Math.PI / 2);
+        this.priestFeetRing = new THREE.Mesh(
+          ringGeo,
+          new THREE.MeshBasicMaterial({
+            color: 0xfef08a,
+            transparent: true,
+            opacity: 0.62,
+            side: THREE.DoubleSide,
+            depthWrite: false,
+          }),
+        );
+        this.priestFeetRing.position.y = 0.08;
+        this.group.add(this.priestFeetRing);
+      }
+
+      // 4. 保留頭頂聖光環（祭司）與頭飾光環王冠，移至 bodyGroup 頂層避免被隱藏
+      if (this.haloMesh) {
+        this.haloMesh.position.set(0, targetHeight + 0.22, 0);
+        this.bodyGroup.add(this.haloMesh);
+      }
+      if (this.gearCrownMesh) {
+        this.gearCrownMesh.position.set(0, targetHeight + 0.06, 0);
+        this.bodyGroup.add(this.gearCrownMesh);
+      }
+
+      // 5. 無縫隱藏舊程序化身體並掛載新 .glb 模型
+      for (const child of this.proceduralPlayerChildren) {
+        child.visible = false;
+      }
+
+      const wrapper = new THREE.Group();
+      wrapper.add(rawModel);
+      this.externalModelGroup = wrapper;
+      this.bodyGroup.add(wrapper);
+
+      // 6. 綁定內建 AnimationMixer 動畫剪輯（若 .glb 無內建動畫則綁定 KayKit 骨架做流暢步態／攻擊回退）
+      if (animations.length > 0) {
+        this.bindExternalAnimations(rawModel, animations);
+      } else {
+        this.rigBones = this.bindExternalRigBones(rawModel);
+      }
+
+      // 同步目前隱身透明度與異常染色狀態
+      if (this.opacityMultiplier !== 1) {
+        this.setOpacity(this.opacityMultiplier);
+      }
+      if (this.hitFlashTimerMs <= 0) {
+        this.applyTintVisual();
+      }
+    } catch (err) {
+      console.warn(
+        `[CharacterModel3D] 無法載入職業模型 ${url}，維持程序化 3D 模型安全降級：`,
+        err,
+      );
+    }
+  }
+
+  private bindExternalAnimations(
+    modelRoot: THREE.Object3D,
+    animations: THREE.AnimationClip[],
+  ): void {
+    const mixer = new THREE.AnimationMixer(modelRoot);
+    this.mixer = mixer;
+    this.clipActions = {};
+
+    const matchClip = (pattern: RegExp): THREE.AnimationClip | undefined =>
+      animations.find((c) => pattern.test(c.name));
+
+    const idleClip = matchClip(/idle|stand|breath/i) ?? animations[0];
+    const walkClip = matchClip(/run|walk|move|jog/i);
+    const attackClip = matchClip(/attack|slice|slash|shoot|cast|spell|swing|melee/i);
+    const hitClip = matchClip(/hit|damage|hurt/i);
+    const deathClip = matchClip(/death|die/i);
+
+    if (idleClip) {
+      this.clipActions.idle = mixer.clipAction(idleClip);
+    }
+    if (walkClip) {
+      this.clipActions.walk = mixer.clipAction(walkClip);
+    }
+    if (attackClip) {
+      const act = mixer.clipAction(attackClip);
+      act.setLoop(THREE.LoopOnce, 1);
+      act.clampWhenFinished = false;
+      this.clipActions.attack = act;
+    }
+    if (hitClip) {
+      const act = mixer.clipAction(hitClip);
+      act.setLoop(THREE.LoopOnce, 1);
+      act.clampWhenFinished = false;
+      this.clipActions.hit = act;
+    }
+    if (deathClip) {
+      const act = mixer.clipAction(deathClip);
+      act.setLoop(THREE.LoopOnce, 1);
+      act.clampWhenFinished = true;
+      this.clipActions.death = act;
+    }
+
+    if (this.clipActions.idle) {
+      this.clipActions.idle.play();
+      this.activeClipSlot = 'idle';
+    }
+  }
+
+  private playLoopClip(slot: 'idle' | 'walk'): void {
+    const target = this.clipActions[slot] ?? this.clipActions.idle;
+    if (!target || this.activeClipSlot === slot) return;
+    const prev = this.activeClipSlot ? this.clipActions[this.activeClipSlot] : undefined;
+    target.reset().setEffectiveWeight(1).play();
+    if (prev && prev !== target) {
+      prev.crossFadeTo(target, 0.16, false);
+    }
+    this.activeClipSlot = slot;
+  }
+
+  private playOneShotClip(slot: 'attack' | 'hit'): void {
+    const target = this.clipActions[slot];
+    if (!target) return;
+    target.reset().setEffectiveWeight(1).setEffectiveTimeScale(1.25).play();
+    const prev = this.activeClipSlot ? this.clipActions[this.activeClipSlot] : undefined;
+    if (prev && prev !== target) {
+      target.crossFadeFrom(prev, 0.08, false);
+    }
+    this.activeClipSlot = slot;
+  }
+
+  private bindExternalRigBones(root: THREE.Object3D): ExternalRigBindings {
+    const byName = new Map<string, THREE.Object3D>();
+    root.traverse((obj) => {
+      if (obj.name) {
+        byName.set(obj.name.toLowerCase(), obj);
+      }
+    });
+    const grab = (name: string): RigBoneBinding | null => {
+      const bone = byName.get(name.toLowerCase());
+      return bone ? { bone, baseQuat: bone.quaternion.clone() } : null;
+    };
+    return {
+      upperLegL: grab('upperleg.l'),
+      upperLegR: grab('upperleg.r'),
+      upperArmL: grab('upperarm.l'),
+      upperArmR: grab('upperarm.r'),
+      lowerArmR: grab('lowerarm.r'),
+      spine: grab('spine'),
+      chest: grab('chest'),
+      head: grab('head'),
+    };
+  }
+
+  private applyBoneOffset(
+    binding: RigBoneBinding | null,
+    rx: number,
+    ry: number,
+    rz: number,
+  ): void {
+    if (!binding) return;
+    _tmpEuler.set(rx, ry, rz, 'XYZ');
+    _tmpQuat.setFromEuler(_tmpEuler);
+    binding.bone.quaternion.copy(binding.baseQuat).multiply(_tmpQuat);
+  }
+
+  private updateExternalPlayerAnimation(
+    dt: number,
+    isMoving: boolean,
+    phase: number,
+    punch: number,
+  ): void {
+    // 情況 A：.glb 內建動畫剪輯（透過 THREE.AnimationMixer 驅動）
+    if (this.mixer) {
+      const attackJustStarted = punch > 0.25 && this.lastAttackPunch <= 0.25;
+      this.lastAttackPunch = punch;
+
+      if (attackJustStarted && this.clipActions.attack) {
+        this.playOneShotClip('attack');
+      } else if (
+        this.activeClipSlot !== 'attack' &&
+        this.activeClipSlot !== 'hit'
+      ) {
+        this.playLoopClip(isMoving ? 'walk' : 'idle');
+      } else {
+        const cur = this.clipActions[this.activeClipSlot];
+        if (!cur || !cur.isRunning()) {
+          this.playLoopClip(isMoving ? 'walk' : 'idle');
+        }
+      }
+
+      this.mixer.update(dt);
+      const subtleHop = isMoving && !this.clipActions.walk ? Math.abs(Math.sin(phase)) * 0.12 : 0;
+      this.bodyGroup.position.y = subtleHop;
+      this.bodyGroup.position.z = !this.clipActions.attack ? punch * 0.16 : 0;
+      if (this.externalModelGroup) {
+        this.externalModelGroup.rotation.x = !this.clipActions.attack ? punch * 0.16 : 0;
+      }
+      return;
+    }
+
+    // 情況 B：無內建剪輯時平滑降級（微幅步態彈跳＋攻擊傾角＋KayKit 骨架肢體擺動）
+    const hop = isMoving ? Math.abs(Math.sin(phase)) * 0.14 : Math.sin(this.idleTime * 2.6) * 0.02;
+    this.bodyGroup.position.y = Math.max(0, hop);
+    this.bodyGroup.position.z = punch * 0.16;
+
+    if (this.externalModelGroup) {
+      this.externalModelGroup.rotation.x = punch * 0.18 + (isMoving ? 0.06 : 0);
+      this.externalModelGroup.rotation.z = isMoving ? Math.sin(phase) * 0.04 : 0;
+    }
+
+    if (this.rigBones) {
+      const swing = isMoving ? Math.sin(phase) * 0.55 : 0;
+      const breath = Math.sin(this.idleTime * 2.6) * 0.035;
+      this.applyBoneOffset(this.rigBones.upperLegL, -swing, 0, 0);
+      this.applyBoneOffset(this.rigBones.upperLegR, swing, 0, 0);
+      // 放鬆雙臂並隨跑步與揮武動作擺動
+      this.applyBoneOffset(this.rigBones.upperArmL, 0.25, 0, -0.32 + swing * 0.48);
+      this.applyBoneOffset(
+        this.rigBones.upperArmR,
+        0.25 - punch * 0.85,
+        punch * 0.45,
+        0.32 - swing * 0.48 - punch * 0.65,
+      );
+      this.applyBoneOffset(this.rigBones.lowerArmR, 0, 0, -0.18 - punch * 0.45);
+      this.applyBoneOffset(this.rigBones.spine, breath + punch * 0.1, punch * 0.22, 0);
+      this.applyBoneOffset(this.rigBones.chest, breath * 0.6, punch * 0.18, 0);
+      this.applyBoneOffset(this.rigBones.head, -breath * 0.5, -punch * 0.15, 0);
+    }
   }
 
   private applyTintVisual(): void {
@@ -1257,7 +1585,29 @@ export class CharacterModel3D {
     const phase = anim.walkPhase ?? this.idleTime * 4;
     const punch = anim.attackPunch ?? 0;
 
-    if (this.slimeDome) {
+    if (this.externalModelGroup) {
+      this.updateExternalPlayerAnimation(dt, isMoving, phase, punch);
+
+      if (this.gearOrbMesh && this.gearOrbMesh.visible) {
+        const a = this.idleTime * 2.4;
+        this.gearOrbMesh.position.set(
+          Math.cos(a) * 0.96,
+          1.48 + Math.sin(this.idleTime * 4) * 0.16,
+          Math.sin(a) * 0.96,
+        );
+        this.gearOrbMesh.rotation.y += dt * 3;
+      }
+      if (this.haloMesh) {
+        this.haloMesh.position.y = this.baseHeight + 0.22 + Math.sin(this.idleTime * 4) * 0.05;
+        this.haloMesh.rotation.z += dt * 1.8;
+      }
+      if (this.priestFeetRing) {
+        this.priestFeetRing.rotation.z += dt * 1.2;
+      }
+
+      const sScale = Math.max(0.76, 1 - this.bodyGroup.position.y * 0.32);
+      this.shadowMesh.scale.set(sScale, 1, sScale);
+    } else if (this.slimeDome) {
       const hop = isMoving ? Math.abs(Math.sin(phase)) * 0.42 : 0;
       const squish = Math.sin(phase * 1.4) * (isMoving ? 0.14 : 0.06);
       this.bodyGroup.position.y = hop;
@@ -1339,6 +1689,11 @@ export class CharacterModel3D {
   }
 
   dispose(): void {
+    this.disposed = true;
+    if (this.mixer) {
+      this.mixer.stopAllAction();
+      this.mixer = null;
+    }
     disposeObject3D(this.group);
   }
 }
