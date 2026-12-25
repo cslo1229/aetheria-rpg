@@ -73,6 +73,7 @@ export class Monster3D {
   private lastPlayedRemoteCastSeq = 0;
   private pendingRemoteCast: NetworkMonsterState | null = null;
 
+  public diedWhilePoisoned = false;
   private facingAngle = Math.PI / 2;
   private statuses = new Map<MonsterStatusType, ActiveStatus>();
   private walkPhase = Math.random() * Math.PI * 2;
@@ -485,6 +486,7 @@ export class Monster3D {
   }
 
   private die(): void {
+    this.diedWhilePoisoned = this.statuses.has('poison');
     this.state = 'DEAD';
     this.castingLabel = null;
     this.statuses.clear();
@@ -494,6 +496,7 @@ export class Monster3D {
   }
 
   private respawn(): void {
+    this.diedWhilePoisoned = false;
     this.hp = this.config.maxHp;
     this.state = 'IDLE';
     this.castingLabel = null;

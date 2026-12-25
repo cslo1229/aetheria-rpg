@@ -989,8 +989,10 @@ export class HudOverlay {
     this.hpText.textContent = `${s.hp} / ${s.maxHp}`;
     this.mpFill.style.width = `${Math.max(0, Math.min(100, (s.mp / Math.max(1, s.maxMp)) * 100))}%`;
     this.mpText.textContent = `${s.mp} / ${s.maxMp}`;
-    this.expFill.style.width = `${Math.max(0, Math.min(100, (s.exp / Math.max(1, s.expToNext)) * 100))}%`;
-    this.expText.textContent = `${s.exp} / ${s.expToNext}`;
+    const safeExp = Number.isFinite(s.exp) ? Math.max(0, Math.floor(s.exp)) : 0;
+    const safeExpToNext = Number.isFinite(s.expToNext) ? Math.max(1, Math.floor(s.expToNext)) : 100;
+    this.expFill.style.width = `${Math.max(0, Math.min(100, (safeExp / safeExpToNext) * 100))}%`;
+    this.expText.textContent = `${safeExp} / ${safeExpToNext}`;
     this.resRow.textContent = `銀兩 ${s.gold}G ｜ 鐵${s.inventory.items.iron_ore} 銀${s.inventory.items.mithril_ore} 晶${s.inventory.items.dragon_crystal} ｜ SP ${s.skillPoints}`;
 
     // 右上角公會徽章（會長／副會長顯示待審核人數；其餘成員不干擾）

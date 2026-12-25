@@ -355,6 +355,9 @@ export class SaveSystem {
       }
     }
 
+    const safeNonNeg = (v: unknown, fallback = 0): number =>
+      typeof v === 'number' && Number.isFinite(v) ? Math.max(0, Math.floor(v)) : fallback;
+
     const normalized: SaveData = {
       version: SAVE_VERSION,
       slotId,
@@ -363,20 +366,20 @@ export class SaveSystem {
       classId: normalizedClassId,
       gender,
       level,
-      exp: Math.max(0, Math.floor(parsed.exp ?? 0)),
-      hp: Math.max(1, Math.floor(parsed.hp ?? 100)),
-      mp: Math.max(0, Math.floor(parsed.mp ?? 50)),
-      statPoints: Math.max(0, Math.floor(parsed.statPoints ?? 0)),
+      exp: safeNonNeg(parsed.exp, 0),
+      hp: Math.max(1, safeNonNeg(parsed.hp, 100)),
+      mp: safeNonNeg(parsed.mp, 50),
+      statPoints: safeNonNeg(parsed.statPoints, 0),
       skillPoints,
       stats: {
-        str: Math.max(1, Math.floor(parsed.stats.str ?? 5)),
-        dex: Math.max(1, Math.floor(parsed.stats.dex ?? 5)),
-        int: Math.max(1, Math.floor(parsed.stats.int ?? 5)),
-        con: Math.max(1, Math.floor(parsed.stats.con ?? 5)),
+        str: Math.max(1, safeNonNeg(parsed.stats.str, 5)),
+        dex: Math.max(1, safeNonNeg(parsed.stats.dex, 5)),
+        int: Math.max(1, safeNonNeg(parsed.stats.int, 5)),
+        con: Math.max(1, safeNonNeg(parsed.stats.con, 5)),
       },
       skillLevels,
       skillSlots,
-      gold: Math.max(0, Math.floor(parsed.gold ?? 0)),
+      gold: safeNonNeg(parsed.gold, 0),
       equippedWeaponUid: equippedUid,
       equippedGear,
       ownedGear,
@@ -384,24 +387,24 @@ export class SaveSystem {
       quests,
       inventory: {
         items: {
-          hp_potion: Math.max(0, Math.floor(rawItems?.hp_potion ?? 3)),
-          mp_potion: Math.max(0, Math.floor(rawItems?.mp_potion ?? 3)),
-          hp_potion_lg: Math.max(0, Math.floor(rawItems?.hp_potion_lg ?? 0)),
-          mp_potion_lg: Math.max(0, Math.floor(rawItems?.mp_potion_lg ?? 0)),
-          iron_ore: Math.max(0, Math.floor(rawItems?.iron_ore ?? 0)),
-          mithril_ore: Math.max(0, Math.floor(rawItems?.mithril_ore ?? 0)),
-          dragon_crystal: Math.max(0, Math.floor(rawItems?.dragon_crystal ?? 0)),
+          hp_potion: safeNonNeg(rawItems?.hp_potion, 3),
+          mp_potion: safeNonNeg(rawItems?.mp_potion, 3),
+          hp_potion_lg: safeNonNeg(rawItems?.hp_potion_lg, 0),
+          mp_potion_lg: safeNonNeg(rawItems?.mp_potion_lg, 0),
+          iron_ore: safeNonNeg(rawItems?.iron_ore, 0),
+          mithril_ore: safeNonNeg(rawItems?.mithril_ore, 0),
+          dragon_crystal: safeNonNeg(rawItems?.dragon_crystal, 0),
         },
         weapons: validWeapons,
       },
       professions: {
         mining: {
-          level: Math.max(1, Math.floor(parsed.professions?.mining?.level ?? 1)),
-          exp: Math.max(0, Math.floor(parsed.professions?.mining?.exp ?? 0)),
+          level: Math.max(1, safeNonNeg(parsed.professions?.mining?.level, 1)),
+          exp: safeNonNeg(parsed.professions?.mining?.exp, 0),
         },
         smithing: {
-          level: Math.max(1, Math.floor(parsed.professions?.smithing?.level ?? 1)),
-          exp: Math.max(0, Math.floor(parsed.professions?.smithing?.exp ?? 0)),
+          level: Math.max(1, safeNonNeg(parsed.professions?.smithing?.level, 1)),
+          exp: safeNonNeg(parsed.professions?.smithing?.exp, 0),
         },
       },
       position: {

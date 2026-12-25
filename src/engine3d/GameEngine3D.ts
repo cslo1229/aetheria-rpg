@@ -2929,18 +2929,22 @@ export class GameEngine3D {
   /** 給予魔塔單隻怪物擊殺的經驗與銀兩（含組隊與公會光環加成） */
   private grantTowerMonsterKillExpGold(floor: number, isBoss: boolean, x: number, y: number): void {
     if (!this.player) return;
-    const baseExp = Math.round((32 + floor * 18) * (isBoss ? 3.2 : 1));
+    const safeFloor = Number.isFinite(floor) ? Math.max(1, Math.floor(floor)) : 1;
+    const baseExp = Math.max(1, Math.round((32 + safeFloor * 18) * (isBoss ? 3.2 : 1)));
     const nearby = this.partySystem.getNearbyPartyInfo(this.currentMapId, this.player.x, this.player.y, 1000);
     const guildAura = GuildSystem.getCurrentAura();
-    const totalExpPct = nearby.expBonusPct + guildAura.expBonusPct;
-    const expGain = Math.round(baseExp * (1 + totalExpPct / 100));
-    const baseGold = Math.round((14 + floor * 9) * (isBoss ? 3.0 : 1));
-    const goldGain = Math.round(baseGold * (1 + guildAura.goldBonusPct / 100));
+    const partyPct = Number.isFinite(nearby?.expBonusPct) ? Math.max(0, nearby.expBonusPct) : 0;
+    const guildExpPct = Number.isFinite(guildAura?.expBonusPct) ? Math.max(0, guildAura.expBonusPct) : 0;
+    const guildGoldPct = Number.isFinite(guildAura?.goldBonusPct) ? Math.max(0, guildAura.goldBonusPct) : 0;
+    const totalExpPct = partyPct + guildExpPct;
+    const expGain = Math.max(1, Math.round(baseExp * (1 + totalExpPct / 100)));
+    const baseGold = Math.max(1, Math.round((14 + safeFloor * 9) * (isBoss ? 3.0 : 1)));
+    const goldGain = Math.max(1, Math.round(baseGold * (1 + guildGoldPct / 100)));
     this.player.addGold(goldGain);
     const leveledUp = this.player.addExp(expGain);
     const bonusParts: string[] = [];
-    if (nearby.expBonusPct > 0) bonusParts.push(`組隊+${nearby.expBonusPct}%`);
-    if (guildAura.expBonusPct > 0) bonusParts.push(`公會+${guildAura.expBonusPct}%`);
+    if (partyPct > 0) bonusParts.push(`組隊+${partyPct}%`);
+    if (guildExpPct > 0) bonusParts.push(`公會+${guildExpPct}%`);
     const bonusTxt = bonusParts.length > 0 ? ` (${bonusParts.join('/')})` : '';
     this.vfx.spawnFloatingText(
       x,
@@ -2970,7 +2974,10 @@ export class GameEngine3D {
     const myUid = this.multiplayer.getMyUid();
 
     // 劇毒大師被動：中毒怪物死亡時觸發範圍毒爆
-    if (this.player.getAdvancedClass() === 'venom_master' && monster.hasStatus('poison')) {
+    if (
+      this.player.getAdvancedClass() === 'venom_master' &&
+      (monster.diedWhilePoisoned || monster.hasStatus('poison'))
+    ) {
       const blastR = 145;
       const pAtk = this.player.getEffectivePhysicalAttack();
       this.vfx.spawnRingWave(monster.x, monster.y, blastR, 0x22c55e, 340);
@@ -3001,8 +3008,9 @@ export class GameEngine3D {
 
     if (this.trialRun.active) {
       const stage = this.trialRun.trialId ? TRIAL_STAGE_MAP[this.trialRun.trialId] : null;
-      const expGain = Math.round(
-        (stage ? stage.recommendedLevel * 12 : 120) * (monster.config.isBoss ? 2.8 : 1),
+      const expGain = Math.max(
+        1,
+        Math.round((stage ? stage.recommendedLevel * 12 : 120) * (monster.config.isBoss ? 2.8 : 1)),
       );
       const leveledUp = this.player.addExp(expGain);
       this.vfx.spawnFloatingText(monster.x, monster.y, `+${expGain} EXP`, '#fde68a', monster.config.isBoss ? 18 : 14, 2.5);
@@ -3026,13 +3034,14 @@ export class GameEngine3D {
         const now = Date.now();
         const key = `${monster.id}_${Math.floor(now / 2000)}`;
         this.rewardedKillKeys.add(key);
+        const partyId = this.partySystem.getPartyId();
         this.multiplayer.broadcastKillEvent({
           monsterId: monster.id,
           monsterConfigId: monster.config.id,
           x: Math.round(monster.x),
           y: Math.round(monster.y),
           participants: this.partySystem.getMemberUids(),
-          killerPartyId: this.partySystem.getPartyId() ?? undefined,
+          ...(partyId ? { killerPartyId: partyId } : {}),
         });
       }
 
@@ -3081,20 +3090,21 @@ export class GameEngine3D {
     }
 
     const now = Date.now();
+    // 先確保本機參與者一定拿到獨立獎勵（避免任何網路廣播異常影響經驗結算）
+    if (participants.includes(myUid)) {
+      const key = `${monster.id}_${Math.floor(now / 2000)}`;
+      this.rewardedKillKeys.add(key);
+      this.grantIndependentKillRewards(monster.config.id, monster.x, monster.y);
+    }
+
     this.multiplayer.broadcastKillEvent({
       monsterId: monster.id,
       monsterConfigId: monster.config.id,
       x: Math.round(monster.x),
       y: Math.round(monster.y),
       participants,
-      killerPartyId,
+      ...(killerPartyId ? { killerPartyId } : {}),
     });
-
-    if (participants.includes(myUid)) {
-      const key = `${monster.id}_${Math.floor(now / 2000)}`;
-      this.rewardedKillKeys.add(key);
-      this.grantIndependentKillRewards(monster.config.id, monster.x, monster.y);
-    }
   }
 
   private playDropSfxForQuality(quality: EquipQuality): void {
@@ -3111,22 +3121,26 @@ export class GameEngine3D {
 
     const nearby = this.partySystem.getNearbyPartyInfo(this.currentMapId, this.player.x, this.player.y, 1000);
     const guildAura = GuildSystem.getCurrentAura();
-    const totalExpPct = nearby.expBonusPct + guildAura.expBonusPct;
-    const expGain = Math.round(cfg.expReward * (1 + totalExpPct / 100));
-    const baseGold = randomBetween(cfg.goldMin, cfg.goldMax);
-    const goldGain = Math.round(baseGold * (1 + guildAura.goldBonusPct / 100));
+    const partyPct = Number.isFinite(nearby?.expBonusPct) ? Math.max(0, nearby.expBonusPct) : 0;
+    const guildExpPct = Number.isFinite(guildAura?.expBonusPct) ? Math.max(0, guildAura.expBonusPct) : 0;
+    const guildGoldPct = Number.isFinite(guildAura?.goldBonusPct) ? Math.max(0, guildAura.goldBonusPct) : 0;
+    const baseExp = Number.isFinite(cfg.expReward) ? Math.max(1, cfg.expReward) : 10;
+    const totalExpPct = partyPct + guildExpPct;
+    const expGain = Math.max(1, Math.round(baseExp * (1 + totalExpPct / 100)));
+    const baseGold = Math.max(1, randomBetween(cfg.goldMin ?? 1, cfg.goldMax ?? 5));
+    const goldGain = Math.max(1, Math.round(baseGold * (1 + guildGoldPct / 100)));
     this.player.addGold(goldGain);
     const leveledUp = this.player.addExp(expGain);
 
     const bonusParts: string[] = [];
-    if (nearby.expBonusPct > 0) bonusParts.push(`組隊+${nearby.expBonusPct}%`);
-    if (guildAura.expBonusPct > 0) bonusParts.push(`公會+${guildAura.expBonusPct}%`);
+    if (partyPct > 0) bonusParts.push(`組隊+${partyPct}%`);
+    if (guildExpPct > 0) bonusParts.push(`公會+${guildExpPct}%`);
     const bonusTxt = bonusParts.length > 0 ? ` (${bonusParts.join('/')})` : '';
     this.vfx.spawnFloatingText(
       dropX,
       dropY,
       `+${expGain} EXP${bonusTxt}  +${goldGain}G`,
-      nearby.expBonusPct > 0 ? '#6ee7b7' : '#fde68a',
+      partyPct > 0 ? '#6ee7b7' : '#fde68a',
       cfg.isBoss ? 19 : 14,
       2.6,
     );

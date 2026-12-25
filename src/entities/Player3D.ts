@@ -764,14 +764,24 @@ export class Player3D {
   }
 
   addGold(amount: number): void {
-    this.state.gold += amount;
+    if (!Number.isFinite(this.state.gold) || this.state.gold < 0) {
+      this.state.gold = 0;
+    }
+    const safeGain = Number.isFinite(amount) ? Math.round(amount) : 0;
+    this.state.gold = Math.max(0, this.state.gold + safeGain);
   }
 
   addExp(amount: number): boolean {
-    this.state.exp += amount;
+    if (!Number.isFinite(this.state.exp) || this.state.exp < 0) {
+      this.state.exp = 0;
+    }
+    const safeGain = Number.isFinite(amount) ? Math.max(0, Math.round(amount)) : 0;
+    if (safeGain <= 0) return false;
+    this.state.exp += safeGain;
     let leveledUp = false;
     while (this.state.exp >= getExpToNextLevel(this.state.level)) {
-      this.state.exp -= getExpToNextLevel(this.state.level);
+      const needed = Math.max(1, getExpToNextLevel(this.state.level));
+      this.state.exp -= needed;
       this.state.level += 1;
       this.state.statPoints += STAT_POINTS_PER_LEVEL;
       this.state.skillPoints += SKILL_POINTS_PER_LEVEL;

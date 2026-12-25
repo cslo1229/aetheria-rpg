@@ -557,53 +557,88 @@ export class MultiplayerSystem {
     void update(monstersRef, patch).catch(() => {});
   }
 
+  /** 遞迴移除物件中的 undefined 欄位，避免 Firebase RTDB set()/update() 同步拋錯中斷後續結算 */
+  private stripUndefinedDeep<T>(value: T): T {
+    if (Array.isArray(value)) {
+      return value.map((item) => this.stripUndefinedDeep(item)).filter((item) => item !== undefined) as unknown as T;
+    }
+    if (value && typeof value === 'object') {
+      const out: Record<string, unknown> = {};
+      for (const [k, v] of Object.entries(value as Record<string, unknown>)) {
+        if (v === undefined) continue;
+        out[k] = this.stripUndefinedDeep(v);
+      }
+      return out as T;
+    }
+    return value;
+  }
+
   /** 非房主玩家發送命中傷害事件至房主佇列 */
   sendDamageEvent(evt: Omit<NetworkDamageEvent, 'attackerUid' | 'timestamp'>): void {
     if (!this.isOnline() || !rtdb || !this.currentRoomKey) return;
-    const dmgRef = ref(rtdb, `rooms/${this.currentRoomKey}/damage_queue`);
-    const payload: NetworkDamageEvent = {
-      ...evt,
-      attackerUid: this.getMyUid(),
-      timestamp: Date.now(),
-    };
-    const newRef = push(dmgRef);
-    void set(newRef, payload).catch(() => {});
-    this.scheduleRefCleanup(newRef, 5000);
+    try {
+      const dmgRef = ref(rtdb, `rooms/${this.currentRoomKey}/damage_queue`);
+      const payload = this.stripUndefinedDeep<NetworkDamageEvent>({
+        ...evt,
+        attackerUid: this.getMyUid(),
+        timestamp: Date.now(),
+      });
+      const newRef = push(dmgRef);
+      void set(newRef, payload).catch(() => {});
+      this.scheduleRefCleanup(newRef, 5000);
+    } catch {
+      // ignore transient RTDB write error
+    }
   }
 
   /** 房主廣播怪物死亡與 15 秒內所有參戰玩家清單（公平獨立獎勵，不搶裝） */
   broadcastKillEvent(evt: Omit<NetworkKillEvent, 'timestamp'>): void {
     if (!this.isOnline() || !rtdb || !this.currentRoomKey) return;
-    const killRef = ref(rtdb, `rooms/${this.currentRoomKey}/kill_events`);
-    const newRef = push(killRef);
-    void set(newRef, { ...evt, timestamp: Date.now() }).catch(() => {});
-    this.scheduleRefCleanup(newRef, 4000);
+    try {
+      const killRef = ref(rtdb, `rooms/${this.currentRoomKey}/kill_events`);
+      const payload = this.stripUndefinedDeep({ ...evt, timestamp: Date.now() });
+      const newRef = push(killRef);
+      void set(newRef, payload).catch(() => {});
+      this.scheduleRefCleanup(newRef, 4000);
+    } catch {
+      // ignore transient RTDB write error
+    }
   }
 
   /** 廣播普攻或 25 招技能的 3D 視覺特效給同圖玩家 */
   broadcastVfxEvent(evt: Omit<NetworkVfxEvent, 'uid' | 'timestamp'>): void {
     if (!this.isOnline() || !rtdb || !this.currentRoomKey) return;
-    const vfxRef = ref(rtdb, `rooms/${this.currentRoomKey}/vfx_events`);
-    const newRef = push(vfxRef);
-    void set(newRef, {
-      ...evt,
-      uid: this.getMyUid(),
-      timestamp: Date.now(),
-    }).catch(() => {});
-    this.scheduleRefCleanup(newRef, 3200);
+    try {
+      const vfxRef = ref(rtdb, `rooms/${this.currentRoomKey}/vfx_events`);
+      const payload = this.stripUndefinedDeep({
+        ...evt,
+        uid: this.getMyUid(),
+        timestamp: Date.now(),
+      });
+      const newRef = push(vfxRef);
+      void set(newRef, payload).catch(() => {});
+      this.scheduleRefCleanup(newRef, 3200);
+    } catch {
+      // ignore transient RTDB write error
+    }
   }
 
   /** 祭司／戰士廣播團隊輔助事件 */
   broadcastSupportEvent(evt: Omit<NetworkSupportEvent, 'uid' | 'timestamp'>): void {
     if (!this.isOnline() || !rtdb || !this.currentRoomKey) return;
-    const supRef = ref(rtdb, `rooms/${this.currentRoomKey}/support_events`);
-    const newRef = push(supRef);
-    void set(newRef, {
-      ...evt,
-      uid: this.getMyUid(),
-      timestamp: Date.now(),
-    }).catch(() => {});
-    this.scheduleRefCleanup(newRef, 3200);
+    try {
+      const supRef = ref(rtdb, `rooms/${this.currentRoomKey}/support_events`);
+      const payload = this.stripUndefinedDeep({
+        ...evt,
+        uid: this.getMyUid(),
+        timestamp: Date.now(),
+      });
+      const newRef = push(supRef);
+      void set(newRef, payload).catch(() => {});
+      this.scheduleRefCleanup(newRef, 3200);
+    } catch {
+      // ignore transient RTDB write error
+    }
   }
 
   /** 發送世界聊天訊息（連線寫入 `rooms/global_chat` 保留最新 30 則；離線本機即時顯示與氣泡預覽） */
