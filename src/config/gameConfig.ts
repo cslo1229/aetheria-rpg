@@ -32,7 +32,7 @@ export const SKILL_POINTS_PER_LEVEL = 1;
 export const ENABLE_DEBUG_TOOLS = true;
 
 export function getExpToNextLevel(level: number): number {
-  return Math.floor(80 * Math.pow(level, 1.35));
+  return Math.floor(100 * Math.pow(level, 1.75) + level * 40);
 }
 
 export function getProfessionExpToNext(level: number): number {

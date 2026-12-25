@@ -1224,6 +1224,12 @@ export class ModalOverlay {
       })
       .join('');
 
+    const ultLv = adv ? Math.max(1, Math.min(MAX_SKILL_LEVEL, s.skillLevels[adv.ultimateId] ?? 1)) : 1;
+    const ultIsMax = ultLv >= MAX_SKILL_LEVEL;
+    const ultCanUpgrade = Boolean(adv && !ultIsMax && s.skillPoints > 0);
+    const ultCdSec = adv ? ((adv.ultimateCooldownMs * Math.max(0.75, 1 - (ultLv - 1) * 0.05)) / 1000).toFixed(1) : '0';
+    const ultPowerBonusPct = (ultLv - 1) * 15;
+
     const advSectionHtml = adv
       ? `
         <div class="adv-skilltree-section">
@@ -1241,11 +1247,19 @@ export class ModalOverlay {
               <div class="promo-ult-icon">${getSkillIconSvg(adv.ultimateId)}</div>
               <div style="flex:1;min-width:0">
                 <div style="display:flex;justify-content:space-between;align-items:center;flex-wrap:wrap;gap:4px">
-                  <strong style="font-size:13.5px;color:#9e2219">⚡ 二轉專屬奧義 [R]：${adv.ultimateName}</strong>
-                  <span style="font-size:11px;font-weight:800;color:#78350f">耗魔 ${adv.ultimateMpCost} MP ｜ 冷卻 ${Math.round(adv.ultimateCooldownMs / 1000)} 秒</span>
+                  <strong style="font-size:13.5px;color:#9e2219">⚡ 二轉專屬奧義 [R]：${adv.ultimateName} <span style="color:#1f4b87">Lv.${ultLv} / ${MAX_SKILL_LEVEL}</span></strong>
+                  <span style="font-size:11px;font-weight:800;color:#78350f">耗魔 ${adv.ultimateMpCost} MP ｜ 冷卻 ${ultCdSec} 秒</span>
                 </div>
                 <div style="font-size:12.5px;color:#381e10;line-height:1.5;margin-top:3px">${adv.ultimateDesc}</div>
-                <div style="font-size:11px;font-weight:800;color:#b45309;margin-top:4px">已解鎖・固定裝備於快捷鍵 [R] 與手機金邊奧義鍵</div>
+                <div style="font-size:11.5px;font-weight:800;color:#1e7d5d;margin-top:3px">
+                  目前奧義強化：威力／護盾／治療 +${ultPowerBonusPct}%（每升 1 級 +15% 且冷卻縮短 5%）
+                </div>
+                <div style="display:flex;align-items:center;justify-content:space-between;flex-wrap:wrap;gap:6px;margin-top:5px">
+                  <span style="font-size:11px;font-weight:800;color:#b45309">固定裝備於 [R] / 手機金邊奧義鍵</span>
+                  <button class="btn-classic btn-gold" id="btn-upgrade-ultimate" data-ult-id="${adv.ultimateId}" ${ultCanUpgrade ? '' : 'disabled'} style="padding:4px 10px;font-size:11.5px">
+                    ${ultIsMax ? '奧義已滿級' : '升級奧義（消耗 1 SP）'}
+                  </button>
+                </div>
               </div>
             </div>
           </div>
@@ -1321,6 +1335,12 @@ export class ModalOverlay {
     });
     this.container.querySelector('#btn-upgrade-skill')?.addEventListener('click', () => {
       EventBus.emit(GAME_EVENTS.ACTION_UPGRADE_SKILL, { skillId: activeSkill.id });
+    });
+    this.container.querySelector('#btn-upgrade-ultimate')?.addEventListener('click', (e) => {
+      const ultId = (e.currentTarget as HTMLButtonElement | null)?.dataset.ultId;
+      if (ultId) {
+        EventBus.emit(GAME_EVENTS.ACTION_UPGRADE_SKILL, { skillId: ultId });
+      }
     });
     this.container.querySelectorAll<HTMLButtonElement>('[data-assign-slot]').forEach((btn) => {
       btn.addEventListener('click', () => {

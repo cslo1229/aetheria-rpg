@@ -387,6 +387,26 @@ export class SkillSystem {
 
   upgradeSkill(player: Player3D, skillId: string): { ok: boolean; message: string } {
     const skill = getSkillById(skillId);
+    const advId = player.getAdvancedClass();
+    if (advId) {
+      const advCfg = ADVANCED_CLASS_CONFIGS[advId];
+      if (skillId === advCfg.ultimateId) {
+        const curUltLv = Math.max(1, Math.min(MAX_SKILL_LEVEL, player.state.skillLevels[skillId] ?? 1));
+        if (curUltLv >= MAX_SKILL_LEVEL) {
+          return { ok: false, message: `二轉奧義「${advCfg.ultimateName}」已達最高等級 Lv.${MAX_SKILL_LEVEL}！` };
+        }
+        if (player.state.skillPoints <= 0) {
+          return { ok: false, message: '技能點數（SP）不足！' };
+        }
+        player.state.skillPoints -= 1;
+        player.state.skillLevels[skillId] = curUltLv + 1;
+        return {
+          ok: true,
+          message: `⚡ 二轉奧義「${advCfg.ultimateName}」已升級至 Lv.${curUltLv + 1}（威力 +15%、冷卻縮短）！`,
+        };
+      }
+    }
+
     if (!skill || skill.classId !== player.state.classId) {
       return { ok: false, message: '無效的技能。' };
     }
@@ -504,7 +524,7 @@ export class SkillSystem {
         advancedClassId: null,
         name: '二轉專屬奧義',
         shortName: '鎖',
-        description: '達 Lv.20 找晨光鎮「轉職導師 瑟蘭」完成二轉後解鎖。',
+        description: '達 Lv.30 找晨光鎮「轉職導師 瑟蘭」完成二轉後解鎖。',
         iconColor: 0x334155,
         mpCost: 0,
         cooldownRemainingMs: 0,
@@ -512,19 +532,21 @@ export class SkillSystem {
       };
     }
     const cfg = ADVANCED_CLASS_CONFIGS[advId];
+    const ultLv = Math.max(1, Math.min(MAX_SKILL_LEVEL, player.state.skillLevels[cfg.ultimateId] ?? 1));
+    const ultCdScale = Math.max(0.75, 1 - (ultLv - 1) * 0.05);
     const cdrMult = Math.max(0.55, 1 - Math.min(0.45, player.derived.affixTotals.cdrPct));
     const mpCostMult = player.hasMythicPerk('wizard_mp_cost_minus20') ? 0.8 : 1;
     const cdKey = `ult_${advId}`;
     return {
       unlocked: true,
       advancedClassId: advId,
-      name: cfg.ultimateName,
+      name: `${cfg.ultimateName} Lv.${ultLv}`,
       shortName: cfg.ultimateShortName,
       description: cfg.ultimateDesc,
       iconColor: cfg.accentColor,
       mpCost: Math.max(1, Math.round(cfg.ultimateMpCost * mpCostMult)),
       cooldownRemainingMs: this.cooldowns.get(cdKey) ?? 0,
-      cooldownTotalMs: Math.max(3000, Math.round(cfg.ultimateCooldownMs * cdrMult)),
+      cooldownTotalMs: Math.max(3000, Math.round(cfg.ultimateCooldownMs * ultCdScale * cdrMult)),
     };
   }
 
@@ -595,11 +617,12 @@ export class SkillSystem {
       return {
         cast: false,
         reason: 'locked',
-        message: '尚未完成 Lv.20 二轉！請前往晨光鎮找「轉職導師 瑟蘭」。',
+        message: '尚未完成 Lv.30 二轉！請前往晨光鎮找「轉職導師 瑟蘭」。',
       };
     }
 
     const cfg = ADVANCED_CLASS_CONFIGS[advId];
+    const ultLv = Math.max(1, Math.min(MAX_SKILL_LEVEL, ctx.player.state.skillLevels[cfg.ultimateId] ?? 1));
     const cdKey = `ult_${advId}`;
     const remCd = this.cooldowns.get(cdKey) ?? 0;
     if (remCd > 0) {
@@ -620,8 +643,9 @@ export class SkillSystem {
       ctx.player.state.mp -= mpCost;
     }
 
+    const ultCdScale = Math.max(0.75, 1 - (ultLv - 1) * 0.05);
     const cdrMult = Math.max(0.55, 1 - Math.min(0.45, ctx.player.derived.affixTotals.cdrPct));
-    this.cooldowns.set(cdKey, Math.max(3000, Math.round(cfg.ultimateCooldownMs * cdrMult)));
+    this.cooldowns.set(cdKey, Math.max(3000, Math.round(cfg.ultimateCooldownMs * ultCdScale * cdrMult)));
     ctx.player.aimAt(ctx.aimAngle, ctx.cameraYaw);
     ctx.player.triggerWeaponSwing();
 
@@ -633,8 +657,8 @@ export class SkillSystem {
       color: cfg.accentColor,
     });
 
-    this.executeUltimate(advId, ctx);
-    return { cast: true, message: `施放二轉奧義【${cfg.ultimateName}】！` };
+    this.executeUltimate(advId, ultLv, ctx);
+    return { cast: true, message: `施放二轉奧義【${cfg.ultimateName} Lv.${ultLv}】！` };
   }
 
   private clampSafeDashPoint(x: number, y: number, fromX: number): { x: number; y: number } {
@@ -1494,15 +1518,17 @@ export class SkillSystem {
     }
   }
 
-  /** 執行 10 個二轉進階職業專屬奧義 */
+  /** 執行 10 個二轉進階職業專屬奧義（支援 Lv.1 → Lv.5 每級 +15% 威力／護盾／治療） */
   private executeUltimate(
     advId: import('../types/game').AdvancedClassId,
+    ultLv: number,
     ctx: SkillExecutionContext,
   ): void {
     const { scene, vfx, player, monsters, projectiles, aimAngle, onMonsterKilled } = ctx;
     const pAtk = player.getEffectivePhysicalAttack();
     const mAtk = player.getEffectiveMagicAttack();
     const crit = player.getEffectiveCritChance();
+    const ultPowerMult = 1 + Math.max(0, ultLv - 1) * 0.15;
 
     const hitTarget = (
       m: Monster3D,
@@ -1521,7 +1547,7 @@ export class SkillSystem {
           ignoreDefenseRatio: Math.max(options?.ignoreDefenseRatio ?? 0, 0.2),
         };
       }
-      let nextMult = multiplier;
+      let nextMult = multiplier * ultPowerMult;
       if (advId === 'inquisitor' && options?.holyBonus) {
         nextMult *= 1.35;
       }
@@ -1554,7 +1580,9 @@ export class SkillSystem {
           ctx.onApplyDamage!(m, {
             rawAttack: req.rawAttack,
             critChance: req.critChance,
-            multiplier: advId === 'inquisitor' && req.holyBonus ? req.multiplier * 1.35 : req.multiplier,
+            multiplier:
+              (advId === 'inquisitor' && req.holyBonus ? req.multiplier * 1.35 : req.multiplier) *
+              ultPowerMult,
             sourceX: req.sourceX,
             sourceY: req.sourceY,
             options: {
@@ -1573,7 +1601,7 @@ export class SkillSystem {
     switch (advId) {
       case 'paladin': {
         // 聖盾領域：金色六芒星大法陣＋半透明蜂巢能量穹頂金盾＋升騰金色光羽
-        const shieldAmt = Math.round(player.derived.maxHp * 0.45);
+        const shieldAmt = Math.round(player.derived.maxHp * 0.45 * ultPowerMult);
         player.grantShield(shieldAmt, 'paladinShield', '聖盾領域', '#fde047', 5000);
         vfx.spawnShieldDome(player.x, player.y, 240, 0xfacc15, 1600);
         vfx.spawnHolyPillar(player.x, player.y, 70, 0xfacc15, 760);
@@ -1840,8 +1868,8 @@ export class SkillSystem {
       case 'high_priest': {
         // 聖光奇蹟：全場灑落發光天使金羽與暖白聖光雨＋旋轉治癒光柱
         player.clearNegativeBuffs();
-        const hpHeal = Math.round(player.derived.maxHp * 0.7);
-        const mpGain = Math.round(player.derived.maxMp * 0.4);
+        const hpHeal = Math.round(player.derived.maxHp * 0.7 * ultPowerMult);
+        const mpGain = Math.round(player.derived.maxMp * 0.4 * ultPowerMult);
         player.healHp(hpHeal, true, true);
         player.state.mp = Math.min(player.derived.maxMp, player.state.mp + mpGain);
         vfx.spawnHolyFeatherRain(player.x, player.y, 260, 1700);
@@ -1854,7 +1882,7 @@ export class SkillSystem {
           x: player.x,
           y: player.y,
           radius: 1400,
-          amount: 70,
+          amount: Math.min(100, Math.round(70 * ultPowerMult)),
         });
         break;
       }

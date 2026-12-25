@@ -38,6 +38,9 @@ export interface MonsterTowerScale {
   hpMult: number;
   atkMult: number;
   defMult: number;
+  speedMult?: number;
+  attackIntervalMult?: number;
+  bossCastCdMult?: number;
   namePrefix?: string;
   noRespawn?: boolean;
 }
@@ -49,6 +52,7 @@ export class Monster3D {
   public readonly spawnX: number;
   public readonly spawnY: number;
   public readonly noRespawn: boolean;
+  private readonly bossCastCdMult: number;
 
   public x: number;
   public y: number;
@@ -101,7 +105,10 @@ export class Monster3D {
   ) {
     this.id = id;
     const baseCfg = MONSTER_CONFIGS[monsterId];
+    this.bossCastCdMult = towerScale?.bossCastCdMult ?? 1;
     if (towerScale) {
+      const spdMult = towerScale.speedMult ?? 1;
+      const atkCdMult = towerScale.attackIntervalMult ?? 1;
       this.config = {
         ...baseCfg,
         name: towerScale.namePrefix ? `${towerScale.namePrefix}${baseCfg.name}` : baseCfg.name,
@@ -109,11 +116,16 @@ export class Monster3D {
         maxHp: Math.max(40, Math.round(baseCfg.maxHp * towerScale.hpMult)),
         attack: Math.max(8, Math.round(baseCfg.attack * towerScale.atkMult)),
         defense: Math.max(1, Math.round(baseCfg.defense * towerScale.defMult)),
+        moveSpeed: Math.round(baseCfg.moveSpeed * spdMult),
+        attackCooldownMs: Math.max(480, Math.round(baseCfg.attackCooldownMs * atkCdMult)),
         aggroRadius: 900,
         leashRadius: 1200,
         respawnMs: 99999999,
       };
       this.noRespawn = Boolean(towerScale.noRespawn);
+      if (this.bossCastCdMult < 1) {
+        this.bossSpecialCooldownMs = Math.max(2200, Math.round(4200 * this.bossCastCdMult));
+      }
     } else {
       this.config = baseCfg;
       this.noRespawn = false;
@@ -735,7 +747,7 @@ export class Monster3D {
     this.castTy = ty;
 
     if (this.config.id === 'boss_frost_dragon') {
-      this.bossSpecialCooldownMs = 5600;
+      this.bossSpecialCooldownMs = Math.max(2400, Math.round(5600 * this.bossCastCdMult));
       this.bossCastTimerMs = 1250;
       this.castingLabel = '❄ 寒冰魔龍詠唱【極寒吐息】快閃出紅圈！';
       const aoeRadius = 215;
@@ -766,7 +778,7 @@ export class Monster3D {
       this.castPattern = this.bossSpecialPattern;
       if (this.bossSpecialPattern === 0) {
         // 大招 1：龍息烈焰（超大單圈高爆＋灼燒）
-        this.bossSpecialCooldownMs = 5400;
+        this.bossSpecialCooldownMs = Math.max(2400, Math.round(5400 * this.bossCastCdMult));
         this.bossCastTimerMs = 1250;
         this.castingLabel = '🔥 深淵炎龍詠唱【龍息烈焰】快閃出紅圈！';
         const aoeRadius = 230;
@@ -788,7 +800,7 @@ export class Monster3D {
         );
       } else {
         // 大招 2：深淵隕石雨（連環 3 圈高空轟炸）
-        this.bossSpecialCooldownMs = 6200;
+        this.bossSpecialCooldownMs = Math.max(2600, Math.round(6200 * this.bossCastCdMult));
         this.bossCastTimerMs = 1450;
         this.castingLabel = '☄ 深淵炎龍詠唱【深淵隕石雨】連環紅圈閃避！';
         const meteorR = 145;
@@ -822,7 +834,7 @@ export class Monster3D {
     }
 
     // 古墓骸骨魔王：深淵滅世爆
-    this.bossSpecialCooldownMs = 5800;
+    this.bossSpecialCooldownMs = Math.max(2400, Math.round(5800 * this.bossCastCdMult));
     this.bossCastTimerMs = 1150;
     this.castingLabel = '⚠ 詠唱中【深淵滅世爆】請閃出紅圈！';
     const aoeRadius = 175;

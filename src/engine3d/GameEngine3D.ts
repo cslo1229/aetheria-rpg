@@ -3578,15 +3578,26 @@ export class GameEngine3D {
       this.player.y * WORLD_SCALE,
     );
 
+    // 4 階段階梯成長倍率（1–10F +12%/+8%；11–25F +16%/+11%；26–40F +20%/+13%；41–50F +24%/+15%）
+    const f1 = Math.min(floor - 1, 9);
+    const f2 = Math.max(0, Math.min(floor - 10, 15));
+    const f3 = Math.max(0, Math.min(floor - 25, 15));
+    const f4 = Math.max(0, floor - 40);
+    const floorHpFactor = 1 + f1 * 0.12 + f2 * 0.16 + f3 * 0.2 + f4 * 0.24;
+    const floorAtkFactor = 1 + f1 * 0.08 + f2 * 0.11 + f3 * 0.13 + f4 * 0.15;
+    const floorSpeedMult = floor >= 41 ? 1.18 : floor >= 26 ? 1.1 : 1.0;
+    const floorAtkIntMult = floor >= 41 ? 0.84 : floor >= 26 ? 0.9 : 1.0;
+
     if (isBoss) {
       const cycle = (Math.floor(floor / 5) - 1) % 3;
       const bossId: MonsterId =
         cycle === 0 ? 'boss_lich' : cycle === 1 ? 'boss_frost_dragon' : 'boss_flame_dragon';
       const baseLv = MONSTER_CONFIGS[bossId].level;
       const targetLv = Math.max(8, floor + 4);
-      const hpMult = Math.max(0.65, (targetLv / baseLv) * (1 + floor * 0.025)) * partyHpScale;
-      const atkMult = Math.max(0.65, (targetLv / baseLv) * (1 + floor * 0.015));
-      const defMult = Math.max(0.7, targetLv / baseLv);
+      // 每 5 層強化頭目額外 HP ×1.35 與大招強化，並與隊伍人數縮放疊加
+      const hpMult = Math.max(0.9, (targetLv / baseLv) * floorHpFactor * 1.35) * partyHpScale;
+      const atkMult = Math.max(0.85, (targetLv / baseLv) * floorAtkFactor * 1.18);
+      const defMult = Math.max(0.85, (targetLv / baseLv) * (1 + floor * 0.015));
 
       this.monsters.push(
         new Monster3D(`tower_f${floor}_boss`, this.scene, this.vfx, bossId, cx, cy - 110, {
@@ -3594,6 +3605,9 @@ export class GameEngine3D {
           hpMult,
           atkMult,
           defMult,
+          speedMult: floorSpeedMult,
+          attackIntervalMult: floorAtkIntMult,
+          bossCastCdMult: floor >= 30 ? 0.78 : 0.88,
           namePrefix: `[${floor}F 魔塔頭目] `,
           noRespawn: true,
         }),
@@ -3612,9 +3626,9 @@ export class GameEngine3D {
         const mId = pool[(floor + i) % pool.length];
         const baseLv = MONSTER_CONFIGS[mId].level;
         const targetLv = Math.max(5, floor + 2);
-        const hpMult = Math.max(0.7, (targetLv / baseLv) * (0.95 + floor * 0.024)) * partyHpScale;
-        const atkMult = Math.max(0.65, (targetLv / baseLv) * (0.9 + floor * 0.014));
-        const defMult = Math.max(0.7, targetLv / baseLv);
+        const hpMult = Math.max(0.85, (targetLv / baseLv) * floorHpFactor) * partyHpScale;
+        const atkMult = Math.max(0.8, (targetLv / baseLv) * floorAtkFactor);
+        const defMult = Math.max(0.8, (targetLv / baseLv) * (1 + floor * 0.012));
 
         const ang = -Math.PI + ((i + 0.5) / count) * Math.PI * 1.15;
         const r = 160 + (i % 2) * 55;
@@ -3627,6 +3641,8 @@ export class GameEngine3D {
             hpMult,
             atkMult,
             defMult,
+            speedMult: floorSpeedMult,
+            attackIntervalMult: floorAtkIntMult,
             noRespawn: true,
           }),
         );
@@ -3947,6 +3963,9 @@ export class GameEngine3D {
       }
     }
 
+    const trialBossCastCdMult =
+      stage.id === 'trial_50' ? 0.68 : stage.id === 'trial_40' ? 0.72 : stage.id === 'trial_30' ? 0.85 : 1.0;
+
     let spawnIdx = 0;
     bosses.forEach((b, i) => {
       const spread = bosses.length === 1 ? 0 : (i - (bosses.length - 1) / 2) * 165;
@@ -3958,6 +3977,7 @@ export class GameEngine3D {
           hpMult: b.hpMult,
           atkMult: b.atkMult,
           defMult: Math.max(1, b.hpMult * 0.72),
+          bossCastCdMult: trialBossCastCdMult,
           namePrefix: `[試煉] `,
           noRespawn: true,
         }),

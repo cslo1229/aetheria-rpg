@@ -1,7 +1,7 @@
 import { TEXTURE_KEYS } from '../assets/AssetManifest';
 import { AdvancedClassConfig, AdvancedClassId, ClassConfig, ClassId, Gender } from '../types/game';
 
-export const ADVANCED_PROMOTE_LEVEL = 20;
+export const ADVANCED_PROMOTE_LEVEL = 30;
 export const ADVANCED_RESET_COST = 2000;
 
 export const CLASS_CONFIGS: Record<ClassId, ClassConfig> = {

@@ -248,7 +248,7 @@ export class SaveSystem {
     const skillLevels: Record<string, number> = { ...defaults.skillLevels };
     if (parsed.skillLevels && typeof parsed.skillLevels === 'object') {
       for (const [sid, slv] of Object.entries(parsed.skillLevels)) {
-        if (sid in skillLevels && typeof slv === 'number') {
+        if ((sid in skillLevels || sid.startsWith('ult_')) && typeof slv === 'number') {
           skillLevels[sid] = Math.max(0, Math.min(5, Math.floor(slv)));
         }
       }
