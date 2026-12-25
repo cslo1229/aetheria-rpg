@@ -1591,19 +1591,82 @@ export class CharacterModel3D {
         -center.z * scale,
       );
 
-      // 2. 嚴格保留原貼圖清晰原色並註冊材質以支援受擊閃白與異常狀態染色
+      // 2. 修正怪物材質（保留貼圖 SRGB 原色＋修復無貼圖 Quaternius 模型被洗白／高 metalness 變灰問題）
+      const speciesPalette: Record<MonsterId, { main: number; secondary: number; translucent?: boolean }> = {
+        slime: { main: 0x4ade80, secondary: 0x22c55e, translucent: true },
+        wolf: { main: 0x3b4b6b, secondary: 0x1e293b },
+        goblin: { main: 0x65a30d, secondary: 0x3f6212 },
+        skeleton: { main: 0xf1ebd8, secondary: 0xb45309 },
+        ice_wolf: { main: 0x38bdf8, secondary: 0x0284c7 },
+        frost_giant: { main: 0x60a5fa, secondary: 0x38bdf8 },
+        lava_lizard: { main: 0xf97316, secondary: 0xef4444 },
+        flame_golem: { main: 0xef4444, secondary: 0xf97316 },
+        boss_lich: { main: 0xf1ebd8, secondary: 0xb91c1c },
+        boss_frost_dragon: { main: 0x38bdf8, secondary: 0x0369a1 },
+        boss_flame_dragon: { main: 0xef4444, secondary: 0xf97316 },
+      };
+      const palette = speciesPalette[monsterId];
+
       rawModel.traverse((child) => {
         const mesh = child as THREE.Mesh;
         if (!mesh.isMesh) return;
         mesh.castShadow = true;
         mesh.receiveShadow = true;
+        const hasVertexColors = Boolean(mesh.geometry?.attributes?.color);
 
         const mats = Array.isArray(mesh.material) ? mesh.material : [mesh.material];
         for (const m of mats) {
           if (!(m instanceof THREE.MeshStandardMaterial)) continue;
-          m.color.setHex(0xffffff);
+
+          // 壓低過高金屬度並提高粗糙度，避免無環境貼圖（IBL）時 PBR 反射呈死灰
+          m.metalness = Math.min(m.metalness, 0.12);
+          m.roughness = Math.max(0.75, Math.min(0.86, m.roughness < 0.65 ? 0.78 : m.roughness));
+          if (hasVertexColors) {
+            m.vertexColors = true;
+          }
+
+          if (m.map) {
+            // 有貼圖（如 KayKit Skeleton_Warrior / Skeleton_Mage）：保持純白乘色與 SRGB 色彩空間
+            m.map.colorSpace = THREE.SRGBColorSpace;
+            m.color.setHex(0xffffff);
+          } else if (!hasVertexColors) {
+            // 無貼圖素模（Quaternius 怪物靠 baseColorFactor 上色）：保留眼白／瞳孔／牙齒／角細節，並套用鮮明物種主色
+            const matName = (m.name || '').toLowerCase();
+            const isDetailPart =
+              matName.includes('eye') ||
+              matName.includes('pupil') ||
+              matName.includes('teeth') ||
+              matName.includes('tooth') ||
+              matName.includes('horn') ||
+              matName.includes('claw') ||
+              matName.includes('mouth') ||
+              matName.includes('wood');
+
+            if (!isDetailPart && palette) {
+              if (matName.includes('main') || matName.includes('body') || matName === '') {
+                m.color.setHex(palette.main);
+              } else if (matName.includes('secondary') || matName.includes('belly') || matName.includes('ear')) {
+                m.color.setHex(palette.secondary);
+              } else {
+                // 其餘素灰材質保底套用主色，避免呈現死灰
+                const isNearGrey =
+                  Math.abs(m.color.r - m.color.g) < 0.05 && Math.abs(m.color.g - m.color.b) < 0.05;
+                if (isNearGrey) {
+                  m.color.setHex(palette.main);
+                }
+              }
+            }
+
+            if (palette?.translucent && !isDetailPart) {
+              m.transparent = true;
+              m.opacity = 0.88;
+            }
+          }
+
           m.emissive.setHex(0x000000);
           m.emissiveIntensity = 0;
+          m.needsUpdate = true;
+
           this.managedMaterials.push({
             mat: m,
             baseColor: m.color.clone(),
