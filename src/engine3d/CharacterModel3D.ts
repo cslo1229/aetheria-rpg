@@ -117,6 +117,11 @@ export class CharacterModel3D {
   private statusTintColor: number | null = null;
   private opacityMultiplier = 1;
   private idleTime = Math.random() * 10;
+  private readyPromise: Promise<void> = Promise.resolve();
+
+  public whenReady(): Promise<void> {
+    return this.readyPromise;
+  }
 
   constructor(kind: CharacterModelKind) {
     this.group.add(this.bodyGroup);
@@ -129,7 +134,7 @@ export class CharacterModel3D {
       this.baseHeight = 2.45;
       this.buildHumanoidPlayer(kind.classId, kind.gender);
       this.proceduralPlayerChildren = [...this.bodyGroup.children];
-      void this.loadExternalPlayerModel(kind.classId, kind.gender, this.advancedClassId);
+      this.readyPromise = this.loadExternalPlayerModel(kind.classId, kind.gender, this.advancedClassId);
     } else if (kind.type === 'npc') {
       this.baseHeight = 2.4;
       this.buildNpc(kind.npcId);

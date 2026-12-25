@@ -1,9 +1,16 @@
-import { CLASS_CONFIGS, CLASS_LIST, getClassTextureKey, getGenderLabel } from '../config/classes';
+import {
+  ADVANCED_CLASS_CONFIGS,
+  CLASS_CONFIGS,
+  CLASS_LIST,
+  getClassTextureKey,
+  getGenderLabel,
+} from '../config/classes';
 import { MAP_CONFIGS } from '../config/mapConfig';
+import { PortraitRenderer3D } from '../engine3d/PortraitRenderer3D';
 import { SpriteTextureFactory } from '../engine3d/SpriteTextureFactory';
 import { AuthStateSnapshot, AuthSystem } from '../systems/AuthSystem';
 import { SaveSystem } from '../systems/SaveSystem';
-import { ClassId, Gender, SaveData, SaveSlotStore, SlotId } from '../types/game';
+import { AdvancedClassId, ClassId, Gender, SaveData, SaveSlotStore, SlotId } from '../types/game';
 
 type MenuViewMode = 'slots' | 'create' | 'export' | 'import' | 'confirmDelete' | 'auth';
 
@@ -137,10 +144,15 @@ export class MenuOverlay {
       }
 
       const cls = CLASS_CONFIGS[data.classId];
+      const adv = data.advancedClassId ? ADVANCED_CLASS_CONFIGS[data.advancedClassId] : null;
       const mapCfg = MAP_CONFIGS[data.mapId] ?? MAP_CONFIGS.dawn_town;
       const texKey = getClassTextureKey(data.classId, data.gender);
-      const imgUrl = SpriteTextureFactory.getPortraitDataUrl(texKey);
+      const p3dKey = PortraitRenderer3D.buildKey(data.classId, data.gender, data.advancedClassId);
+      const imgUrl =
+        PortraitRenderer3D.getCachedPortrait(data.classId, data.gender, data.advancedClassId) ??
+        SpriteTextureFactory.getPortraitDataUrl(texKey);
       const hex = `#${cls.accentColor.toString(16).padStart(6, '0')}`;
+      const roleTitle = adv ? adv.name : cls.title;
 
       return `
         <div class="slot-card filled" data-slot="${slotId}">
@@ -150,10 +162,18 @@ export class MenuOverlay {
             <span class="slot-lv-pill">Lv.${data.level}</span>
           </div>
           <div class="slot-main-row">
-            <img class="slot-avatar" src="${imgUrl}" alt="${data.characterName}" />
+            <img
+              class="slot-avatar"
+              src="${imgUrl}"
+              alt="${data.characterName}"
+              data-p3d-key="${p3dKey}"
+              data-p3d-class="${data.classId}"
+              data-p3d-gender="${data.gender}"
+              data-p3d-adv="${data.advancedClassId ?? ''}"
+            />
             <div class="slot-info">
               <div class="slot-char-name">${data.characterName}</div>
-              <div class="slot-char-sub">${cls.name}（${getGenderLabel(data.gender)}）· ${cls.title}</div>
+              <div class="slot-char-sub">${cls.name}（${getGenderLabel(data.gender)}）· ${roleTitle}</div>
               <div class="slot-meta">📍 ${mapCfg.shortName} ｜ 💰 ${data.gold} G</div>
               <div class="slot-time">🕒 ${formatSavedTime(data.savedAt)}</div>
             </div>
@@ -503,20 +523,33 @@ export class MenuOverlay {
       this.statusMsg = `✔ 已成功匯入至槽位 ${this.activeSlot}：${res.data.characterName}（Lv.${res.data.level}）！`;
       this.render();
     });
+
+    this.hydrate3DPortraits();
   }
 
   private renderCreateView(): void {
     const cardsHtml = CLASS_LIST.map((cfg) => {
       const isSelected = cfg.id === this.selectedClass;
       const texKey = getClassTextureKey(cfg.id, this.selectedGender);
-      const imgUrl = SpriteTextureFactory.getPortraitDataUrl(texKey);
+      const p3dKey = PortraitRenderer3D.buildKey(cfg.id, this.selectedGender, null);
+      const imgUrl =
+        PortraitRenderer3D.getCachedPortrait(cfg.id, this.selectedGender, null) ??
+        SpriteTextureFactory.getPortraitDataUrl(texKey);
       const hex = `#${cfg.accentColor.toString(16).padStart(6, '0')}`;
       const s = cfg.baseStats;
       return `
         <div class="class-card ${isSelected ? 'selected' : ''}" data-class="${cfg.id}">
           <div class="class-card-ribbon" style="background:${hex}"></div>
           <div class="class-card-badge">已選</div>
-          <img class="class-card-sprite" src="${imgUrl}" alt="${cfg.name}" />
+          <img
+            class="class-card-sprite"
+            src="${imgUrl}"
+            alt="${cfg.name}"
+            data-p3d-key="${p3dKey}"
+            data-p3d-class="${cfg.id}"
+            data-p3d-gender="${this.selectedGender}"
+            data-p3d-adv=""
+          />
           <h3>${cfg.name} · ${cfg.title}</h3>
           <p class="class-card-desc">${cfg.description}</p>
           <div class="class-card-stats">力${s.str} 敏${s.dex} 智${s.int} 體${s.con}</div>
@@ -595,6 +628,28 @@ export class MenuOverlay {
       SaveSystem.writeSlot(this.activeSlot, freshSave);
       this.hide();
       this.onStartGame(freshSave);
+    });
+
+    this.hydrate3DPortraits();
+  }
+
+  /** 非同步為畫面中所有角色頭像拍攝並無縫替換為真實 KayKit 3D 定妝照 */
+  private hydrate3DPortraits(): void {
+    const imgs = this.container.querySelectorAll<HTMLImageElement>('img[data-p3d-class]');
+    imgs.forEach((img) => {
+      const classId = img.dataset.p3dClass as ClassId | undefined;
+      const gender = img.dataset.p3dGender as Gender | undefined;
+      const advRaw = img.dataset.p3dAdv;
+      const advId = (advRaw ? advRaw : null) as AdvancedClassId | null;
+      const key = img.dataset.p3dKey;
+      if (!classId || !gender || !key) return;
+      if (PortraitRenderer3D.getCachedPortrait(classId, gender, advId)) return;
+
+      void PortraitRenderer3D.getPortraitDataUrl(classId, gender, advId).then((url) => {
+        if (url && img.isConnected && img.dataset.p3dKey === key) {
+          img.src = url;
+        }
+      });
     });
   }
 }

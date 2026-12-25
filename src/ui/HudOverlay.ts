@@ -2,6 +2,7 @@ import { ADVANCED_CLASS_CONFIGS, CLASS_CONFIGS, getClassTextureKey, getGenderLab
 import { WORLD_HEIGHT, WORLD_WIDTH } from '../config/gameConfig';
 import { MAP_CONFIGS } from '../config/mapConfig';
 import { QUEST_LIST } from '../config/quests';
+import { PortraitRenderer3D } from '../engine3d/PortraitRenderer3D';
 import { SpriteTextureFactory } from '../engine3d/SpriteTextureFactory';
 import { EventBus, GAME_EVENTS } from '../systems/EventBus';
 import { HudSnapshot, MinimapSnapshot } from '../types/game';
@@ -1007,11 +1008,21 @@ export class HudOverlay {
   }
 
   private updateSnapshot(s: HudSnapshot): void {
-    const texKey = getClassTextureKey(s.classId, s.gender);
-    const portraitUrl = SpriteTextureFactory.getPortraitDataUrl(texKey);
-    if (this.portraitImg.dataset.tex !== texKey) {
-      this.portraitImg.dataset.tex = texKey;
-      this.portraitImg.src = portraitUrl;
+    const portraitKey = PortraitRenderer3D.buildKey(s.classId, s.gender, s.advancedClassId);
+    if (this.portraitImg.dataset.tex !== portraitKey) {
+      this.portraitImg.dataset.tex = portraitKey;
+      const cached3d = PortraitRenderer3D.getCachedPortrait(s.classId, s.gender, s.advancedClassId);
+      if (cached3d) {
+        this.portraitImg.src = cached3d;
+      } else {
+        const texKey = getClassTextureKey(s.classId, s.gender);
+        this.portraitImg.src = SpriteTextureFactory.getPortraitDataUrl(texKey);
+        void PortraitRenderer3D.getPortraitDataUrl(s.classId, s.gender, s.advancedClassId).then((url) => {
+          if (url && this.portraitImg.dataset.tex === portraitKey) {
+            this.portraitImg.src = url;
+          }
+        });
+      }
     }
 
     this.lvBadge.textContent = `${s.level}`;

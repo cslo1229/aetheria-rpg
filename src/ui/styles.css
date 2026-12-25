@@ -4174,4 +4174,24 @@ body {
   }
 }
 
+/* ==================== 3D KayKit 定妝照頭像質感襯底 ==================== */
+.slot-avatar,
+.class-card-sprite,
+.hud-portrait {
+  object-fit: cover;
+  object-position: center 18%;
+  background: radial-gradient(circle at 50% 35%, rgba(254, 240, 138, 0.24) 0%, rgba(56, 30, 16, 0.72) 72%, rgba(24, 12, 6, 0.92) 100%);
+}
+
+.slot-avatar {
+  border-radius: 10px;
+  border: 1.5px solid rgba(217, 119, 6, 0.55);
+}
+
+.class-card-sprite {
+  border-radius: 12px;
+  border: 1.5px solid rgba(217, 119, 6, 0.45);
+}
+
+
 
