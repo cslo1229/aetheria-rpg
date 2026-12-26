@@ -702,6 +702,27 @@ export class MultiplayerSystem {
     return this.chatMessages;
   }
 
+  /** 僅於本機聊天視窗插入一行系統賀訊（不寫入 RTDB，避免浪費額度） */
+  pushLocalSystemMessage(text: string, mapId: MapId, mapName: string): void {
+    const cleanText = text.trim();
+    if (!cleanText) return;
+    const now = Date.now();
+    const sysMsg: ChatMessage = {
+      id: `sys_${now}_${Math.random().toString(36).slice(2, 6)}`,
+      uid: 'system',
+      name: '系統',
+      className: '賀訊',
+      mapId,
+      mapName,
+      text: cleanText,
+      channel: 'world',
+      timestamp: now,
+      isLocalOffline: false,
+    };
+    this.chatMessages = [...this.chatMessages, sysMsg].slice(-MAX_CHAT_HISTORY);
+    this.callbacks.onChatMessages(this.chatMessages, sysMsg);
+  }
+
   private scheduleRefCleanup(targetRef: ReturnType<typeof push>, delayMs: number): void {
     const timer = window.setTimeout(() => {
       this.cleanupTimers.delete(timer);

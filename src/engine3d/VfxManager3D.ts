@@ -25,6 +25,7 @@ export interface FloatingTextEvent {
   text: string;
   color: string;
   fontSize: number;
+  style?: 'default' | 'levelUp';
 }
 
 interface VfxTextureCache {
@@ -1921,6 +1922,194 @@ export class VfxManager3D {
         this.activeEffects.splice(i, 1);
       }
     }
+  }
+
+  /**
+   * 史詩級 3D 升級光柱演出（約 2.2 秒，支援本機與遠端朋友同步觀看）：
+   * 1. 沖天雙層聖金光柱（純白高光核心＋外層流金能量柱，爆發衝高後收束消散）
+   * 2. 雙重反向旋轉黃金魔法陣＋2 道金色衝擊波擴散環
+   * 3. 36 顆螺旋升騰金白星芒與光羽粒子（自動遵守粒子池預算）
+   * 4. 0.85 秒暖金動態 PointLight 空間照亮＋本機微震＋頭頂立體金字
+   */
+  playLevelUpEffect(logicX: number, logicY: number, level: number, isLocal = true): void {
+    const durationMs = 2200;
+    const basePos = logicToWorld3D(logicX, logicY, 0);
+
+    // 1. 空間暖金照亮與本機輕微爽感微震
+    this.spawnImpactLight(logicX, logicY, 0xfde047, 4.6, 18, 850);
+    if (isLocal) {
+      this.shakeCamera(260, 0.24);
+    }
+
+    // 2. 雙重反向旋轉黃金符文魔法陣＋2 道金色擴散衝擊波環
+    this.spawnMagicRuneCircle(logicX, logicY, 125, 0xfacc15, durationMs, 2.2);
+    this.spawnMagicRuneCircle(logicX, logicY, 82, 0xfef08a, durationMs - 200, -3.4);
+    this.spawnRingWave(logicX, logicY, 150, 0xfde047, 680);
+    this.spawnRingWave(logicX, logicY, 210, 0xf59e0b, 1050);
+
+    // 3. 沖天雙層聖金光柱（內層純白高光核心＋外層流金能量柱）
+    const pillarGroup = new THREE.Group();
+    pillarGroup.position.copy(basePos);
+
+    const coreGeo = new THREE.CylinderGeometry(0.42, 0.56, 18, 16, 1, true);
+    const coreMat = new THREE.MeshBasicMaterial({
+      color: 0xffffff,
+      transparent: true,
+      opacity: 0.92,
+      side: THREE.DoubleSide,
+      blending: THREE.AdditiveBlending,
+      depthWrite: false,
+    });
+    const coreMesh = new THREE.Mesh(coreGeo, coreMat);
+    coreMesh.position.y = 9;
+    pillarGroup.add(coreMesh);
+
+    const outerGeo = new THREE.CylinderGeometry(1.05, 1.38, 17, 20, 1, true);
+    const outerMat = new THREE.MeshBasicMaterial({
+      color: 0xfacc15,
+      transparent: true,
+      opacity: 0.52,
+      side: THREE.DoubleSide,
+      blending: THREE.AdditiveBlending,
+      depthWrite: false,
+    });
+    const outerMesh = new THREE.Mesh(outerGeo, outerMat);
+    outerMesh.position.y = 8.5;
+    pillarGroup.add(outerMesh);
+
+    const haloGeo = new THREE.PlaneGeometry(4.2, 4.2);
+    const haloMat = new THREE.MeshBasicMaterial({
+      map: this.textures.softGlow,
+      color: 0xfef08a,
+      transparent: true,
+      opacity: 0.9,
+      blending: THREE.AdditiveBlending,
+      depthWrite: false,
+      side: THREE.DoubleSide,
+    });
+    const haloMesh = new THREE.Mesh(haloGeo, haloMat);
+    haloMesh.rotation.x = -Math.PI / 2;
+    haloMesh.position.y = 0.14;
+    pillarGroup.add(haloMesh);
+
+    this.scene.add(pillarGroup);
+    this.pushEffect({
+      elapsedMs: 0,
+      durationMs,
+      critical: true,
+      update: (dt, t) => {
+        // 前 12% 急速衝高，中段穩定流轉，後段由粗轉細收束消散
+        const rise = Math.min(1, t / 0.12);
+        const fade = t < 0.25 ? 1 : Math.max(0, 1 - (t - 0.25) / 0.75);
+        const radiusScale = t < 0.18 ? 0.65 + (t / 0.18) * 0.55 : Math.max(0.08, 1.2 - (t - 0.18) * 1.15);
+        coreMesh.scale.set(radiusScale * 0.9, Math.max(0.05, rise), radiusScale * 0.9);
+        outerMesh.scale.set(radiusScale, Math.max(0.05, rise), radiusScale);
+        outerMesh.rotation.y += dt * 3.8;
+        coreMesh.rotation.y -= dt * 2.4;
+        coreMat.opacity = 0.92 * fade;
+        outerMat.opacity = 0.52 * fade;
+        haloMat.opacity = 0.9 * fade;
+        haloMesh.scale.setScalar(0.8 + t * 0.9);
+      },
+      cleanup: () => {
+        this.scene.remove(pillarGroup);
+        coreGeo.dispose();
+        coreMat.dispose();
+        outerGeo.dispose();
+        outerMat.dispose();
+        haloGeo.dispose();
+        haloMat.dispose();
+      },
+    });
+
+    // 4. 36 顆螺旋升騰金芒與光羽粒子（依粒子預算自動縮放）
+    const remainingBudget = Math.max(12, MAX_ACTIVE_PARTICLES - this.activeParticleCount);
+    const count = Math.min(36, remainingBudget);
+    if (count > 0) {
+      const pGroup = new THREE.Group();
+      pGroup.position.copy(basePos);
+
+      const sprites: Array<{
+        sprite: THREE.Sprite;
+        mat: THREE.SpriteMaterial;
+        baseAngle: number;
+        spinSpeed: number;
+        radiusStart: number;
+        radiusExpand: number;
+        riseSpeed: number;
+        baseScale: number;
+        delay: number;
+      }> = [];
+
+      for (let i = 0; i < count; i++) {
+        const isStar = i % 2 === 0;
+        const mat = new THREE.SpriteMaterial({
+          map: isStar ? this.textures.starburst : this.textures.softGlow,
+          color: i % 3 === 0 ? 0xffffff : i % 3 === 1 ? 0xfef08a : 0xf59e0b,
+          transparent: true,
+          opacity: 0.95,
+          blending: THREE.AdditiveBlending,
+          depthWrite: false,
+        });
+        const sprite = new THREE.Sprite(mat);
+        const baseScale = isStar ? 0.52 + Math.random() * 0.42 : 0.36 + Math.random() * 0.34;
+        sprite.scale.setScalar(baseScale);
+        pGroup.add(sprite);
+        sprites.push({
+          sprite,
+          mat,
+          baseAngle: (i / count) * Math.PI * 2 + Math.random() * 0.4,
+          spinSpeed: (i % 2 === 0 ? 1 : -1) * (2.6 + Math.random() * 1.8),
+          radiusStart: 0.55 + Math.random() * 0.85,
+          radiusExpand: 0.9 + Math.random() * 1.3,
+          riseSpeed: 3.4 + Math.random() * 3.8,
+          baseScale,
+          delay: Math.random() * 0.22,
+        });
+      }
+
+      this.scene.add(pGroup);
+      this.pushEffect({
+        elapsedMs: 0,
+        durationMs,
+        particleCount: count,
+        update: (_dt, t) => {
+          for (const p of sprites) {
+            const localT = Math.max(0, (t - p.delay) / Math.max(0.1, 1 - p.delay));
+            if (localT <= 0) {
+              p.sprite.visible = false;
+              continue;
+            }
+            p.sprite.visible = true;
+            const ang = p.baseAngle + localT * p.spinSpeed * 2.2;
+            const rad = p.radiusStart + localT * p.radiusExpand;
+            const y = 0.2 + localT * p.riseSpeed * 1.65;
+            p.sprite.position.set(Math.cos(ang) * rad, y, Math.sin(ang) * rad);
+            const alpha = localT < 0.15 ? localT / 0.15 : Math.max(0, 1 - (localT - 0.15) / 0.85);
+            p.mat.opacity = alpha * 0.95;
+            const sc = p.baseScale * (0.7 + Math.sin(localT * Math.PI) * 0.55);
+            p.sprite.scale.setScalar(sc);
+          }
+        },
+        cleanup: () => {
+          this.scene.remove(pGroup);
+          for (const p of sprites) {
+            p.mat.dispose();
+          }
+        },
+      });
+    }
+
+    // 5. 頭頂發光立體金字（所有同圖玩家皆可見）
+    this.onFloatingText({
+      logicX,
+      logicY,
+      heightOffset: 3.35,
+      text: `★ LEVEL UP! Lv.${level} ★`,
+      color: '#fde047',
+      fontSize: 24,
+      style: 'levelUp',
+    });
   }
 
   clear(): void {

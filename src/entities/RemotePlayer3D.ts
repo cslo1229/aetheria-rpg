@@ -1,12 +1,22 @@
 import * as THREE from 'three';
 import { CharacterModel3D } from '../engine3d/CharacterModel3D';
 import { wrapAngle } from '../engine3d/CoordUtils';
-import { AdvancedClassId, ClassId, GearId, GearSlot, Gender, NetworkPlayerState } from '../types/game';
+import {
+  AdvancedClassId,
+  ClassId,
+  GearId,
+  GearSlot,
+  Gender,
+  MountId,
+  NetworkPlayerState,
+  PetId,
+} from '../types/game';
+import { Pet3D } from './Pet3D';
 
 /**
  * 遠端同圖玩家 3D 實體（RemotePlayer3D）：
- * - 直接重用 CharacterModel3D 渲染 5 職業 × 男女 × 二轉 10 進階職業 3D 模型、披風與防具發光外觀
- * - 以平滑位置與朝向插值（Lerp）驅動步態與揮武動畫，避免網路同步出現瞬移感
+ * - 直接重用 CharacterModel3D 渲染 5 職業 × 男女 × 二轉 10 進階職業 3D 模型、披風、防具發光與騎乘坐騎
+ * - 同步渲染遠端玩家的 3D 跟隨寵物，離開時自動釋放資源
  */
 export class RemotePlayer3D {
   public readonly uid: string;
@@ -27,6 +37,9 @@ export class RemotePlayer3D {
   public guildName: string | null = null;
   public guildTag: string | null = null;
   public guildColor: string | null = null;
+  public equippedPetId: PetId | null = null;
+  public activeMountId: MountId | null = null;
+  public pet: Pet3D | null = null;
 
   private targetX: number;
   private targetY: number;
@@ -82,6 +95,8 @@ export class RemotePlayer3D {
 
     this.model = this.createModel(this.classId, this.gender, this.advancedClassId);
     this.applyGearIfNeeded(this.equippedGear);
+    this.syncMountVisual(initial.activeMountId ?? null);
+    this.syncPetVisual(initial.equippedPetId ?? null);
     this.model.syncTransform(this.x, this.y, this.facingAngle, 16);
   }
 
@@ -116,6 +131,24 @@ export class RemotePlayer3D {
     this.model.applyGearVisuals(gear);
   }
 
+  private syncMountVisual(nextMountId: MountId | null): void {
+    if (this.activeMountId === nextMountId) return;
+    this.activeMountId = nextMountId;
+    this.model.setActiveMount(nextMountId);
+  }
+
+  private syncPetVisual(nextPetId: PetId | null): void {
+    if (this.equippedPetId === nextPetId) return;
+    this.equippedPetId = nextPetId;
+    if (this.pet) {
+      this.pet.dispose();
+      this.pet = null;
+    }
+    if (nextPetId) {
+      this.pet = new Pet3D(this.scene, nextPetId, this.x - 42, this.y + 30);
+    }
+  }
+
   applyNetworkState(state: NetworkPlayerState): void {
     this.name = state.name || '冒險者';
     this.level = Math.max(1, Math.floor(state.level || 1));
@@ -134,6 +167,7 @@ export class RemotePlayer3D {
       this.x = this.targetX;
       this.y = this.targetY;
       this.facingAngle = this.targetRotY;
+      this.pet?.teleportNear(this.x, this.y);
     }
 
     const nextGear: Record<GearSlot, GearId | null> = {
@@ -142,6 +176,8 @@ export class RemotePlayer3D {
       accessory: state.equippedGear?.accessory ?? null,
     };
     const nextAdv: AdvancedClassId | null = state.advancedClassId ?? null;
+    const nextMount: MountId | null = state.activeMountId ?? null;
+    const nextPet: PetId | null = state.equippedPetId ?? null;
 
     if (state.classId !== this.classId || state.gender !== this.gender) {
       this.classId = state.classId;
@@ -152,6 +188,7 @@ export class RemotePlayer3D {
       this.model.dispose();
       this.lastGearKey = '';
       this.model = this.createModel(this.classId, this.gender, this.advancedClassId);
+      this.activeMountId = null;
     } else if (nextAdv !== this.advancedClassId) {
       this.advancedClassId = nextAdv;
       this.model.applyAdvancedClassVisuals(nextAdv);
@@ -159,6 +196,8 @@ export class RemotePlayer3D {
 
     this.equippedGear = nextGear;
     this.applyGearIfNeeded(nextGear);
+    this.syncMountVisual(nextMount);
+    this.syncPetVisual(nextPet);
   }
 
   triggerAttackSwing(): void {
@@ -202,9 +241,16 @@ export class RemotePlayer3D {
       walkPhase: this.walkPhase,
       attackPunch,
     });
+    if (this.pet) {
+      this.pet.update(deltaMs, this.x, this.y, this.facingAngle);
+    }
   }
 
   dispose(): void {
+    if (this.pet) {
+      this.pet.dispose();
+      this.pet = null;
+    }
     this.model.group.remove(this.allyRing);
     this.allyRing.geometry.dispose();
     (this.allyRing.material as THREE.Material).dispose();

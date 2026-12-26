@@ -7,7 +7,8 @@ import {
   SHOP_POTION_PRICES,
 } from '../config/gear';
 import { ITEM_CONFIGS } from '../config/items';
-import { GearId, SaveData } from '../types/game';
+import { MOUNT_CONFIGS, PET_CONFIGS } from '../config/petsAndMounts';
+import { GearId, MountId, PetId, SaveData } from '../types/game';
 
 export type ShopPotionKind = keyof typeof SHOP_POTION_PRICES;
 
@@ -67,5 +68,65 @@ export class ShopSystem {
     }
     state.equippedGear[cfg.slot] = gearId;
     return { ok: true, message: `已裝備「${cfg.name}」！` };
+  }
+
+  static buyPet(state: SaveData, petId: PetId): { ok: boolean; message: string } {
+    const cfg = PET_CONFIGS[petId];
+    if (!cfg || !cfg.shopPrice) {
+      return { ok: false, message: '此寵物僅能透過冒險掉落取得。' };
+    }
+    if (!state.unlockedPets) state.unlockedPets = [];
+    if (state.unlockedPets.includes(petId)) {
+      return { ok: false, message: `你已經擁有寵物「${cfg.name}」了！` };
+    }
+    if (state.gold < cfg.shopPrice) {
+      return { ok: false, message: `銀兩不足（需要 ${cfg.shopPrice} G）。` };
+    }
+    state.gold -= cfg.shopPrice;
+    state.unlockedPets.push(petId);
+    state.equippedPetId = petId;
+    return { ok: true, message: `已購買並出戰寵物「${cfg.name}」！` };
+  }
+
+  static equipPet(state: SaveData, petId: PetId | null): { ok: boolean; message: string } {
+    if (!petId) {
+      state.equippedPetId = null;
+      return { ok: true, message: '已召回寵物。' };
+    }
+    const cfg = PET_CONFIGS[petId];
+    if (!cfg || !(state.unlockedPets ?? []).includes(petId)) {
+      return { ok: false, message: '尚未解鎖此寵物。' };
+    }
+    state.equippedPetId = petId;
+    return { ok: true, message: `已出戰寵物「${cfg.name}」（${cfg.summary}）！` };
+  }
+
+  static buyMount(state: SaveData, mountId: MountId): { ok: boolean; message: string } {
+    const cfg = MOUNT_CONFIGS[mountId];
+    if (!cfg) return { ok: false, message: '找不到該坐騎。' };
+    if (!state.unlockedMounts) state.unlockedMounts = [];
+    if (state.unlockedMounts.includes(mountId)) {
+      return { ok: false, message: `你已經擁有坐騎「${cfg.name}」了！` };
+    }
+    if (state.gold < cfg.shopPrice) {
+      return { ok: false, message: `銀兩不足（需要 ${cfg.shopPrice} G）。` };
+    }
+    state.gold -= cfg.shopPrice;
+    state.unlockedMounts.push(mountId);
+    state.equippedMountId = mountId;
+    return { ok: true, message: `已購買並裝備坐騎「${cfg.name}」！按 V 或點「坐騎」即可騎乘。` };
+  }
+
+  static equipMount(state: SaveData, mountId: MountId | null): { ok: boolean; message: string } {
+    if (!mountId) {
+      state.equippedMountId = null;
+      return { ok: true, message: '已卸下坐騎。' };
+    }
+    const cfg = MOUNT_CONFIGS[mountId];
+    if (!cfg || !(state.unlockedMounts ?? []).includes(mountId)) {
+      return { ok: false, message: '尚未解鎖此坐騎。' };
+    }
+    state.equippedMountId = mountId;
+    return { ok: true, message: `已裝備坐騎「${cfg.name}」（跑圖移速 +${cfg.speedBonusPct}%）！` };
   }
 }

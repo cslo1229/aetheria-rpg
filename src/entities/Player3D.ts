@@ -8,6 +8,7 @@ import {
 } from '../config/gameConfig';
 import { ITEM_CONFIGS } from '../config/items';
 import { isInsideSafeZone, PLAYER_SPAWN } from '../config/mapConfig';
+import { getMountSpeedMultiplier, getPetBonuses, MOUNT_CONFIGS } from '../config/petsAndMounts';
 import { WEAPON_CONFIGS } from '../config/weapons';
 import { CharacterModel3D } from '../engine3d/CharacterModel3D';
 import { resolveWorldCollision } from '../engine3d/CoordUtils';
@@ -19,6 +20,7 @@ import {
   ClassConfig,
   DerivedStats,
   ItemId,
+  MountId,
   OwnedWeapon,
   PlayerBuffType,
   SaveData,
@@ -49,12 +51,14 @@ export class Player3D {
   public guildName: string | null = null;
   public guildTag: string | null = null;
   public guildColor: string | null = null;
+  public activeMountId: MountId | null = null;
 
   private readonly bodyRadius = 24;
   private enhanceAuraRing: THREE.Mesh;
   private buffAuraRing: THREE.Mesh;
   private shieldSphere: THREE.Mesh;
   private aimArrow: THREE.Mesh;
+  private mountTrailTimerMs = 0;
 
   private buffs = new Map<PlayerBuffType, ActivePlayerBuff>();
   private shieldPool = 0;
@@ -244,9 +248,29 @@ export class Player3D {
       this.state.gearRolls,
       this.guildHpBonusPct,
     );
+    const petBonus = getPetBonuses(this.state.equippedPetId);
+    if (petBonus.maxHpFlat) {
+      this.derived.maxHp += petBonus.maxHpFlat;
+    }
     this.state.hp = Math.min(this.state.hp, this.derived.maxHp);
     this.state.mp = Math.min(this.state.mp, this.derived.maxMp);
     return this.derived;
+  }
+
+  setMounted(mounted: boolean): boolean {
+    const next: MountId | null = mounted ? (this.state.equippedMountId ?? null) : null;
+    if (this.activeMountId === next) return false;
+    this.activeMountId = next;
+    this.model.setActiveMount(next);
+    return true;
+  }
+
+  dismount(): boolean {
+    return this.setMounted(false);
+  }
+
+  isMounted(): boolean {
+    return this.activeMountId !== null;
   }
 
   applyLifesteal(damageDealt: number, extraPct = 0): number {
@@ -308,6 +332,8 @@ export class Player3D {
     const hb = this.getBuffLevel('holyBlessing');
     if (hb > 0) mult += 0.18 + hb * 0.05;
     mult += this.getBerserkerRageRatio();
+    const petBonus = getPetBonuses(this.state.equippedPetId);
+    if (petBonus.attackPct) mult += petBonus.attackPct / 100;
     return Math.round(this.derived.physicalAttack * mult);
   }
 
@@ -315,6 +341,8 @@ export class Player3D {
     let mult = 1;
     const hb = this.getBuffLevel('holyBlessing');
     if (hb > 0) mult += 0.18 + hb * 0.05;
+    const petBonus = getPetBonuses(this.state.equippedPetId);
+    if (petBonus.attackPct) mult += petBonus.attackPct / 100;
     return Math.round(this.derived.magicAttack * mult);
   }
 
@@ -336,14 +364,27 @@ export class Player3D {
 
   getEffectiveCritChance(): number {
     const bonus = this.state.advancedClassId === 'sharpshooter' ? 0.12 : 0;
-    return Math.min(0.85, this.derived.critChance + bonus);
+    const petCrit = (getPetBonuses(this.state.equippedPetId).critChancePct ?? 0) / 100;
+    return Math.min(0.85, this.derived.critChance + bonus + petCrit);
   }
 
   getEffectiveCritDamageBonus(): number {
+    const petCritDmg = (getPetBonuses(this.state.equippedPetId).critDamagePct ?? 0) / 100;
     return (
       this.derived.affixTotals.critDamageBonus +
-      (this.state.advancedClassId === 'shadow_assassin' ? 0.35 : 0)
+      (this.state.advancedClassId === 'shadow_assassin' ? 0.35 : 0) +
+      petCritDmg
     );
+  }
+
+  getPetBossDamageMultiplier(): number {
+    const pct = getPetBonuses(this.state.equippedPetId).bossDamagePct ?? 0;
+    return 1 + pct / 100;
+  }
+
+  getPetCooldownMultiplier(): number {
+    const pct = getPetBonuses(this.state.equippedPetId).cooldownReducePct ?? 0;
+    return Math.max(0.7, 1 - pct / 100);
   }
 
   getEffectiveAttackIntervalMs(): number {
@@ -362,10 +403,13 @@ export class Player3D {
   getEffectiveMoveSpeed(): number {
     let mult = 1;
     if (this.state.advancedClassId === 'storm_ranger') mult += 0.15;
+    const petMove = (getPetBonuses(this.state.equippedPetId).moveSpeedPct ?? 0) / 100;
+    mult += petMove;
     if (this.hasBuff('stealth')) mult += 0.28;
     if (this.hasBuff('bladeDance')) mult += 0.18;
     if (this.hasBuff('critHaste')) mult += 0.2;
     if (this.hasBuff('chilled')) mult *= 0.65;
+    mult *= getMountSpeedMultiplier(this.activeMountId);
     return Math.round(this.derived.moveSpeed * mult);
   }
 
@@ -549,9 +593,29 @@ export class Player3D {
       }
 
       if (this.state.mp < this.derived.maxMp) {
+        const petMpMult = 1 + (getPetBonuses(this.state.equippedPetId).mpRegenPct ?? 0) / 100;
         this.state.mp = Math.min(
           this.derived.maxMp,
-          this.state.mp + this.derived.mpRegenPerSec * sec * safeBonus * mpBlessingMult,
+          this.state.mp + this.derived.mpRegenPerSec * sec * safeBonus * mpBlessingMult * petMpMult,
+        );
+      }
+    }
+
+    // 騎乘坐騎奔跑時產生足跡／冰晶／星光／烈焰尾焰粒子
+    if (this.activeMountId && this.isMoving) {
+      this.mountTrailTimerMs += deltaMs;
+      if (this.mountTrailTimerMs >= 135) {
+        this.mountTrailTimerMs = 0;
+        const mCfg = MOUNT_CONFIGS[this.activeMountId];
+        const backX = this.x - Math.cos(this.facingAngle) * 28;
+        const backY = this.y - Math.sin(this.facingAngle) * 28;
+        this.vfx.spawnBurstParticles(
+          backX,
+          backY,
+          mCfg.trailHex,
+          mCfg.isFlying ? 4 : 2,
+          mCfg.isFlying ? 48 : 30,
+          mCfg.isFlying ? 0.95 : 0.25,
         );
       }
     }
@@ -589,6 +653,9 @@ export class Player3D {
     if (this.invulnTimerMs > 0 || isInsideSafeZone(this.x, this.y, this.state.mapId)) {
       return { tookDamage: false, died: false, damage: 0 };
     }
+
+    // 受擊進戰自動下馬
+    this.dismount();
 
     if (Math.random() < this.getEffectiveEvasion()) {
       this.invulnTimerMs = 260;
@@ -811,10 +878,7 @@ export class Player3D {
   }
 
   private playLevelUpEffect(): void {
-    this.vfx.spawnHolyPillar(this.x, this.y, 48, 0xfacc15, 700);
-    this.vfx.spawnRingWave(this.x, this.y, 110, 0xfacc15, 450);
-    this.vfx.spawnBurstParticles(this.x, this.y, 0xfacc15, 22, 130, 1.3);
-    this.vfx.spawnFloatingText(this.x, this.y, `LEVEL UP! Lv.${this.state.level}`, '#fde047', 22, 3.2);
+    this.vfx.playLevelUpEffect(this.x, this.y, this.state.level, true);
   }
 
   allocateStat(stat: StatKey): boolean {

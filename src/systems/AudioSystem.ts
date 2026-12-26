@@ -13,6 +13,7 @@ export type SfxKind =
   | 'mine'
   | 'craft'
   | 'levelUp'
+  | 'levelUpRemote'
   | 'bossWarn'
   | 'portal'
   | 'dropLegendary'
@@ -176,10 +177,20 @@ export class AudioSystem {
         this.playTone(880, 0.2, 'sine', 0.09, 660, 0.1);
         break;
       case 'levelUp':
-        this.playTone(523.25, 0.13, 'triangle', 0.1, undefined, 0);
-        this.playTone(659.25, 0.13, 'triangle', 0.1, undefined, 0.1);
-        this.playTone(783.99, 0.13, 'triangle', 0.1, undefined, 0.2);
-        this.playTone(1046.5, 0.35, 'triangle', 0.12, undefined, 0.3);
+        // 壯闊聖光大調琶音＋高音鐘聲餘韻
+        this.playTone(261.63, 0.55, 'triangle', 0.08, undefined, 0);
+        this.playTone(523.25, 0.18, 'triangle', 0.11, undefined, 0);
+        this.playTone(659.25, 0.18, 'triangle', 0.11, undefined, 0.08);
+        this.playTone(783.99, 0.2, 'triangle', 0.12, undefined, 0.16);
+        this.playTone(1046.5, 0.42, 'sine', 0.13, undefined, 0.24);
+        this.playTone(1318.5, 0.48, 'sine', 0.1, undefined, 0.3);
+        this.playTone(1567.98, 0.65, 'sine', 0.09, 1567.98, 0.36);
+        break;
+      case 'levelUpRemote':
+        // 同圖朋友升級：柔和低音量聖光鐘聲提示
+        this.playTone(659.25, 0.16, 'sine', 0.045, undefined, 0);
+        this.playTone(1046.5, 0.28, 'sine', 0.05, undefined, 0.09);
+        this.playTone(1318.5, 0.36, 'sine', 0.04, undefined, 0.18);
         break;
       case 'bossWarn':
         this.playTone(165, 0.25, 'sawtooth', 0.11, 110, 0);

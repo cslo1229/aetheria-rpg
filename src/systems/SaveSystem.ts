@@ -9,6 +9,7 @@ import {
 } from '../config/gameConfig';
 import { GEAR_CONFIGS, isValidAffixType, isValidEquipQuality } from '../config/gear';
 import { isValidMapId, MAP_CONFIGS, PLAYER_SPAWN } from '../config/mapConfig';
+import { isValidMountId, isValidPetId } from '../config/petsAndMounts';
 import { QUEST_LIST } from '../config/quests';
 import { getSkillsForClass, SKILL_MAP } from '../config/skills';
 import { WEAPON_CONFIGS } from '../config/weapons';
@@ -20,8 +21,10 @@ import {
   GearSlot,
   Gender,
   MapId,
+  MountId,
   OwnedGearRoll,
   OwnedWeapon,
+  PetId,
   QuestProgress,
   SaveData,
   SaveSlotStore,
@@ -182,6 +185,10 @@ export class SaveSystem {
       highestTowerFloor: 0,
       trialBestStars: {},
       advancedClassId: null,
+      unlockedPets: [],
+      equippedPetId: null,
+      unlockedMounts: [],
+      equippedMountId: null,
       savedAt: new Date().toISOString(),
     };
   }
@@ -424,6 +431,23 @@ export class SaveSystem {
       advancedClassId: isAdvancedClassForBase(normalizedClassId, parsed.advancedClassId)
         ? parsed.advancedClassId
         : null,
+      ...(() => {
+        const unlockedPets: PetId[] = Array.isArray(parsed.unlockedPets)
+          ? Array.from(new Set(parsed.unlockedPets.filter((id): id is PetId => isValidPetId(id))))
+          : [];
+        const equippedPetId: PetId | null =
+          isValidPetId(parsed.equippedPetId) && unlockedPets.includes(parsed.equippedPetId)
+            ? parsed.equippedPetId
+            : null;
+        const unlockedMounts: MountId[] = Array.isArray(parsed.unlockedMounts)
+          ? Array.from(new Set(parsed.unlockedMounts.filter((id): id is MountId => isValidMountId(id))))
+          : [];
+        const equippedMountId: MountId | null =
+          isValidMountId(parsed.equippedMountId) && unlockedMounts.includes(parsed.equippedMountId)
+            ? parsed.equippedMountId
+            : null;
+        return { unlockedPets, equippedPetId, unlockedMounts, equippedMountId };
+      })(),
       ...(bestBossClearMs !== undefined ? { bestBossClearMs } : {}),
       ...(typeof parsed.guildId === 'string' && parsed.guildId.length > 0
         ? { guildId: parsed.guildId }

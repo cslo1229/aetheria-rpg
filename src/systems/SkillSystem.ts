@@ -591,6 +591,7 @@ export class SkillSystem {
     }
 
     let cdrMult = Math.max(0.55, 1 - Math.min(0.45, ctx.player.derived.affixTotals.cdrPct));
+    cdrMult *= ctx.player.getPetCooldownMultiplier();
     if (adv === 'shadow_assassin' && skillId === 'thief_t3') {
       cdrMult *= 0.5;
     }
@@ -644,7 +645,9 @@ export class SkillSystem {
     }
 
     const ultCdScale = Math.max(0.75, 1 - (ultLv - 1) * 0.05);
-    const cdrMult = Math.max(0.55, 1 - Math.min(0.45, ctx.player.derived.affixTotals.cdrPct));
+    const cdrMult =
+      Math.max(0.55, 1 - Math.min(0.45, ctx.player.derived.affixTotals.cdrPct)) *
+      ctx.player.getPetCooldownMultiplier();
     this.cooldowns.set(cdKey, Math.max(3000, Math.round(cfg.ultimateCooldownMs * ultCdScale * cdrMult)));
     ctx.player.aimAt(ctx.aimAngle, ctx.cameraYaw);
     ctx.player.triggerWeaponSwing();

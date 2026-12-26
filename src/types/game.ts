@@ -368,6 +368,72 @@ export interface InventoryData {
   weapons: OwnedWeapon[];
 }
 
+export type PetId =
+  | 'sprout_slime'
+  | 'forest_sprite'
+  | 'frost_wolf_cub'
+  | 'golden_mimic'
+  | 'mini_frost_dragon'
+  | 'abyss_mini_dragon';
+
+export type MountId =
+  | 'brown_warhorse'
+  | 'frost_wolf_king'
+  | 'starlight_unicorn'
+  | 'abyss_flame_dragon';
+
+export interface PetBonusStats {
+  maxHpFlat?: number;
+  mpRegenPct?: number;
+  expPct?: number;
+  moveSpeedPct?: number;
+  critChancePct?: number;
+  goldPct?: number;
+  dropRatePct?: number;
+  attackPct?: number;
+  cooldownReducePct?: number;
+  critDamagePct?: number;
+  bossDamagePct?: number;
+}
+
+export interface PetConfig {
+  id: PetId;
+  name: string;
+  quality: EquipQuality;
+  icon: string;
+  accentColor: string;
+  primaryHex: number;
+  secondaryHex: number;
+  sourceLabel: string;
+  shopPrice?: number;
+  summary: string;
+  bonuses: PetBonusStats;
+  hasFireEmbers?: boolean;
+  duplicateReward: {
+    gold: number;
+    itemId: ItemId;
+    itemQty: number;
+  };
+}
+
+export interface MountConfig {
+  id: MountId;
+  name: string;
+  quality: EquipQuality;
+  icon: string;
+  accentColor: string;
+  primaryHex: number;
+  secondaryHex: number;
+  trailHex: number;
+  speedBonusPct: number;
+  riderOffsetY: number;
+  isFlying: boolean;
+  shopPrice: number;
+  unlockTrialId?: string;
+  sourceLabel: string;
+  summary: string;
+}
+
 export interface SaveData {
   version: number;
   slotId: SlotId;
@@ -400,6 +466,10 @@ export interface SaveData {
   bestBossClearMs?: number;
   trialBestStars?: Record<string, number>;
   advancedClassId?: AdvancedClassId | null;
+  unlockedPets?: PetId[];
+  equippedPetId?: PetId | null;
+  unlockedMounts?: MountId[];
+  equippedMountId?: MountId | null;
   guildId?: string | null;
   guildTag?: string | null;
   guildColor?: string | null;
@@ -617,6 +687,11 @@ export interface HudSnapshot {
   nearbyPrompt: string | null;
   miningProgress: number | null;
   autoBattle: AutoBattleSnapshot;
+  unlockedPets: PetId[];
+  equippedPetId: PetId | null;
+  unlockedMounts: MountId[];
+  equippedMountId: MountId | null;
+  isMounted: boolean;
 }
 
 export interface AutoBattleSettings {
@@ -665,6 +740,8 @@ export interface NetworkPlayerState {
   guildTag?: string | null;
   guildColor?: string | null;
   equippedGear: Record<GearSlot, GearId | null>;
+  equippedPetId?: PetId | null;
+  activeMountId?: MountId | null;
   updatedAt: number;
 }
 
@@ -729,6 +806,8 @@ export interface NetworkVfxEvent {
   color: number;
   targetX?: number;
   targetY?: number;
+  playerName?: string;
+  newLevel?: number;
   timestamp: number;
 }
 

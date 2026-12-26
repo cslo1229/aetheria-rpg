@@ -1,6 +1,7 @@
 export const GAME_EVENTS = {
   HUD_UPDATE: 'hud:update',
   TOAST: 'ui:toast',
+  LEVEL_UP_BANNER: 'ui:level_up_banner',
   AUTO_SAVED: 'ui:auto_saved',
   OPEN_BLACKSMITH: 'ui:open_blacksmith',
   OPEN_SHOP: 'ui:open_shop',
@@ -63,6 +64,11 @@ export const GAME_EVENTS = {
   ACTION_IMPORT_CURRENT_SLOT: 'action:import_current_slot',
   ACTION_TOGGLE_AUTO_BATTLE: 'action:toggle_auto_battle',
   ACTION_UPDATE_AUTO_BATTLE_SETTINGS: 'action:update_auto_battle_settings',
+  ACTION_BUY_PET: 'action:buy_pet',
+  ACTION_EQUIP_PET: 'action:equip_pet',
+  ACTION_BUY_MOUNT: 'action:buy_mount',
+  ACTION_EQUIP_MOUNT: 'action:equip_mount',
+  ACTION_TOGGLE_MOUNT: 'action:toggle_mount',
 
   ACTION_PARTY_CREATE: 'action:party_create',
   ACTION_PARTY_JOIN_CODE: 'action:party_join_code',

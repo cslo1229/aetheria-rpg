@@ -59,6 +59,7 @@ export class HudOverlay {
 
   private autoBattleBtn!: HTMLButtonElement;
   private autoBattleGearBtn!: HTMLButtonElement;
+  private mountToggleBtn!: HTMLButtonElement;
   private autoBattleStatsEl!: HTMLDivElement;
   private autoBattlePopoverEl!: HTMLDivElement;
   private abOptSkills!: HTMLInputElement;
@@ -97,6 +98,8 @@ export class HudOverlay {
   private miningTitle!: HTMLDivElement;
   private miningFill!: HTMLDivElement;
   private toastEl!: HTMLDivElement;
+  private levelUpBannerEl!: HTMLDivElement;
+  private levelUpBannerTimer = 0;
 
   private desktopBar!: HTMLDivElement;
   private desktopSlots: Array<{
@@ -264,6 +267,14 @@ export class HudOverlay {
           >
             ⚙
           </button>
+          <button
+            type="button"
+            class="autobattle-btn mount-toggle-btn"
+            id="btn-mount-toggle"
+            data-tooltip="上馬／下馬（跑圖移速加成，戰鬥或進副本自動下馬）｜快捷鍵 V"
+          >
+            🐎 坐騎
+          </button>
         </div>
         <div class="autobattle-stats-bar" id="autobattle-stats" style="display:none">
           掛機 00:00｜擊殺 0｜+0 EXP｜+0G
@@ -415,6 +426,7 @@ export class HudOverlay {
       </div>
 
       <div class="toast-banner" id="hud-toast"></div>
+      <div class="levelup-banner" id="hud-levelup-banner" aria-live="polite"></div>
       <div class="hud-parchment-tooltip" id="hud-tooltip" style="display:none"></div>
 
       <div class="desktop-hotbar" id="desktop-hotbar">
@@ -539,6 +551,10 @@ export class HudOverlay {
     this.autoBattleBtn.addEventListener('click', () => {
       EventBus.emit(GAME_EVENTS.ACTION_TOGGLE_AUTO_BATTLE);
     });
+    this.mountToggleBtn = this.container.querySelector('#btn-mount-toggle') as HTMLButtonElement;
+    this.mountToggleBtn.addEventListener('click', () => {
+      EventBus.emit(GAME_EVENTS.ACTION_TOGGLE_MOUNT);
+    });
     this.autoBattleGearBtn.addEventListener('click', () => {
       const open = this.autoBattlePopoverEl.style.display === 'none';
       this.autoBattlePopoverEl.style.display = open ? 'flex' : 'none';
@@ -591,6 +607,7 @@ export class HudOverlay {
     this.miningTitle = this.container.querySelector('#hud-mining-title') as HTMLDivElement;
     this.miningFill = this.container.querySelector('#hud-mining-fill') as HTMLDivElement;
     this.toastEl = this.container.querySelector('#hud-toast') as HTMLDivElement;
+    this.levelUpBannerEl = this.container.querySelector('#hud-levelup-banner') as HTMLDivElement;
 
     this.desktopBar = this.container.querySelector('#desktop-hotbar') as HTMLDivElement;
     this.desktopHpLabel = this.container.querySelector('#desk-hp-label') as HTMLDivElement;
@@ -903,6 +920,14 @@ export class HudOverlay {
       const { text, color } = payload as { text: string; color?: string };
       this.showToast(text, color);
     });
+    EventBus.on(GAME_EVENTS.LEVEL_UP_BANNER, (payload: unknown) => {
+      const { level, crossedLv30, gainedLevels } = payload as {
+        level: number;
+        crossedLv30?: boolean;
+        gainedLevels?: number;
+      };
+      this.showLevelUpBanner(level, Boolean(crossedLv30), gainedLevels ?? 1);
+    });
     EventBus.on(GAME_EVENTS.AUTO_SAVED, () => {
       this.autoSaveEl.classList.add('visible');
       window.clearTimeout(this.autoSaveTimer);
@@ -924,6 +949,27 @@ export class HudOverlay {
         desk.classList.add('mp-flash');
       }
     });
+  }
+
+  private showLevelUpBanner(level: number, crossedLv30: boolean, gainedLevels = 1): void {
+    const safeLevels = Math.max(1, Math.floor(gainedLevels));
+    const statPts = safeLevels * 5;
+    const spPts = safeLevels;
+    const promoHtml = crossedLv30
+      ? `<div class="levelup-banner-promo">✨ 已達 30 級！可回晨光鎮找「轉職導師 瑟蘭」進行二轉！</div>`
+      : '';
+    this.levelUpBannerEl.innerHTML = `
+      <div class="levelup-banner-title">★ LEVEL UP! Lv.${level} ★</div>
+      <div class="levelup-banner-sub">獲得 +${statPts} 屬性點 (C) ｜ +${spPts} 技能點 SP (K)</div>
+      ${promoHtml}
+    `;
+    this.levelUpBannerEl.classList.remove('show');
+    void this.levelUpBannerEl.offsetWidth;
+    this.levelUpBannerEl.classList.add('show');
+    window.clearTimeout(this.levelUpBannerTimer);
+    this.levelUpBannerTimer = window.setTimeout(() => {
+      this.levelUpBannerEl.classList.remove('show');
+    }, crossedLv30 ? 3600 : 2500);
   }
 
   private showToast(text: string, color = '#fff6d1'): void {
@@ -1171,6 +1217,10 @@ export class HudOverlay {
       this.abOptMp.value = `${ab.settings.mpThresholdPct}`;
       this.abMpValEl.textContent = `${ab.settings.mpThresholdPct}`;
     }
+
+    // 坐騎按鈕狀態同步
+    this.mountToggleBtn.classList.toggle('active', s.isMounted);
+    this.mountToggleBtn.textContent = s.isMounted ? '🐎 騎乘中' : '🐎 坐騎';
 
     // 右上角公會徽章（會長／副會長顯示待審核人數；其餘成員不干擾）
     if (s.guild && (s.guild.myRole === 'leader' || s.guild.myRole === 'officer') && s.guild.pendingCount > 0) {

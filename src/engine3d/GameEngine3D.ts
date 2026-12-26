@@ -30,6 +30,12 @@ import { ITEM_CONFIGS } from '../config/items';
 import { isInsideSafeZone, MAP_CONFIGS, TOWER_ARENA_CENTER } from '../config/mapConfig';
 import { MONSTER_CONFIGS } from '../config/monsters';
 import {
+  getItemDisplayNameForPetReward,
+  getPetBonuses,
+  MOUNT_CONFIGS,
+  PET_CONFIGS,
+} from '../config/petsAndMounts';
+import {
   computeTrialStars,
   rollTrialEquipmentReward,
   TRIAL_STAGE_MAP,
@@ -42,6 +48,7 @@ import {
 import { LootDrop3D } from '../entities/LootDrop3D';
 import { Monster3D } from '../entities/Monster3D';
 import { Npc3D } from '../entities/Npc3D';
+import { Pet3D } from '../entities/Pet3D';
 import { Player3D } from '../entities/Player3D';
 import { Portal3D } from '../entities/Portal3D';
 import { Projectile3D, ProjectileHitRequest } from '../entities/Projectile3D';
@@ -77,6 +84,7 @@ import {
   MapId,
   MarketAttachment,
   MonsterId,
+  MountId,
   NetworkDamageEvent,
   NetworkKillEvent,
   NetworkPlayerState,
@@ -84,6 +92,7 @@ import {
   NetworkVfxEvent,
   OreItemId,
   PartyTowerSession,
+  PetId,
   ReforgeProposal,
   SaveData,
   StatKey,
@@ -108,6 +117,7 @@ export interface ProjectedWorldEntities {
   monsters: Monster3D[];
   ores: ResourceNode3D[];
   player: Player3D | null;
+  localPet?: Pet3D | null;
   remotePlayers: RemotePlayer3D[];
 }
 
@@ -129,6 +139,7 @@ export class GameEngine3D {
   public readonly partySystem: PartySystem;
 
   private player: Player3D | null = null;
+  private localPet: Pet3D | null = null;
   private currentMapId: MapId = 'dawn_town';
   private npcs: Npc3D[] = [];
   private portals: Portal3D[] = [];
@@ -490,6 +501,7 @@ export class GameEngine3D {
       this.player.y * WORLD_SCALE,
     );
 
+    this.syncLocalPet();
     this.joinCurrentMapRoom();
     this.emitHudSnapshot();
   }
@@ -529,6 +541,7 @@ export class GameEngine3D {
     this.player.stopMovement();
     this.player.setPosition(destX, destY);
     this.player.model.syncTransform(this.player.x, this.player.y, this.player.facingAngle, 16);
+    this.localPet?.teleportNear(this.player.x, this.player.y);
 
     this.currentZone = isInsideSafeZone(this.player.x, this.player.y, targetMapId) ? 'town' : 'wilderness';
     this.audio.setMap(targetMapId);
@@ -632,6 +645,10 @@ export class GameEngine3D {
 
   private unloadAllMapEntities(includePlayer: boolean): void {
     if (includePlayer && this.player) {
+      if (this.localPet) {
+        this.localPet.dispose();
+        this.localPet = null;
+      }
       this.player.dispose();
       this.player = null;
     }
@@ -653,6 +670,110 @@ export class GameEngine3D {
     this.nearbyNode = null;
     this.clearClickActions(true);
     this.setCanvasCursor('default');
+  }
+
+  private syncLocalPet(): void {
+    if (!this.player) {
+      if (this.localPet) {
+        this.localPet.dispose();
+        this.localPet = null;
+      }
+      return;
+    }
+    const desiredId = this.player.state.equippedPetId ?? null;
+    if (this.localPet && this.localPet.petId === desiredId) {
+      this.localPet.teleportNear(this.player.x, this.player.y);
+      return;
+    }
+    if (this.localPet) {
+      this.localPet.dispose();
+      this.localPet = null;
+    }
+    if (desiredId) {
+      this.localPet = new Pet3D(this.scene, desiredId, this.player.x - 46, this.player.y + 32);
+    }
+  }
+
+  private toggleLocalMount(forceState?: boolean): void {
+    if (!this.player) return;
+    const targetMounted = forceState !== undefined ? forceState : !this.player.isMounted();
+    if (targetMounted) {
+      if (this.towerRun.active || this.trialRun.active || this.currentMapId === 'endless_tower') {
+        this.emitToast('試煉擂台與無盡魔塔內無法騎乘坐騎！', '#fca5a5');
+        return;
+      }
+      if (!this.player.state.equippedMountId) {
+        const unlocked = this.player.state.unlockedMounts ?? [];
+        if (unlocked.length > 0) {
+          this.player.state.equippedMountId = unlocked[0];
+        } else {
+          this.emitToast('尚未擁有坐騎！請至晨光鎮雜貨商「瑪莎」購買或通關試煉解鎖。', '#fde047');
+          return;
+        }
+      }
+      if (this.player.setMounted(true)) {
+        const mCfg = MOUNT_CONFIGS[this.player.state.equippedMountId!];
+        this.audio.playSfx('coin');
+        this.vfx.spawnRingWave(this.player.x, this.player.y, 70, mCfg.trailHex, 320);
+        this.emitToast(`${mCfg.icon} 已騎乘「${mCfg.name}」（移速 +${mCfg.speedBonusPct}%）`, '#fde047');
+      }
+    } else if (this.player.dismount()) {
+      this.emitToast('已下馬。', '#cbd5e1');
+    }
+    if (this.multiplayer.isOnline()) {
+      const localNet = this.buildLocalNetworkState();
+      if (localNet) this.multiplayer.syncLocalPlayer(localNet, Date.now(), true);
+    }
+    this.emitHudSnapshot();
+  }
+
+  private grantPetUnlockOrDuplicate(petId: PetId): void {
+    if (!this.player) return;
+    const cfg = PET_CONFIGS[petId];
+    if (!cfg) return;
+    if (!this.player.state.unlockedPets) this.player.state.unlockedPets = [];
+    if (this.player.state.unlockedPets.includes(petId)) {
+      const rw = cfg.duplicateReward;
+      this.player.addGold(rw.gold);
+      this.player.addItem(rw.itemId, rw.itemQty);
+      const oreName = getItemDisplayNameForPetReward(rw.itemId);
+      this.emitToast(
+        `${cfg.icon} 重複掉落「${cfg.name}」寵物蛋，自動轉化為 +${rw.gold}G 與 ${oreName} ×${rw.itemQty}！`,
+        '#fde047',
+      );
+      return;
+    }
+    this.player.state.unlockedPets.push(petId);
+    if (!this.player.state.equippedPetId) {
+      this.player.state.equippedPetId = petId;
+      this.player.recalculateDerivedStats();
+      this.syncLocalPet();
+    }
+    this.audio.playSfx('dropMythic');
+    this.vfx.spawnHolyPillar(this.player.x, this.player.y, 70, cfg.primaryHex, 850);
+    this.emitToast(
+      `🎉 獲得新寵物【${cfg.name}】（${cfg.summary}）！可於角色面板 (C) 切換出戰！`,
+      cfg.accentColor,
+    );
+    this.saveProgressSilent(true);
+  }
+
+  private grantMountUnlock(mountId: MountId): void {
+    if (!this.player) return;
+    const cfg = MOUNT_CONFIGS[mountId];
+    if (!cfg) return;
+    if (!this.player.state.unlockedMounts) this.player.state.unlockedMounts = [];
+    if (this.player.state.unlockedMounts.includes(mountId)) return;
+    this.player.state.unlockedMounts.push(mountId);
+    if (!this.player.state.equippedMountId) {
+      this.player.state.equippedMountId = mountId;
+    }
+    this.audio.playSfx('dropMythic');
+    this.emitToast(
+      `🎉 解鎖新坐騎【${cfg.name}】（跑圖移速 +${cfg.speedBonusPct}%）！按 V 即可騎乘！`,
+      cfg.accentColor,
+    );
+    this.saveProgressSilent(true);
   }
 
   private clearClickActions(clearLock = true): void {
@@ -877,6 +998,10 @@ export class GameEngine3D {
         this.toggleAutoBattle();
         return;
       }
+      if (code === 'KeyV') {
+        this.toggleLocalMount();
+        return;
+      }
       if (code === 'KeyJ') this.performBasicAttack(this.getAutoAimAngle());
       else if (code === 'KeyR') this.castUltimate(this.getAutoAimAngle());
       else if (code === 'Digit1') this.castSkillSlot(0, this.getAutoAimAngle());
@@ -1096,10 +1221,10 @@ export class GameEngine3D {
 
     EventBus.on(GAME_EVENTS.ACTION_DEBUG_LEVEL_UP, () => {
       if (!ENABLE_DEBUG_TOOLS || !this.player) return;
+      const prevLevel = this.player.state.level;
       this.player.debugGrantLevels(5);
       this.player.addGold(300);
-      this.audio.playSfx('levelUp');
-      this.saveProgressSilent();
+      this.onLocalPlayerLeveledUp(prevLevel, { saveImmediate: true });
       this.emitToast(
         `[DEV] 已提升至 Lv.${this.player.state.level}（+25 屬性點 / +5 SP / +300G / 補給紅藍水）`,
         '#e879f9',
@@ -1232,6 +1357,80 @@ export class GameEngine3D {
       this.emitHudSnapshot();
     });
 
+    EventBus.on(GAME_EVENTS.ACTION_BUY_PET, (payload: unknown) => {
+      if (!this.player) return;
+      const { petId } = payload as { petId: PetId };
+      const res = ShopSystem.buyPet(this.player.state, petId);
+      if (res.ok) {
+        this.player.recalculateDerivedStats();
+        this.syncLocalPet();
+        this.audio.playSfx('dropMythic');
+        this.vfx.spawnRingWave(this.player.x, this.player.y, 75, 0x4ade80, 360);
+        if (this.multiplayer.isOnline()) {
+          const localNet = this.buildLocalNetworkState();
+          if (localNet) this.multiplayer.syncLocalPlayer(localNet, Date.now(), true);
+        }
+        this.saveProgressSilent(true);
+      }
+      this.emitToast(res.message, res.ok ? '#4ade80' : '#fca5a5');
+      this.emitHudSnapshot();
+    });
+
+    EventBus.on(GAME_EVENTS.ACTION_EQUIP_PET, (payload: unknown) => {
+      if (!this.player) return;
+      const { petId } = payload as { petId: PetId | null };
+      const res = ShopSystem.equipPet(this.player.state, petId);
+      if (res.ok) {
+        this.player.recalculateDerivedStats();
+        this.syncLocalPet();
+        this.audio.playSfx('coin');
+        if (this.multiplayer.isOnline()) {
+          const localNet = this.buildLocalNetworkState();
+          if (localNet) this.multiplayer.syncLocalPlayer(localNet, Date.now(), true);
+        }
+        this.saveProgressSilent(true);
+      }
+      this.emitToast(res.message, res.ok ? '#4ade80' : '#fca5a5');
+      this.emitHudSnapshot();
+    });
+
+    EventBus.on(GAME_EVENTS.ACTION_BUY_MOUNT, (payload: unknown) => {
+      if (!this.player) return;
+      const { mountId } = payload as { mountId: MountId };
+      const res = ShopSystem.buyMount(this.player.state, mountId);
+      if (res.ok) {
+        this.audio.playSfx('dropMythic');
+        this.vfx.spawnRingWave(this.player.x, this.player.y, 85, 0xfacc15, 380);
+        this.saveProgressSilent(true);
+      }
+      this.emitToast(res.message, res.ok ? '#fde047' : '#fca5a5');
+      this.emitHudSnapshot();
+    });
+
+    EventBus.on(GAME_EVENTS.ACTION_EQUIP_MOUNT, (payload: unknown) => {
+      if (!this.player) return;
+      const { mountId } = payload as { mountId: MountId | null };
+      const wasMounted = this.player.isMounted();
+      const res = ShopSystem.equipMount(this.player.state, mountId);
+      if (res.ok) {
+        if (wasMounted) {
+          this.player.setMounted(Boolean(mountId));
+        }
+        this.audio.playSfx('coin');
+        if (this.multiplayer.isOnline()) {
+          const localNet = this.buildLocalNetworkState();
+          if (localNet) this.multiplayer.syncLocalPlayer(localNet, Date.now(), true);
+        }
+        this.saveProgressSilent(true);
+      }
+      this.emitToast(res.message, res.ok ? '#fde047' : '#fca5a5');
+      this.emitHudSnapshot();
+    });
+
+    EventBus.on(GAME_EVENTS.ACTION_TOGGLE_MOUNT, () => {
+      this.toggleLocalMount();
+    });
+
     EventBus.on(GAME_EVENTS.ACTION_EQUIP_GEAR, (payload: unknown) => {
       if (!this.player) return;
       const { gearId } = payload as { gearId: GearId };
@@ -1252,15 +1451,20 @@ export class GameEngine3D {
       const res = QuestSystem.claimQuest(this.player.state, questId);
       if (res.ok) {
         this.player.addGold(res.rewardGold);
+        const prevLevel = this.player.state.level;
         const leveled = this.player.addExp(res.rewardExp);
         if (res.rewardItems) {
           for (const [itemId, qty] of Object.entries(res.rewardItems)) {
             if (qty && qty > 0) this.player.addItem(itemId as ItemId, qty);
           }
         }
-        this.audio.playSfx(leveled ? 'levelUp' : 'coin');
+        if (leveled) {
+          this.onLocalPlayerLeveledUp(prevLevel, { saveImmediate: true });
+        } else {
+          this.audio.playSfx('coin');
+          this.saveProgressSilent(true);
+        }
         this.vfx.spawnRingWave(this.player.x, this.player.y, 95, 0xfacc15, 420);
-        this.saveProgressSilent(true);
       }
       this.emitToast(res.message, res.ok ? '#fde047' : '#fca5a5');
       this.emitHudSnapshot();
@@ -2222,6 +2426,8 @@ export class GameEngine3D {
       guildTag: gMeta.guildTag ?? '',
       guildColor: gMeta.guildColor ?? '',
       equippedGear: { ...this.player.state.equippedGear },
+      equippedPetId: this.player.state.equippedPetId ?? null,
+      activeMountId: this.player.activeMountId ?? null,
     };
   }
 
@@ -2358,10 +2564,11 @@ export class GameEngine3D {
     }
 
     const affixTotals = this.player?.derived.affixTotals;
+    const petBossBonus = (this.player ? this.player.getPetBossDamageMultiplier() - 1 : 0);
     const enrichedOptions = {
       ...payload.options,
       critDamageBonus: this.player?.getEffectiveCritDamageBonus() ?? affixTotals?.critDamageBonus ?? 0,
-      bossDamageBonus: affixTotals?.bossDamageBonus ?? 0,
+      bossDamageBonus: (affixTotals?.bossDamageBonus ?? 0) + petBossBonus,
     };
 
     if (
@@ -2585,10 +2792,68 @@ export class GameEngine3D {
     }
   }
 
-  /** 收到同圖其他玩家的技能／普攻／二轉奧義事件時，呼叫 VfxManager3D 播放對應高階 3D 特效 */
+  /** 本機玩家升級統一結算：播放升級音效、黃金橫幅、廣播全圖 3D 升級光柱並同步最新等級 */
+  private onLocalPlayerLeveledUp(
+    prevLevel: number,
+    opts?: { saveImmediate?: boolean },
+  ): void {
+    if (!this.player) return;
+    const newLevel = this.player.state.level;
+    const gainedLevels = Math.max(1, newLevel - prevLevel);
+    const crossedLv30 = prevLevel < 30 && newLevel >= 30;
+
+    this.audio.playSfx('levelUp');
+    EventBus.emit(GAME_EVENTS.LEVEL_UP_BANNER, {
+      level: newLevel,
+      crossedLv30,
+      gainedLevels,
+    });
+
+    if (this.multiplayer.isOnline()) {
+      this.multiplayer.broadcastVfxEvent({
+        skillId: 'level_up',
+        x: Math.round(this.player.x),
+        y: Math.round(this.player.y),
+        angle: 0,
+        color: 0xfde047,
+        playerName: this.player.state.characterName,
+        newLevel,
+      });
+      const localNet = this.buildLocalNetworkState();
+      if (localNet) {
+        this.multiplayer.syncLocalPlayer(localNet, Date.now(), true);
+      }
+    }
+
+    if (opts?.saveImmediate) {
+      this.saveProgressSilent(true);
+    }
+    this.syncCombatPowerLeaderboard();
+  }
+
+  /** 收到同圖其他玩家的技能／普攻／二轉奧義／升級事件時，呼叫 VfxManager3D 播放對應高階 3D 特效 */
   private playRemoteSkillVfx(evt: NetworkVfxEvent): void {
     if (!this.isPlaying) return;
     const remote = this.remotePlayersMap.get(evt.uid);
+
+    if (evt.skillId === 'level_up') {
+      const px = remote ? remote.x : evt.x;
+      const py = remote ? remote.y : evt.y;
+      const lv = Math.max(1, Math.floor(evt.newLevel ?? remote?.level ?? 2));
+      const who = evt.playerName?.trim() || remote?.name || '冒險者';
+      if (remote) {
+        remote.level = lv;
+      }
+      this.vfx.playLevelUpEffect(px, py, lv, false);
+      this.audio.playSfx('levelUpRemote');
+      this.multiplayer.pushLocalSystemMessage(
+        `✨ 恭喜【${who}】突破升至 Lv.${lv}！`,
+        this.currentMapId,
+        MAP_CONFIGS[this.currentMapId].shortName,
+      );
+      return;
+    }
+
     remote?.triggerAttackSwing();
 
     const { skillId, x, y, angle, color } = evt;
@@ -2733,6 +2998,7 @@ export class GameEngine3D {
 
   private castSkillSlot(slotIndex: number, aimAngle: number): boolean {
     if (!this.player) return false;
+    this.player.dismount();
     if (this.miningSystem.isMining()) this.miningSystem.cancel();
 
     const skillId = this.player.state.skillSlots[slotIndex];
@@ -2784,6 +3050,7 @@ export class GameEngine3D {
 
   private castUltimate(aimAngle: number): boolean {
     if (!this.player) return false;
+    this.player.dismount();
     if (this.miningSystem.isMining()) this.miningSystem.cancel();
 
     const res = this.skillSystem.castUltimate({
@@ -2828,6 +3095,7 @@ export class GameEngine3D {
 
   private performBasicAttack(angle: number): void {
     if (!this.player || this.player.basicAttackCooldownMs > 0) return;
+    this.player.dismount();
     if (this.miningSystem.isMining()) this.miningSystem.cancel();
 
     const forceCrit = this.player.consumeStealth();
@@ -2989,6 +3257,7 @@ export class GameEngine3D {
     const baseGold = Math.max(1, Math.round((14 + safeFloor * 9) * (isBoss ? 3.0 : 1)));
     const goldGain = Math.max(1, Math.round(baseGold * (1 + guildGoldPct / 100)));
     this.player.addGold(goldGain);
+    const prevLevel = this.player.state.level;
     const leveledUp = this.player.addExp(expGain);
     this.autoBattle.recordKill(expGain, goldGain);
     const bonusParts: string[] = [];
@@ -3004,12 +3273,7 @@ export class GameEngine3D {
       2.6,
     );
     if (leveledUp) {
-      this.audio.playSfx('levelUp');
-      this.emitToast(
-        `升級至 Lv.${this.player.state.level}！獲得 5 屬性點 (C) 與 1 技能點 SP (K)`,
-        '#fde047',
-      );
-      this.syncCombatPowerLeaderboard();
+      this.onLocalPlayerLeveledUp(prevLevel);
     }
   }
 
@@ -3061,14 +3325,11 @@ export class GameEngine3D {
         1,
         Math.round((stage ? stage.recommendedLevel * 12 : 120) * (monster.config.isBoss ? 2.8 : 1)),
       );
+      const prevLevel = this.player.state.level;
       const leveledUp = this.player.addExp(expGain);
       this.vfx.spawnFloatingText(monster.x, monster.y, `+${expGain} EXP`, '#fde68a', monster.config.isBoss ? 18 : 14, 2.5);
       if (leveledUp) {
-        this.audio.playSfx('levelUp');
-        this.emitToast(
-          `升級至 Lv.${this.player.state.level}！獲得 5 屬性點 (C) 與 1 技能點 SP (K)`,
-          '#fde047',
-        );
+        this.onLocalPlayerLeveledUp(prevLevel);
       }
       const anyAlive = this.monsters.some((m) => m.isAlive());
       if (!anyAlive && !this.trialRun.completed) {
@@ -3170,21 +3431,27 @@ export class GameEngine3D {
 
     const nearby = this.partySystem.getNearbyPartyInfo(this.currentMapId, this.player.x, this.player.y, 1000);
     const guildAura = GuildSystem.getCurrentAura();
+    const petBonus = getPetBonuses(this.player.state.equippedPetId);
     const partyPct = Number.isFinite(nearby?.expBonusPct) ? Math.max(0, nearby.expBonusPct) : 0;
     const guildExpPct = Number.isFinite(guildAura?.expBonusPct) ? Math.max(0, guildAura.expBonusPct) : 0;
     const guildGoldPct = Number.isFinite(guildAura?.goldBonusPct) ? Math.max(0, guildAura.goldBonusPct) : 0;
+    const petExpPct = petBonus.expPct ?? 0;
+    const petGoldPct = petBonus.goldPct ?? 0;
+    const dropRateMult = 1 + (petBonus.dropRatePct ?? 0) / 100;
     const baseExp = Number.isFinite(cfg.expReward) ? Math.max(1, cfg.expReward) : 10;
-    const totalExpPct = partyPct + guildExpPct;
+    const totalExpPct = partyPct + guildExpPct + petExpPct;
     const expGain = Math.max(1, Math.round(baseExp * (1 + totalExpPct / 100)));
     const baseGold = Math.max(1, randomBetween(cfg.goldMin ?? 1, cfg.goldMax ?? 5));
-    const goldGain = Math.max(1, Math.round(baseGold * (1 + guildGoldPct / 100)));
+    const goldGain = Math.max(1, Math.round(baseGold * (1 + (guildGoldPct + petGoldPct) / 100)));
     this.player.addGold(goldGain);
+    const prevLevel = this.player.state.level;
     const leveledUp = this.player.addExp(expGain);
     this.autoBattle.recordKill(expGain, goldGain);
 
     const bonusParts: string[] = [];
     if (partyPct > 0) bonusParts.push(`組隊+${partyPct}%`);
     if (guildExpPct > 0) bonusParts.push(`公會+${guildExpPct}%`);
+    if (petExpPct > 0) bonusParts.push(`寵物+${petExpPct}%`);
     const bonusTxt = bonusParts.length > 0 ? ` (${bonusParts.join('/')})` : '';
     this.vfx.spawnFloatingText(
       dropX,
@@ -3196,16 +3463,31 @@ export class GameEngine3D {
     );
 
     for (const drop of cfg.drops) {
-      if (Math.random() <= drop.chance) {
+      if (Math.random() <= Math.min(1, drop.chance * dropRateMult)) {
         const qty = randomBetween(drop.minQty, drop.maxQty);
         this.lootDrops.push(new LootDrop3D(this.scene, dropX, dropY, drop.itemId, qty));
       }
     }
 
+    // 野外／世界 Boss 寵物蛋機率掉落
+    if (monsterConfigId === 'boss_flame_dragon' && Math.random() < 0.25 * dropRateMult) {
+      this.grantPetUnlockOrDuplicate('abyss_mini_dragon');
+    } else if (monsterConfigId === 'boss_frost_dragon') {
+      if (Math.random() < 0.22 * dropRateMult) {
+        this.grantPetUnlockOrDuplicate('mini_frost_dragon');
+      } else if (Math.random() < 0.2 * dropRateMult) {
+        this.grantPetUnlockOrDuplicate('frost_wolf_cub');
+      }
+    } else if (this.currentMapId === 'frost_plains' && Math.random() < 0.045 * dropRateMult) {
+      this.grantPetUnlockOrDuplicate('frost_wolf_cub');
+    } else if (this.currentMapId === 'dawn_town' && Math.random() < 0.04 * dropRateMult) {
+      this.grantPetUnlockOrDuplicate('forest_sprite');
+    }
+
     // 魔王稀有史詩／傳說防具獨立 3D 光柱掉落（紫／金光柱）
     if (cfg.gearDrops) {
       for (const gd of cfg.gearDrops) {
-        if (Math.random() > gd.chance) continue;
+        if (Math.random() > Math.min(1, gd.chance * dropRateMult)) continue;
         const gCfg = GEAR_CONFIGS[gd.gearId];
         const rolledQuality = rollEquipQuality('boss');
         const rolledAffixes = rollAffixesForTier(gCfg.tier, rolledQuality);
@@ -3312,13 +3594,7 @@ export class GameEngine3D {
     }
 
     if (leveledUp) {
-      this.audio.playSfx('levelUp');
-      this.emitToast(
-        `升級至 Lv.${this.player.state.level}！獲得 5 屬性點 (C) 與 1 技能點 SP (K)`,
-        '#fde047',
-      );
-      this.saveProgressSilent(true);
-      this.syncCombatPowerLeaderboard();
+      this.onLocalPlayerLeveledUp(prevLevel, { saveImmediate: true });
     }
     this.emitHudSnapshot();
   }
@@ -3531,6 +3807,7 @@ export class GameEngine3D {
       floor = Math.max(1, Math.min(maxUnlocked, floor));
     }
 
+    this.player.dismount();
     this.miningSystem.cancel();
     this.skillSystem.reset();
     this.vfx.clear();
@@ -3753,6 +4030,16 @@ export class GameEngine3D {
       this.spawnTowerRewardLoot(floor, isBoss, dropX, dropY);
     }
 
+    // 魔塔 15 / 25 / 35 層以上額外機率掉落高階寵物蛋
+    const petDropBoost = 1 + (getPetBonuses(this.player.state.equippedPetId).dropRatePct ?? 0) / 100;
+    if (floor >= 35 && Math.random() < (isBoss ? 0.24 : 0.06) * petDropBoost) {
+      this.grantPetUnlockOrDuplicate('abyss_mini_dragon');
+    } else if (floor >= 25 && Math.random() < (isBoss ? 0.22 : 0.06) * petDropBoost) {
+      this.grantPetUnlockOrDuplicate('mini_frost_dragon');
+    } else if (floor >= 15 && Math.random() < (isBoss ? 0.2 : 0.06) * petDropBoost) {
+      this.grantPetUnlockOrDuplicate('golden_mimic');
+    }
+
     this.saveProgressSilent(true);
 
     if (floor >= 50) {
@@ -3964,6 +4251,7 @@ export class GameEngine3D {
     const stage = TRIAL_STAGE_MAP[trialId];
     if (!stage) return;
 
+    this.player.dismount();
     this.miningSystem.cancel();
     this.skillSystem.reset();
     this.vfx.clear();
@@ -4145,6 +4433,19 @@ export class GameEngine3D {
 
     this.audio.playSfx(isMythicReward ? 'dropMythic' : 'levelUp');
     this.vfx.spawnHolyPillar(this.player.x, this.player.y, 90, isMythicReward ? 0xef4444 : 0xfbbf24, 900);
+
+    // 試煉關卡專屬坐騎解鎖與寵物機率掉落
+    if (stage.id === 'trial_20') {
+      this.grantMountUnlock('frost_wolf_king');
+    } else if (stage.id === 'trial_40') {
+      this.grantMountUnlock('abyss_flame_dragon');
+    }
+    if (stage.id === 'trial_50' && Math.random() < 0.35) {
+      this.grantPetUnlockOrDuplicate('abyss_mini_dragon');
+    } else if (Math.random() < 0.22) {
+      this.grantPetUnlockOrDuplicate('golden_mimic');
+    }
+
     this.saveProgressSilent(true);
     this.syncCombatPowerLeaderboard();
     this.emitHudSnapshot();
@@ -4626,6 +4927,26 @@ export class GameEngine3D {
         }
       }
 
+      if (this.localPet) {
+        this.localPet.update(
+          deltaMs,
+          this.player.x,
+          this.player.y,
+          this.player.facingAngle,
+          this.lootDrops,
+          (drop) => {
+            if (!drop.collected) {
+              drop.collected = true;
+              drop.dispose();
+              this.collectLootDrop(drop, false);
+              const idx = this.lootDrops.indexOf(drop);
+              if (idx >= 0) this.lootDrops.splice(idx, 1);
+              this.emitHudSnapshot();
+            }
+          },
+        );
+      }
+
       this.updateNearbyInteractables();
 
       const miningUpdate = this.miningSystem.update(
@@ -4704,6 +5025,7 @@ export class GameEngine3D {
       monsters: this.isPlaying ? this.monsters : [],
       ores: this.isPlaying ? this.resourceNodes : [],
       player: this.isPlaying ? this.player : null,
+      localPet: this.isPlaying ? this.localPet : null,
       remotePlayers: this.isPlaying ? Array.from(this.remotePlayersMap.values()) : [],
     });
   }
@@ -4976,6 +5298,11 @@ export class GameEngine3D {
       nearbyPrompt,
       miningProgress: this.miningSystem.getProgress(),
       autoBattle: this.autoBattle.getSnapshot(),
+      unlockedPets: [...(this.player.state.unlockedPets ?? [])],
+      equippedPetId: this.player.state.equippedPetId ?? null,
+      unlockedMounts: [...(this.player.state.unlockedMounts ?? [])],
+      equippedMountId: this.player.state.equippedMountId ?? null,
+      isMounted: this.player.isMounted(),
     };
 
     EventBus.emit(GAME_EVENTS.HUD_UPDATE, snapshot);

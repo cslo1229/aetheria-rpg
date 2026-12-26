@@ -1,4 +1,5 @@
 import * as THREE from 'three';
+import { PET_CONFIGS } from '../config/petsAndMounts';
 import { logicToWorld3D } from '../engine3d/CoordUtils';
 import { ProjectedWorldEntities } from '../engine3d/GameEngine3D';
 import { FloatingTextEvent } from '../engine3d/VfxManager3D';
@@ -19,7 +20,7 @@ interface ActiveSpeechBubble {
 
 /**
  * 3D 世界頭頂 HTML 投影圖層：
- * - 每幀將 NPC 名牌、遠端玩家青綠名牌與血條、4 秒對話氣泡、怪物血條與異常狀態、礦脈標籤與飄浮傷害數字精準投影至 2D 螢幕
+ * - 每幀將 NPC 名牌、遠端玩家青綠名牌與血條、4 秒對話氣泡、寵物迷你名稱、怪物血條與異常狀態、礦脈標籤與飄浮傷害數字精準投影至 2D 螢幕
  */
 export class WorldOverlay {
   private npcEls = new Map<string, HTMLDivElement>();
@@ -33,6 +34,7 @@ export class WorldOverlay {
     { root: HTMLDivElement; guildTag: HTMLDivElement; label: HTMLDivElement; fill: HTMLDivElement }
   >();
   private localPlayerGuildEl: HTMLDivElement | null = null;
+  private petEls = new Map<string, HTMLDivElement>();
   private speechBubbles = new Map<string, ActiveSpeechBubble>();
   private oreEls = new Map<string, HTMLDivElement>();
   private floatingTexts: ActiveFloatDom[] = [];
@@ -67,8 +69,9 @@ export class WorldOverlay {
   }
 
   spawnFloatingText(evt: FloatingTextEvent): void {
+    const isLevelUp = evt.style === 'levelUp';
     const el = document.createElement('div');
-    el.className = 'floating-dmg';
+    el.className = isLevelUp ? 'floating-dmg level-up-float' : 'floating-dmg';
     el.textContent = evt.text;
     el.style.color = evt.color;
     el.style.fontSize = `${evt.fontSize}px`;
@@ -78,8 +81,8 @@ export class WorldOverlay {
       el,
       worldPos: logicToWorld3D(evt.logicX, evt.logicY, evt.heightOffset),
       elapsedMs: 0,
-      durationMs: 880,
-      riseHeight: 1.75,
+      durationMs: isLevelUp ? 2150 : 880,
+      riseHeight: isLevelUp ? 2.45 : 1.75,
     });
   }
 
@@ -90,6 +93,7 @@ export class WorldOverlay {
     this.monsterEls.clear();
     this.remotePlayerEls.clear();
     this.localPlayerGuildEl = null;
+    this.petEls.clear();
     this.speechBubbles.clear();
     this.oreEls.clear();
     this.floatingTexts = [];
@@ -363,6 +367,45 @@ export class WorldOverlay {
       if (!activeOreIds.has(id)) {
         el.remove();
         this.oreEls.delete(id);
+      }
+    }
+
+    // 3.4 3D 寵物迷你名牌（本機＋同圖遠端玩家寵物）
+    const activePetKeys = new Set<string>();
+    const petEntries: Array<{ key: string; pet: import('../entities/Pet3D').Pet3D }> = [];
+    if (data.localPet) {
+      petEntries.push({ key: 'local_pet', pet: data.localPet });
+    }
+    for (const rp of remotePlayers) {
+      if (rp.pet) {
+        petEntries.push({ key: `rp_pet_${rp.uid}`, pet: rp.pet });
+      }
+    }
+    for (const entry of petEntries) {
+      activePetKeys.add(entry.key);
+      let el = this.petEls.get(entry.key);
+      const pCfg = PET_CONFIGS[entry.pet.petId];
+      if (!el) {
+        el = document.createElement('div');
+        el.className = 'world-tag pet-mini-tag';
+        this.container.appendChild(el);
+        this.petEls.set(entry.key, el);
+      }
+      el.textContent = `${pCfg.icon} ${pCfg.name}`;
+      el.style.color = pCfg.accentColor;
+      const p = projectToScreen(entry.pet.getHeadWorldPosition());
+      if (p.visible) {
+        el.style.display = 'block';
+        el.style.left = `${p.x}px`;
+        el.style.top = `${p.y}px`;
+      } else {
+        el.style.display = 'none';
+      }
+    }
+    for (const [key, el] of this.petEls.entries()) {
+      if (!activePetKeys.has(key)) {
+        el.remove();
+        this.petEls.delete(key);
       }
     }
 

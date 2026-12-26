@@ -20,6 +20,13 @@ import {
 } from '../config/gear';
 import { ITEM_CONFIGS } from '../config/items';
 import { MAP_CONFIGS, MAP_LIST } from '../config/mapConfig';
+import {
+  getPetQualityLabel,
+  MOUNT_CONFIGS,
+  MOUNT_LIST,
+  PET_CONFIGS,
+  PET_LIST,
+} from '../config/petsAndMounts';
 import { QUEST_LIST } from '../config/quests';
 import { getSkillsForClass, getSkillUnlockCheck, MAX_SKILL_LEVEL } from '../config/skills';
 import { getSkillIconSvg } from './SkillIcons';
@@ -77,6 +84,8 @@ import {
   StatKey,
   TrialId,
   WeaponId,
+  MountId,
+  PetId,
 } from '../types/game';
 
 type ActiveModal =
@@ -97,9 +106,10 @@ type ActiveModal =
   | 'marketMail'
   | 'onlinePlayers'
   | 'classPromotion';
+type CharTab = 'stats' | 'pets_mounts';
 type TowerEntryTab = 'tower' | 'trials';
 type BlacksmithTab = 'enhance' | 'craft' | 'reforge';
-type ShopTab = 'potions' | 'gear';
+type ShopTab = 'potions' | 'gear' | 'pets_mounts';
 type GuildTab = 'overview' | 'members' | 'vault';
 type GuildGuestTab = 'browse' | 'create';
 type MarketMailTab = 'inbox' | 'send' | 'market';
@@ -115,10 +125,10 @@ const RARITY_BADGE: Record<string, { label: string; color: string }> = {
 
 /**
  * 清晰銳利的 HTML/CSS 彈窗系統：
- * 1. 角色冊（四維配點、戰力與總詞條加成、公會光環加成、神話特效、一鍵分解、頭飾／披甲／飾品、行囊武器、[DEV] +5 級）
+ * 1. 角色冊（四維配點、戰力與總詞條加成、公會光環、寵物／坐騎管理、神話特效、一鍵分解、頭飾／披甲／飾品、行囊武器）
  * 2. 5 階連線技能樹（T1–T5 升級與裝備）
  * 3. 鐵匠巴隆的鑄劍坊（T1–T5 武器強化、秘銀／龍晶鍛造、裝備詞條洗鍊／重鑄）
- * 4. 雜貨防具商瑪莎（普／高級藥水與 15 件防具飾品）
+ * 4. 雜貨防具商瑪莎（普／高級藥水、防具飾品、寵物與坐騎）
  * 5. 晨光鎮委託佈告欄（9 大成長委託進度與領獎）
  * 6. 世界傳送門 & 無盡魔塔／5 階試煉關卡入口（單人／4 人組隊、三星評價）
  * 7. 24 格帳號共用倉庫（跨角色槽位互通裝備）
@@ -131,6 +141,7 @@ const RARITY_BADGE: Record<string, { label: string; color: string }> = {
 export class ModalOverlay {
   private snapshot: HudSnapshot | null = null;
   private activeModal: ActiveModal = 'none';
+  private charTab: CharTab = 'stats';
   private towerEntryTab: TowerEntryTab = 'tower';
   private blacksmithTab: BlacksmithTab = 'enhance';
   private shopTab: ShopTab = 'potions';
@@ -856,6 +867,105 @@ export class ModalOverlay {
     const hpTotal = s.inventory.items.hp_potion + s.inventory.items.hp_potion_lg;
     const mpTotal = s.inventory.items.mp_potion + s.inventory.items.mp_potion_lg;
 
+    const activePetCfg = s.equippedPetId ? PET_CONFIGS[s.equippedPetId] : null;
+    const activeMountCfg = s.equippedMountId ? MOUNT_CONFIGS[s.equippedMountId] : null;
+    const petAuraBoxHtml = `
+      <div class="guild-aura-char-box" style="margin-top:6px">
+        ${
+          activePetCfg
+            ? `<div style="font-weight:900;color:#15803d;margin-bottom:2px">
+                🐾 寵物光環加成：${activePetCfg.icon} ${activePetCfg.name}
+              </div>
+              <div style="font-size:12px;color:#381e10;font-weight:800">${activePetCfg.summary}</div>`
+            : `<div style="font-size:12px;color:#6b4b32;font-weight:700">
+                🐾 寵物光環：尚未出戰寵物（切至「寵物 / 坐騎」分頁查看取得方式與出戰）
+              </div>`
+        }
+      </div>
+    `;
+
+    const petsMountsBodyHtml = `
+      <div class="modal-grid-2">
+        <div class="parchment-box">
+          <div style="font-weight:900;color:#15803d;font-size:14.5px;margin-bottom:6px">
+            🐾 3D 隨行寵物（已解鎖 ${s.unlockedPets.length} / ${PET_LIST.length}・皆具自動撿裝）
+          </div>
+          ${PET_LIST.map((p) => {
+            const owned = s.unlockedPets.includes(p.id);
+            const equipped = s.equippedPetId === p.id;
+            const qLabel = getPetQualityLabel(p.quality);
+            return `
+              <div class="craft-row" style="${equipped ? 'border-color:#16a34a;background:rgba(220,252,231,0.55)' : ''}">
+                <div>
+                  <div style="display:flex;align-items:center;gap:6px;flex-wrap:wrap">
+                    <span style="font-size:16px">${p.icon}</span>
+                    <strong style="color:${p.accentColor};font-size:14px;text-shadow:0 1px 1px rgba(0,0,0,0.35)">${p.name}</strong>
+                    <span class="quality-pill" style="background:rgba(15,23,42,0.08);color:#381e10;border-color:${p.accentColor}">${qLabel}</span>
+                  </div>
+                  <div style="font-size:12px;font-weight:800;color:#1e7d5d;margin-top:2px">${p.summary}</div>
+                  <div style="font-size:11px;color:#6b4b32">取得：${p.sourceLabel}</div>
+                </div>
+                <div style="flex-shrink:0">
+                  ${
+                    equipped
+                      ? `<button class="btn-classic btn-wood" data-equip-pet="" style="padding:4px 10px;font-size:12px">召回</button>`
+                      : owned
+                        ? `<button class="btn-classic btn-jade" data-equip-pet="${p.id}" style="padding:4px 10px;font-size:12px">出戰</button>`
+                        : `<span style="font-size:11.5px;color:#8a6b4f;font-weight:700">未解鎖</span>`
+                  }
+                </div>
+              </div>
+            `;
+          }).join('')}
+        </div>
+
+        <div class="parchment-box">
+          <div style="display:flex;justify-content:space-between;align-items:center;gap:8px;flex-wrap:wrap;margin-bottom:6px">
+            <div style="font-weight:900;color:#92400e;font-size:14.5px">
+              🐎 3D 坐騎（已解鎖 ${s.unlockedMounts.length} / ${MOUNT_LIST.length}・快捷鍵 V）
+            </div>
+            ${
+              activeMountCfg
+                ? `<button class="btn-classic ${s.isMounted ? 'btn-wood' : 'btn-gold'}" id="btn-char-toggle-mount" style="padding:4px 10px;font-size:12px">
+                    ${s.isMounted ? '下馬' : `立即騎乘 ${activeMountCfg.name}`}
+                  </button>`
+                : ''
+            }
+          </div>
+          <div style="font-size:11.5px;color:#6b4b32;margin-bottom:6px">
+            野外與城鎮可自由騎乘跑圖加速；發動攻擊、受擊或進入無盡魔塔／試煉擂台時自動下馬。
+          </div>
+          ${MOUNT_LIST.map((m) => {
+            const owned = s.unlockedMounts.includes(m.id);
+            const equipped = s.equippedMountId === m.id;
+            const qLabel = getPetQualityLabel(m.quality);
+            return `
+              <div class="craft-row" style="${equipped ? 'border-color:#d97706;background:rgba(254,243,199,0.6)' : ''}">
+                <div>
+                  <div style="display:flex;align-items:center;gap:6px;flex-wrap:wrap">
+                    <span style="font-size:16px">${m.icon}</span>
+                    <strong style="color:#92400e;font-size:14px">${m.name}</strong>
+                    <span class="quality-pill" style="background:rgba(15,23,42,0.08);color:#381e10;border-color:${m.accentColor}">${qLabel}</span>
+                  </div>
+                  <div style="font-size:12px;font-weight:800;color:#b45309;margin-top:2px">${m.summary}</div>
+                  <div style="font-size:11px;color:#6b4b32">取得：${m.sourceLabel}</div>
+                </div>
+                <div style="flex-shrink:0">
+                  ${
+                    equipped
+                      ? `<button class="btn-classic btn-wood" data-equip-mount="" style="padding:4px 10px;font-size:12px">卸下</button>`
+                      : owned
+                        ? `<button class="btn-classic btn-gold" data-equip-mount="${m.id}" style="padding:4px 10px;font-size:12px">裝備坐騎</button>`
+                        : `<span style="font-size:11.5px;color:#8a6b4f;font-weight:700">未解鎖</span>`
+                  }
+                </div>
+              </div>
+            `;
+          }).join('')}
+        </div>
+      </div>
+    `;
+
     this.container.innerHTML = `
       <div class="modal-backdrop" id="modal-bg">
         <div class="scroll-modal" id="modal-card">
@@ -864,6 +974,14 @@ export class ModalOverlay {
             <button class="btn-classic btn-crimson" id="btn-modal-close">關閉</button>
           </div>
           <div class="scroll-modal-body">
+            <div class="tab-row" style="margin-bottom:8px">
+              <button class="btn-classic ${this.charTab === 'stats' ? 'btn-crimson' : 'btn-wood'}" id="tab-char-stats">📋 屬性與裝備</button>
+              <button class="btn-classic ${this.charTab === 'pets_mounts' ? 'btn-crimson' : 'btn-wood'}" id="tab-char-pets">🐾 寵物 / 坐騎（${s.unlockedPets.length}寵・${s.unlockedMounts.length}騎）</button>
+            </div>
+            ${
+              this.charTab === 'pets_mounts'
+                ? petsMountsBodyHtml
+                : `
             <div class="char-quick-bar">
               <span>🗼 魔塔最高：<strong>${s.highestTowerFloor} / 50 層</strong></span>
               <span>⚔ 綜合戰力：<strong>${s.combatPower}</strong></span>
@@ -915,6 +1033,7 @@ export class ModalOverlay {
                         </div>`
                   }
                 </div>
+                ${petAuraBoxHtml}
                 <div style="font-size:13px;font-weight:800;color:#1f4b87;line-height:1.6">
                   ⛏ 挖礦熟練度：Lv.${s.professions.mining.level}（${s.professions.mining.exp}/${miningNext}）<br/>
                   ⚒ 打鐵熟練度：Lv.${s.professions.smithing.level}（${s.professions.smithing.exp}/${smithNext}）
@@ -949,13 +1068,37 @@ export class ModalOverlay {
                 <div style="font-weight:800;margin-top:2px">行囊武器（${s.inventory.weapons.length}）：</div>
                 ${weaponsHtml}
               </div>
-            </div>
+            </div>`
+            }
           </div>
         </div>
       </div>
     `;
 
     this.bindCommonClose();
+    this.container.querySelector('#tab-char-stats')?.addEventListener('click', () => {
+      this.charTab = 'stats';
+      this.render(true);
+    });
+    this.container.querySelector('#tab-char-pets')?.addEventListener('click', () => {
+      this.charTab = 'pets_mounts';
+      this.render(true);
+    });
+    this.container.querySelector('#btn-char-toggle-mount')?.addEventListener('click', () => {
+      EventBus.emit(GAME_EVENTS.ACTION_TOGGLE_MOUNT);
+    });
+    this.container.querySelectorAll<HTMLButtonElement>('[data-equip-pet]').forEach((b) => {
+      b.addEventListener('click', () => {
+        const val = b.dataset.equipPet || null;
+        EventBus.emit(GAME_EVENTS.ACTION_EQUIP_PET, { petId: val as PetId | null });
+      });
+    });
+    this.container.querySelectorAll<HTMLButtonElement>('[data-equip-mount]').forEach((b) => {
+      b.addEventListener('click', () => {
+        const val = b.dataset.equipMount || null;
+        EventBus.emit(GAME_EVENTS.ACTION_EQUIP_MOUNT, { mountId: val as MountId | null });
+      });
+    });
     this.container.querySelector('#btn-open-stash')?.addEventListener('click', () => {
       this.open('sharedStash');
     });
@@ -1043,7 +1186,7 @@ export class ModalOverlay {
             .join('')}
         </div>
       `;
-    } else {
+    } else if (this.shopTab === 'gear') {
       bodyHtml = `
         <div class="parchment-box">
           <div style="font-size:12.5px;font-weight:700;color:#1f4b87">
@@ -1085,6 +1228,53 @@ export class ModalOverlay {
           }).join('')}
         </div>
       `;
+    } else {
+      const shopPets = PET_LIST.filter((p) => typeof p.shopPrice === 'number');
+      bodyHtml = `
+        <div class="parchment-box">
+          <div style="font-weight:900;color:#15803d;font-size:14px;margin-bottom:4px">🐾 隨行寵物（購買後自動出戰並幫主人撿裝！）</div>
+          ${shopPets
+            .map((p) => {
+              const owned = s.unlockedPets.includes(p.id);
+              const price = p.shopPrice ?? 300;
+              return `
+                <div class="craft-row">
+                  <div>
+                    <strong style="font-size:14.5px;color:${p.accentColor};text-shadow:0 1px 1px rgba(0,0,0,0.35)">${p.icon} ${p.name}</strong>
+                    <div style="font-size:12px;font-weight:700;color:#1e7d5d">${p.summary}</div>
+                    <div style="font-size:11.5px;color:#6b4b32">（其餘 5 隻高階寵物可由野外／Boss／魔塔／試煉掉落獲得）</div>
+                  </div>
+                  ${
+                    owned
+                      ? `<span style="color:#1e7d5d;font-weight:900;font-size:13px">已擁有</span>`
+                      : `<button class="btn-classic btn-gold" data-buy-pet="${p.id}" ${s.gold >= price ? '' : 'disabled'}>購買 (${price} G)</button>`
+                  }
+                </div>`;
+            })
+            .join('')}
+
+          <div style="font-weight:900;color:#92400e;font-size:14px;margin:10px 0 4px">🐎 3D 坐騎（按 V 或點左上「坐騎」即時騎乘跑圖！）</div>
+          ${MOUNT_LIST.map((m) => {
+            const owned = s.unlockedMounts.includes(m.id);
+            const equipped = s.equippedMountId === m.id;
+            return `
+              <div class="craft-row">
+                <div>
+                  <strong style="font-size:14.5px;color:#92400e">${m.icon} ${m.name}</strong>
+                  <div style="font-size:12px;font-weight:700;color:#b45309">${m.summary}</div>
+                  <div style="font-size:11.5px;color:#6b4b32">${m.sourceLabel}</div>
+                </div>
+                ${
+                  equipped
+                    ? `<span style="color:#1e7d5d;font-weight:900;font-size:13px">已裝備</span>`
+                    : owned
+                      ? `<button class="btn-classic btn-jade" data-shop-equip-mount="${m.id}">立即裝備</button>`
+                      : `<button class="btn-classic btn-gold" data-buy-mount="${m.id}" ${s.gold >= m.shopPrice ? '' : 'disabled'}>購買 (${m.shopPrice.toLocaleString()} G)</button>`
+                }
+              </div>`;
+          }).join('')}
+        </div>
+      `;
     }
 
     this.container.innerHTML = `
@@ -1096,8 +1286,9 @@ export class ModalOverlay {
           </div>
           <div class="scroll-modal-body">
             <div class="tab-row">
-              <button class="btn-classic ${this.shopTab === 'potions' ? 'btn-crimson' : 'btn-wood'}" id="tab-shop-pot">藥水補給（普／高級）</button>
-              <button class="btn-classic ${this.shopTab === 'gear' ? 'btn-crimson' : 'btn-wood'}" id="tab-shop-gear">頭飾／披甲／飾品（含冰霜・炎龍）</button>
+              <button class="btn-classic ${this.shopTab === 'potions' ? 'btn-crimson' : 'btn-wood'}" id="tab-shop-pot">藥水補給</button>
+              <button class="btn-classic ${this.shopTab === 'gear' ? 'btn-crimson' : 'btn-wood'}" id="tab-shop-gear">頭飾／披甲／飾品</button>
+              <button class="btn-classic ${this.shopTab === 'pets_mounts' ? 'btn-crimson' : 'btn-wood'}" id="tab-shop-pets">🐾 寵物與坐騎</button>
             </div>
             ${bodyHtml}
           </div>
@@ -1113,6 +1304,25 @@ export class ModalOverlay {
     this.container.querySelector('#tab-shop-gear')?.addEventListener('click', () => {
       this.shopTab = 'gear';
       this.render(true);
+    });
+    this.container.querySelector('#tab-shop-pets')?.addEventListener('click', () => {
+      this.shopTab = 'pets_mounts';
+      this.render(true);
+    });
+    this.container.querySelectorAll<HTMLButtonElement>('[data-buy-pet]').forEach((b) => {
+      b.addEventListener('click', () => {
+        EventBus.emit(GAME_EVENTS.ACTION_BUY_PET, { petId: b.dataset.buyPet as PetId });
+      });
+    });
+    this.container.querySelectorAll<HTMLButtonElement>('[data-buy-mount]').forEach((b) => {
+      b.addEventListener('click', () => {
+        EventBus.emit(GAME_EVENTS.ACTION_BUY_MOUNT, { mountId: b.dataset.buyMount as MountId });
+      });
+    });
+    this.container.querySelectorAll<HTMLButtonElement>('[data-shop-equip-mount]').forEach((b) => {
+      b.addEventListener('click', () => {
+        EventBus.emit(GAME_EVENTS.ACTION_EQUIP_MOUNT, { mountId: b.dataset.shopEquipMount as MountId });
+      });
     });
     this.container.querySelectorAll<HTMLButtonElement>('[data-buy-pot]').forEach((b) => {
       b.addEventListener('click', () => {

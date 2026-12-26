@@ -1,6 +1,7 @@
 import * as THREE from 'three';
 import { GEAR_CONFIGS } from '../config/gear';
-import { AdvancedClassId, ClassId, GearId, GearSlot, Gender, MonsterId, NpcId } from '../types/game';
+import { MOUNT_CONFIGS } from '../config/petsAndMounts';
+import { AdvancedClassId, ClassId, GearId, GearSlot, Gender, MonsterId, MountId, NpcId } from '../types/game';
 import { getTerrainHeight, WORLD_SCALE } from './CoordUtils';
 import { disposeObject3D } from './DisposeUtils';
 import {
@@ -109,6 +110,13 @@ export class CharacterModel3D {
   private lastAttackPunch = 0;
   private rigBones: ExternalRigBindings | null = null;
   private disposed = false;
+
+  // 3D 坐騎模型與動畫參考
+  private activeMountId: MountId | null = null;
+  private mountGroup: THREE.Group | null = null;
+  private mountLegs: THREE.Group[] = [];
+  private mountWings: Array<{ pivot: THREE.Group; side: -1 | 1 }> = [];
+  private mountTail: THREE.Object3D | null = null;
 
   private managedMaterials: ManagedMaterial[] = [];
   private currentYaw = 0;
@@ -3215,18 +3223,277 @@ export class CharacterModel3D {
       const sScale = Math.max(0.72, 1 - hop * 0.32);
       this.shadowMesh.scale.set(sScale, 1, sScale);
     }
+    if (this.mountGroup && this.activeMountId) {
+      const mCfg = MOUNT_CONFIGS[this.activeMountId];
+      this.mountGroup.rotation.y = this.currentYaw;
+      const mountBob = mCfg.isFlying
+        ? 0.28 + Math.sin(this.idleTime * 4.2) * 0.18
+        : isMoving
+          ? Math.abs(Math.sin(phase * 1.15)) * 0.16
+          : Math.sin(this.idleTime * 2.4) * 0.03;
+      this.mountGroup.position.y = mCfg.isFlying ? mountBob : 0;
+
+      // 四足奔跑／飛龍振翅
+      for (let i = 0; i < this.mountLegs.length; i++) {
+        const legPhase = i === 0 || i === 3 ? 0 : Math.PI;
+        this.mountLegs[i].rotation.x = isMoving
+          ? Math.sin(phase * 1.35 + legPhase) * 0.72
+          : Math.sin(this.idleTime * 2 + i) * 0.04;
+      }
+      for (const w of this.mountWings) {
+        const flapFreq = isMoving ? 9.5 : 5.2;
+        const flapAmp = isMoving ? 0.56 : 0.34;
+        w.pivot.rotation.z = w.side * (0.15 + Math.sin(this.idleTime * flapFreq) * flapAmp);
+      }
+      if (this.mountTail) {
+        this.mountTail.rotation.y = Math.sin(this.idleTime * (isMoving ? 10 : 3.2)) * 0.25;
+      }
+
+      this.bodyGroup.position.y = mCfg.riderOffsetY + mountBob * 0.85;
+      this.shadowMesh.scale.set(1.45, 1, 1.75);
+    }
+  }
+
+  public setActiveMount(mountId: MountId | null): void {
+    if (this.activeMountId === mountId) return;
+    if (this.mountGroup) {
+      this.group.remove(this.mountGroup);
+      disposeObject3D(this.mountGroup);
+      this.mountGroup = null;
+      this.mountLegs = [];
+      this.mountWings = [];
+      this.mountTail = null;
+    }
+    this.activeMountId = mountId;
+    if (!mountId) {
+      this.bodyGroup.position.y = 0;
+      this.shadowMesh.scale.set(1, 1, 1);
+      return;
+    }
+
+    const cfg = MOUNT_CONFIGS[mountId];
+    const mg = new THREE.Group();
+    const mainMat = new THREE.MeshStandardMaterial({
+      color: cfg.primaryHex,
+      roughness: 0.52,
+      metalness: 0.12,
+    });
+    const accentMat = new THREE.MeshStandardMaterial({
+      color: cfg.secondaryHex,
+      roughness: 0.4,
+      metalness: 0.22,
+    });
+    const saddleMat = new THREE.MeshStandardMaterial({
+      color: 0x7c2d12,
+      roughness: 0.65,
+      metalness: 0.15,
+    });
+    const goldMat = new THREE.MeshStandardMaterial({
+      color: 0xfacc15,
+      emissive: 0xca8a04,
+      emissiveIntensity: 0.28,
+      roughness: 0.28,
+      metalness: 0.55,
+    });
+    const eyeMat = new THREE.MeshBasicMaterial({
+      color: mountId === 'abyss_flame_dragon' ? 0xfef08a : mountId === 'frost_wolf_king' ? 0x38bdf8 : 0x111827,
+    });
+
+    if (mountId === 'abyss_flame_dragon') {
+      // 深淵炎龍坐騎：低空懸浮＋雙翼＋烈焰脊刺
+      const dragonBodyMat = new THREE.MeshStandardMaterial({
+        color: 0x991b1b,
+        emissive: 0x7f1d1d,
+        emissiveIntensity: 0.28,
+        roughness: 0.42,
+      });
+      const flameMat = new THREE.MeshStandardMaterial({
+        color: 0xf97316,
+        emissive: 0xea580c,
+        emissiveIntensity: 0.6,
+        roughness: 0.25,
+      });
+
+      const torso = new THREE.Mesh(new THREE.BoxGeometry(0.95, 0.72, 1.95), dragonBodyMat);
+      torso.position.set(0, 1.18, 0);
+      torso.castShadow = true;
+      mg.add(torso);
+
+      const saddle = new THREE.Mesh(new THREE.BoxGeometry(0.76, 0.16, 0.75), goldMat);
+      saddle.position.set(0, 1.56, -0.05);
+      mg.add(saddle);
+
+      const neck = new THREE.Mesh(new THREE.BoxGeometry(0.48, 0.78, 0.52), dragonBodyMat);
+      neck.position.set(0, 1.62, 0.96);
+      neck.rotation.x = 0.32;
+      neck.castShadow = true;
+      mg.add(neck);
+
+      const head = new THREE.Mesh(new THREE.BoxGeometry(0.56, 0.44, 0.78), dragonBodyMat);
+      head.position.set(0, 1.95, 1.32);
+      head.castShadow = true;
+      mg.add(head);
+
+      for (const sx of [-0.22, 0.22]) {
+        const horn = new THREE.Mesh(new THREE.ConeGeometry(0.08, 0.5, 5), flameMat);
+        horn.position.set(sx, 2.26, 1.06);
+        horn.rotation.x = -0.5;
+        mg.add(horn);
+        const eye = new THREE.Mesh(new THREE.SphereGeometry(0.065, 8, 8), eyeMat);
+        eye.position.set(sx * 1.1, 2.02, 1.62);
+        mg.add(eye);
+      }
+
+      const tail = new THREE.Mesh(new THREE.ConeGeometry(0.28, 1.65, 6), dragonBodyMat);
+      tail.position.set(0, 1.08, -1.62);
+      tail.rotation.x = -Math.PI / 2 + 0.16;
+      mg.add(tail);
+      this.mountTail = tail;
+
+      const wingMembraneMat = new THREE.MeshBasicMaterial({
+        color: 0xf97316,
+        transparent: true,
+        opacity: 0.78,
+        side: THREE.DoubleSide,
+      });
+      for (const side of [-1, 1] as const) {
+        const pivot = new THREE.Group();
+        pivot.position.set(side * 0.46, 1.42, 0.1);
+        const wingBone = new THREE.Mesh(new THREE.BoxGeometry(1.75, 0.09, 0.12), dragonBodyMat);
+        wingBone.position.set(side * 0.85, 0.2, 0);
+        pivot.add(wingBone);
+        const wingWeb = new THREE.Mesh(new THREE.PlaneGeometry(1.75, 1.08), wingMembraneMat);
+        wingWeb.position.set(side * 0.88, -0.02, -0.35);
+        wingWeb.rotation.x = -0.35;
+        pivot.add(wingWeb);
+        mg.add(pivot);
+        this.mountWings.push({ pivot, side });
+      }
+    } else {
+      // 四足地面坐騎：棕色戰馬 / 霜原白狼王 / 星輝獨角獸
+      const isWolf = mountId === 'frost_wolf_king';
+      const isUnicorn = mountId === 'starlight_unicorn';
+
+      const bodyH = isWolf ? 0.56 : 0.68;
+      const bodyY = isWolf ? 0.82 : 0.96;
+      const torso = new THREE.Mesh(new THREE.BoxGeometry(0.74, bodyH, 1.68), mainMat);
+      torso.position.set(0, bodyY, 0);
+      torso.castShadow = true;
+      mg.add(torso);
+
+      // 馬鞍 / 裝飾鞍座
+      const saddle = new THREE.Mesh(
+        new THREE.BoxGeometry(0.78, 0.15, 0.68),
+        isUnicorn ? goldMat : saddleMat,
+      );
+      saddle.position.set(0, bodyY + bodyH * 0.52, -0.06);
+      mg.add(saddle);
+
+      if (isWolf) {
+        // 冰藍毛領與狼頭
+        const ruff = new THREE.Mesh(new THREE.BoxGeometry(0.86, 0.54, 0.46), accentMat);
+        ruff.position.set(0, 0.98, 0.68);
+        mg.add(ruff);
+        const head = new THREE.Mesh(new THREE.BoxGeometry(0.54, 0.46, 0.64), mainMat);
+        head.position.set(0, 1.18, 1.05);
+        head.castShadow = true;
+        mg.add(head);
+        const snout = new THREE.Mesh(new THREE.BoxGeometry(0.28, 0.22, 0.34), accentMat);
+        snout.position.set(0, 1.08, 1.44);
+        mg.add(snout);
+        for (const sx of [-0.18, 0.18]) {
+          const ear = new THREE.Mesh(new THREE.ConeGeometry(0.11, 0.28, 4), mainMat);
+          ear.position.set(sx, 1.52, 0.98);
+          mg.add(ear);
+          const eye = new THREE.Mesh(new THREE.SphereGeometry(0.055, 6, 6), eyeMat);
+          eye.position.set(sx, 1.24, 1.34);
+          mg.add(eye);
+        }
+      } else {
+        // 戰馬 / 獨角獸長頸與馬首
+        const neck = new THREE.Mesh(new THREE.BoxGeometry(0.38, 0.78, 0.46), mainMat);
+        neck.position.set(0, 1.42, 0.76);
+        neck.rotation.x = 0.28;
+        neck.castShadow = true;
+        mg.add(neck);
+
+        const mane = new THREE.Mesh(new THREE.BoxGeometry(0.16, 0.76, 0.22), isUnicorn ? goldMat : accentMat);
+        mane.position.set(0, 1.52, 0.52);
+        mane.rotation.x = 0.28;
+        mg.add(mane);
+
+        const head = new THREE.Mesh(new THREE.BoxGeometry(0.38, 0.36, 0.72), mainMat);
+        head.position.set(0, 1.72, 1.12);
+        head.rotation.x = 0.22;
+        head.castShadow = true;
+        mg.add(head);
+
+        for (const sx of [-0.14, 0.14]) {
+          const ear = new THREE.Mesh(new THREE.ConeGeometry(0.07, 0.22, 4), mainMat);
+          ear.position.set(sx, 1.98, 0.96);
+          mg.add(ear);
+          const eye = new THREE.Mesh(new THREE.SphereGeometry(0.045, 6, 6), eyeMat);
+          eye.position.set(sx * 1.2, 1.78, 1.26);
+          mg.add(eye);
+        }
+
+        if (isUnicorn) {
+          const horn = new THREE.Mesh(new THREE.ConeGeometry(0.075, 0.62, 6), goldMat);
+          horn.position.set(0, 2.06, 1.34);
+          horn.rotation.x = 0.55;
+          mg.add(horn);
+        }
+      }
+
+      const tail = new THREE.Mesh(
+        new THREE.ConeGeometry(isWolf ? 0.18 : 0.14, 0.72, 6),
+        isUnicorn ? goldMat : accentMat,
+      );
+      tail.position.set(0, bodyY + 0.04, -1.04);
+      tail.rotation.x = -0.85;
+      mg.add(tail);
+      this.mountTail = tail;
+
+      const legH = isWolf ? 0.62 : 0.78;
+      const legCoords: Array<[number, number]> = [
+        [-0.26, 0.56],
+        [0.26, 0.56],
+        [-0.26, -0.58],
+        [0.26, -0.58],
+      ];
+      for (const [lx, lz] of legCoords) {
+        const pivot = new THREE.Group();
+        pivot.position.set(lx, legH, lz);
+        const legMesh = new THREE.Mesh(new THREE.BoxGeometry(0.18, legH, 0.18), mainMat);
+        legMesh.position.y = -legH * 0.5;
+        legMesh.castShadow = true;
+        pivot.add(legMesh);
+        const hoof = new THREE.Mesh(new THREE.BoxGeometry(0.2, 0.12, 0.2), accentMat);
+        hoof.position.y = -legH + 0.06;
+        pivot.add(hoof);
+        mg.add(pivot);
+        this.mountLegs.push(pivot);
+      }
+    }
+
+    this.mountGroup = mg;
+    this.mountGroup.rotation.y = this.currentYaw;
+    this.group.add(mg);
+    this.bodyGroup.position.y = cfg.riderOffsetY;
   }
 
   getHeadWorldPosition(extraHeight = 0.3, out = new THREE.Vector3()): THREE.Vector3 {
+    const mountBoost = this.activeMountId ? MOUNT_CONFIGS[this.activeMountId].riderOffsetY : 0;
     return out.set(
       this.group.position.x,
-      this.group.position.y + this.baseHeight + extraHeight,
+      this.group.position.y + this.baseHeight + mountBoost + extraHeight,
       this.group.position.z,
     );
   }
 
   dispose(): void {
     this.disposed = true;
+    this.setActiveMount(null);
     this.clearAdvancedClassAccessories();
     if (this.mixer) {
       this.mixer.stopAllAction();

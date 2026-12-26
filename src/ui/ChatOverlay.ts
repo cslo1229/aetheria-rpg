@@ -428,6 +428,14 @@ export class ChatOverlay {
 
     this.listEl.innerHTML = list
       .map((m) => {
+        if (m.uid === 'system') {
+          return `
+            <div class="chat-line" style="color:#fde047;background:rgba(250,204,21,0.1);border-left:2px solid #facc15;padding:2px 6px;border-radius:4px;">
+              <span class="chat-time">${formatMsgTime(m.timestamp)}</span>
+              <span class="chat-text" style="color:#fef08a;font-weight:700;">${escapeHtml(m.text)}</span>
+            </div>
+          `;
+        }
         const offlineTag = m.isLocalOffline ? `<span class="chat-local-tag">本機</span>` : '';
         const partyTag =
           this.activeChannel === 'party' ? `<span class="chat-party-tag">隊伍</span>` : '';
