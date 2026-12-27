@@ -178,6 +178,7 @@ export class Monster3D {
     if (activeSet.has('burn')) badges.push('🔥燒');
     if (activeSet.has('slow')) badges.push('❄緩');
     if (activeSet.has('weaken')) badges.push('↓弱');
+    if (activeSet.has('defDown')) badges.push('🛡破');
     return badges;
   }
 
@@ -230,7 +231,10 @@ export class Monster3D {
     const options: MonsterDamageOptions =
       typeof opts === 'number' ? { knockbackForce: opts } : (opts ?? {});
 
-    const effectiveDefense = this.config.defense * (1 - (options.ignoreDefenseRatio ?? 0));
+    const defDown = this.statuses.get('defDown');
+    const defStatusMult = defDown ? Math.max(0.2, 1 - defDown.strength) : 1;
+    const effectiveDefense =
+      this.config.defense * defStatusMult * (1 - (options.ignoreDefenseRatio ?? 0));
     let finalMultiplier = multiplier;
 
     const isUndeadBonus = Boolean(options.holyBonus && this.config.race === 'undead');

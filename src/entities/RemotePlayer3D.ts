@@ -23,6 +23,7 @@ export class RemotePlayer3D {
   public name: string;
   public classId: ClassId;
   public advancedClassId: AdvancedClassId | null = null;
+  public isAwakened = false;
   public gender: Gender;
   public level: number;
   public hp: number;
@@ -58,6 +59,7 @@ export class RemotePlayer3D {
     this.name = initial.name;
     this.classId = initial.classId;
     this.advancedClassId = initial.advancedClassId ?? null;
+    this.isAwakened = Boolean(this.advancedClassId && initial.isAwakened);
     this.gender = initial.gender;
     this.level = initial.level;
     this.hp = initial.hp;
@@ -93,7 +95,7 @@ export class RemotePlayer3D {
     );
     this.allyRing.position.y = 0.06;
 
-    this.model = this.createModel(this.classId, this.gender, this.advancedClassId);
+    this.model = this.createModel(this.classId, this.gender, this.advancedClassId, this.isAwakened);
     this.applyGearIfNeeded(this.equippedGear);
     this.syncMountVisual(initial.activeMountId ?? null);
     this.syncPetVisual(initial.equippedPetId ?? null);
@@ -112,12 +114,14 @@ export class RemotePlayer3D {
     classId: ClassId,
     gender: Gender,
     advancedClassId: AdvancedClassId | null,
+    isAwakened = false,
   ): CharacterModel3D {
     const m = new CharacterModel3D({
       type: 'player',
       classId,
       gender,
       advancedClassId,
+      isAwakened,
     });
     m.group.add(this.allyRing);
     this.scene.add(m.group);
@@ -176,6 +180,7 @@ export class RemotePlayer3D {
       accessory: state.equippedGear?.accessory ?? null,
     };
     const nextAdv: AdvancedClassId | null = state.advancedClassId ?? null;
+    const nextAwakened = Boolean(nextAdv && state.isAwakened);
     const nextMount: MountId | null = state.activeMountId ?? null;
     const nextPet: PetId | null = state.equippedPetId ?? null;
 
@@ -183,15 +188,18 @@ export class RemotePlayer3D {
       this.classId = state.classId;
       this.gender = state.gender;
       this.advancedClassId = nextAdv;
+      this.isAwakened = nextAwakened;
       this.model.group.remove(this.allyRing);
       this.scene.remove(this.model.group);
       this.model.dispose();
       this.lastGearKey = '';
-      this.model = this.createModel(this.classId, this.gender, this.advancedClassId);
+      this.model = this.createModel(this.classId, this.gender, this.advancedClassId, this.isAwakened);
       this.activeMountId = null;
-    } else if (nextAdv !== this.advancedClassId) {
+    } else if (nextAdv !== this.advancedClassId || nextAwakened !== this.isAwakened) {
       this.advancedClassId = nextAdv;
+      this.isAwakened = nextAwakened;
       this.model.applyAdvancedClassVisuals(nextAdv);
+      this.model.applyAwakenedVisuals(nextAdv, nextAwakened);
     }
 
     this.equippedGear = nextGear;

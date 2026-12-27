@@ -155,14 +155,15 @@ export class MenuOverlay {
 
       const cls = CLASS_CONFIGS[data.classId];
       const adv = data.advancedClassId ? ADVANCED_CLASS_CONFIGS[data.advancedClassId] : null;
+      const awakened = Boolean(adv && data.isAwakened);
       const mapCfg = MAP_CONFIGS[data.mapId] ?? MAP_CONFIGS.dawn_town;
       const texKey = getClassTextureKey(data.classId, data.gender);
-      const p3dKey = PortraitRenderer3D.buildKey(data.classId, data.gender, data.advancedClassId);
+      const p3dKey = PortraitRenderer3D.buildKey(data.classId, data.gender, data.advancedClassId, awakened);
       const imgUrl =
-        PortraitRenderer3D.getCachedPortrait(data.classId, data.gender, data.advancedClassId) ??
+        PortraitRenderer3D.getCachedPortrait(data.classId, data.gender, data.advancedClassId, awakened) ??
         SpriteTextureFactory.getPortraitDataUrl(texKey);
-      const hex = `#${cls.accentColor.toString(16).padStart(6, '0')}`;
-      const roleTitle = adv ? adv.name : cls.title;
+      const hex = awakened && adv ? adv.awakenedHex : `#${cls.accentColor.toString(16).padStart(6, '0')}`;
+      const roleTitle = adv ? (awakened ? `✦ ${adv.awakenedName}` : adv.name) : cls.title;
 
       return `
         <div class="slot-card filled" data-slot="${slotId}">
@@ -180,6 +181,7 @@ export class MenuOverlay {
               data-p3d-class="${data.classId}"
               data-p3d-gender="${data.gender}"
               data-p3d-adv="${data.advancedClassId ?? ''}"
+              data-p3d-awakened="${awakened ? '1' : ''}"
             />
             <div class="slot-info">
               <div class="slot-char-name">${data.characterName}</div>
@@ -726,11 +728,12 @@ export class MenuOverlay {
       const gender = img.dataset.p3dGender as Gender | undefined;
       const advRaw = img.dataset.p3dAdv;
       const advId = (advRaw ? advRaw : null) as AdvancedClassId | null;
+      const awakened = img.dataset.p3dAwakened === '1';
       const key = img.dataset.p3dKey;
       if (!classId || !gender || !key) return;
-      if (PortraitRenderer3D.getCachedPortrait(classId, gender, advId)) return;
+      if (PortraitRenderer3D.getCachedPortrait(classId, gender, advId, awakened)) return;
 
-      void PortraitRenderer3D.getPortraitDataUrl(classId, gender, advId).then((url) => {
+      void PortraitRenderer3D.getPortraitDataUrl(classId, gender, advId, awakened).then((url) => {
         if (url && img.isConnected && img.dataset.p3dKey === key) {
           img.src = url;
         }

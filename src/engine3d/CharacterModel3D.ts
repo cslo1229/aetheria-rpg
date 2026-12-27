@@ -1,4 +1,5 @@
 import * as THREE from 'three';
+import { ADVANCED_CLASS_CONFIGS } from '../config/classes';
 import { GEAR_CONFIGS } from '../config/gear';
 import { MOUNT_CONFIGS } from '../config/petsAndMounts';
 import { AdvancedClassId, ClassId, GearId, GearSlot, Gender, MonsterId, MountId, NpcId } from '../types/game';
@@ -12,7 +13,13 @@ import {
 } from './ModelRegistry';
 
 export type CharacterModelKind =
-  | { type: 'player'; classId: ClassId; gender: Gender; advancedClassId?: AdvancedClassId | null }
+  | {
+      type: 'player';
+      classId: ClassId;
+      gender: Gender;
+      advancedClassId?: AdvancedClassId | null;
+      isAwakened?: boolean;
+    }
   | { type: 'npc'; npcId: NpcId }
   | { type: 'monster'; monsterId: MonsterId };
 
@@ -84,6 +91,7 @@ export class CharacterModel3D {
   private playerClassId: ClassId | null = null;
   private playerGender: Gender = 'male';
   private advancedClassId: AdvancedClassId | null = null;
+  private isAwakened = false;
   private loadedModelUrl: string | null = null;
   private loadSeq = 0;
   private proceduralPlayerChildren: THREE.Object3D[] = [];
@@ -94,6 +102,22 @@ export class CharacterModel3D {
   private advancedVisualNodes: THREE.Object3D[] = [];
   private advancedSpinners: THREE.Object3D[] = [];
   private advancedAuraRing: THREE.Object3D | null = null;
+
+  // Lv.50 三轉神話覺醒疊加 3D 光翼／神聖光輪、雙層流金星陣與上升星芒
+  private awakenedGroup: THREE.Group | null = null;
+  private awakenedWings: Array<{ pivot: THREE.Group; side: -1 | 1 }> = [];
+  private awakenedHaloOuter: THREE.Object3D | null = null;
+  private awakenedHaloInner: THREE.Object3D | null = null;
+  private awakenedFootInner: THREE.Object3D | null = null;
+  private awakenedFootOuter: THREE.Object3D | null = null;
+  private awakenedSparks: Array<{
+    mesh: THREE.Mesh;
+    angle: number;
+    radius: number;
+    phase: number;
+    speed: number;
+  }> = [];
+
   private bowStringTop: THREE.Mesh | null = null;
   private bowStringBottom: THREE.Mesh | null = null;
   private bowArrowMesh: THREE.Group | null = null;
@@ -139,9 +163,13 @@ export class CharacterModel3D {
       this.playerClassId = kind.classId;
       this.playerGender = kind.gender;
       this.advancedClassId = kind.advancedClassId ?? null;
+      this.isAwakened = Boolean(this.advancedClassId && kind.isAwakened);
       this.baseHeight = 2.45;
       this.buildHumanoidPlayer(kind.classId, kind.gender);
       this.proceduralPlayerChildren = [...this.bodyGroup.children];
+      if (this.isAwakened && this.advancedClassId) {
+        this.rebuildAwakenedVisuals();
+      }
       this.readyPromise = this.loadExternalPlayerModel(kind.classId, kind.gender, this.advancedClassId);
     } else if (kind.type === 'npc') {
       this.baseHeight = 2.4;
@@ -1377,6 +1405,11 @@ export class CharacterModel3D {
   public applyAdvancedClassVisuals(advancedClassId: AdvancedClassId | null): void {
     if (!this.playerClassId) return;
     this.advancedClassId = advancedClassId;
+    if (!advancedClassId) {
+      this.isAwakened = false;
+    }
+    this.rebuildAwakenedVisuals();
+
     const desiredUrl = this.resolvePlayerModelUrl(
       this.playerClassId,
       this.playerGender,
@@ -1391,6 +1424,165 @@ export class CharacterModel3D {
     if (this.externalModelGroup && this.rigBones) {
       this.mountAdvancedClassAccessories(advancedClassId);
     }
+  }
+
+  /**
+   * 疊加 Lv.50 三轉神話覺醒 3D 外觀：
+   * - 嚴格保留原 KayKit .glb 材質原色與既有二轉配件，僅疊加獨立 AdditiveBlending 光效群組
+   * - 背後大型半透明 3D 覺醒光翼或旋轉神聖光輪＋腳底雙層反向旋轉流金星陣＋周身／武器上升星芒粒子
+   */
+  public applyAwakenedVisuals(advancedClassId: AdvancedClassId | null, isAwakened: boolean): void {
+    this.advancedClassId = advancedClassId;
+    this.isAwakened = Boolean(advancedClassId && isAwakened);
+    this.rebuildAwakenedVisuals();
+  }
+
+  private clearAwakenedVisuals(): void {
+    if (this.awakenedGroup) {
+      this.bodyGroup.remove(this.awakenedGroup);
+      disposeObject3D(this.awakenedGroup);
+      this.awakenedGroup = null;
+    }
+    this.awakenedWings = [];
+    this.awakenedHaloOuter = null;
+    this.awakenedHaloInner = null;
+    this.awakenedFootInner = null;
+    this.awakenedFootOuter = null;
+    this.awakenedSparks = [];
+  }
+
+  private rebuildAwakenedVisuals(): void {
+    this.clearAwakenedVisuals();
+    if (!this.isAwakened || !this.advancedClassId) return;
+    const cfg = ADVANCED_CLASS_CONFIGS[this.advancedClassId];
+    if (!cfg) return;
+
+    const root = new THREE.Group();
+    const colorHex = cfg.awakenedColor;
+
+    const addMat = (color: number, opacity: number) =>
+      new THREE.MeshBasicMaterial({
+        color,
+        transparent: true,
+        opacity,
+        side: THREE.DoubleSide,
+        blending: THREE.AdditiveBlending,
+        depthWrite: false,
+      });
+
+    // 1. 背後大型半透明 3D 覺醒光翼 或 旋轉神聖光輪
+    if (cfg.awakenedVisualStyle === 'wings') {
+      const wingPrimaryMat = addMat(colorHex, 0.56);
+      const wingCoreMat = addMat(0xffffff, 0.72);
+      const wingFeatherMat = addMat(colorHex, 0.36);
+
+      for (const side of [-1, 1] as const) {
+        const pivot = new THREE.Group();
+        pivot.position.set(side * 0.24, 1.48, -0.34);
+
+        // 主翼（三層漸層羽刃）
+        const upperWing = new THREE.Mesh(new THREE.ConeGeometry(0.32, 1.55, 4), wingPrimaryMat);
+        upperWing.scale.set(0.28, 1, 1.15);
+        upperWing.position.set(side * 0.68, 0.42, -0.14);
+        upperWing.rotation.z = -side * 1.05;
+        upperWing.rotation.y = side * 0.25;
+        pivot.add(upperWing);
+
+        const upperCore = new THREE.Mesh(new THREE.ConeGeometry(0.16, 1.25, 4), wingCoreMat);
+        upperCore.scale.set(0.22, 1, 0.85);
+        upperCore.position.set(side * 0.56, 0.38, -0.12);
+        upperCore.rotation.z = -side * 1.02;
+        upperCore.rotation.y = side * 0.22;
+        pivot.add(upperCore);
+
+        const midWing = new THREE.Mesh(new THREE.ConeGeometry(0.28, 1.32, 4), wingFeatherMat);
+        midWing.scale.set(0.25, 1, 1.1);
+        midWing.position.set(side * 0.78, 0.02, -0.18);
+        midWing.rotation.z = -side * 1.48;
+        midWing.rotation.y = side * 0.3;
+        pivot.add(midWing);
+
+        const lowerWing = new THREE.Mesh(new THREE.ConeGeometry(0.22, 0.98, 4), wingFeatherMat);
+        lowerWing.scale.set(0.24, 1, 0.95);
+        lowerWing.position.set(side * 0.52, -0.32, -0.16);
+        lowerWing.rotation.z = -side * 2.15;
+        lowerWing.rotation.y = side * 0.24;
+        pivot.add(lowerWing);
+
+        root.add(pivot);
+        this.awakenedWings.push({ pivot, side });
+      }
+    } else {
+      // 旋轉神聖光輪（背後雙環符文光輪＋八芒星尖）
+      const haloOuter = new THREE.Group();
+      haloOuter.position.set(0, 1.55, -0.44);
+
+      const outerRing = new THREE.Mesh(new THREE.TorusGeometry(0.92, 0.045, 8, 36), addMat(colorHex, 0.72));
+      haloOuter.add(outerRing);
+
+      const spikeMat = addMat(0xffffff, 0.78);
+      for (let i = 0; i < 8; i++) {
+        const ang = (i / 8) * Math.PI * 2;
+        const spike = new THREE.Mesh(new THREE.ConeGeometry(0.08, 0.36, 4), i % 2 === 0 ? spikeMat : addMat(colorHex, 0.65));
+        spike.position.set(Math.cos(ang) * 1.05, Math.sin(ang) * 1.05, 0);
+        spike.rotation.z = ang - Math.PI / 2;
+        haloOuter.add(spike);
+      }
+      root.add(haloOuter);
+      this.awakenedHaloOuter = haloOuter;
+
+      const haloInner = new THREE.Group();
+      haloInner.position.set(0, 1.55, -0.42);
+      const innerRing = new THREE.Mesh(new THREE.TorusGeometry(0.58, 0.032, 8, 24), addMat(0xfef08a, 0.78));
+      haloInner.add(innerRing);
+      const hexFrame = new THREE.Mesh(new THREE.RingGeometry(0.54, 0.62, 6), addMat(colorHex, 0.5));
+      haloInner.add(hexFrame);
+      root.add(haloInner);
+      this.awakenedHaloInner = haloInner;
+    }
+
+    // 2. 腳底雙層反向旋轉流金星陣
+    const footInner = new THREE.Group();
+    footInner.position.y = 0.09;
+    const innerStarRing = new THREE.Mesh(new THREE.RingGeometry(0.76, 0.92, 6), addMat(0xfde047, 0.72));
+    innerStarRing.rotation.x = -Math.PI / 2;
+    footInner.add(innerStarRing);
+    const innerStarRing2 = new THREE.Mesh(new THREE.RingGeometry(0.76, 0.92, 6), addMat(0xffffff, 0.52));
+    innerStarRing2.rotation.x = -Math.PI / 2;
+    innerStarRing2.rotation.z = Math.PI / 6;
+    footInner.add(innerStarRing2);
+    root.add(footInner);
+    this.awakenedFootInner = footInner;
+
+    const footOuter = new THREE.Group();
+    footOuter.position.y = 0.07;
+    const outerCircle = new THREE.Mesh(new THREE.RingGeometry(1.18, 1.34, 32), addMat(colorHex, 0.68));
+    outerCircle.rotation.x = -Math.PI / 2;
+    footOuter.add(outerCircle);
+    const outerTicks = new THREE.Mesh(new THREE.RingGeometry(1.02, 1.15, 8), addMat(0xfef08a, 0.45));
+    outerTicks.rotation.x = -Math.PI / 2;
+    footOuter.add(outerTicks);
+    root.add(footOuter);
+    this.awakenedFootOuter = footOuter;
+
+    // 3. 周身與武器旁上升星芒粒子（輕量 8 顆）
+    const sparkGeo = new THREE.OctahedronGeometry(0.068, 0);
+    const sparkGoldMat = addMat(0xfef08a, 0.92);
+    const sparkClassMat = addMat(colorHex, 0.88);
+    for (let i = 0; i < 8; i++) {
+      const mesh = new THREE.Mesh(sparkGeo, i % 2 === 0 ? sparkGoldMat : sparkClassMat);
+      root.add(mesh);
+      this.awakenedSparks.push({
+        mesh,
+        angle: (i / 8) * Math.PI * 2,
+        radius: 0.62 + (i % 3) * 0.22,
+        phase: (i / 8),
+        speed: 1.45 + (i % 2) * 0.55,
+      });
+    }
+
+    this.awakenedGroup = root;
+    this.bodyGroup.add(root);
   }
 
   private async loadExternalPlayerModel(
@@ -3252,6 +3444,35 @@ export class CharacterModel3D {
       this.bodyGroup.position.y = mCfg.riderOffsetY + mountBob * 0.85;
       this.shadowMesh.scale.set(1.45, 1, 1.75);
     }
+
+    // Lv.50 三轉神話覺醒光翼／光輪／雙層星陣與上升星芒即時動畫
+    if (this.awakenedGroup) {
+      for (const w of this.awakenedWings) {
+        const flap = Math.sin(this.idleTime * (isMoving ? 6.2 : 3.1)) * 0.22;
+        w.pivot.rotation.y = w.side * (0.18 + flap);
+      }
+      if (this.awakenedHaloOuter) {
+        this.awakenedHaloOuter.rotation.z += dt * 1.1;
+      }
+      if (this.awakenedHaloInner) {
+        this.awakenedHaloInner.rotation.z -= dt * 1.9;
+      }
+      if (this.awakenedFootInner) {
+        this.awakenedFootInner.rotation.y += dt * 1.6;
+      }
+      if (this.awakenedFootOuter) {
+        this.awakenedFootOuter.rotation.y -= dt * 1.15;
+      }
+      for (const sp of this.awakenedSparks) {
+        const cycle = (this.idleTime * 0.42 + sp.phase) % 1;
+        const ang = sp.angle + this.idleTime * sp.speed;
+        const r = sp.radius * (1 - cycle * 0.25);
+        sp.mesh.position.set(Math.cos(ang) * r, 0.22 + cycle * 2.1, Math.sin(ang) * r);
+        sp.mesh.rotation.y += dt * 4.5;
+        const s = Math.sin(cycle * Math.PI) * 1.15;
+        sp.mesh.scale.setScalar(Math.max(0.05, s));
+      }
+    }
   }
 
   public setActiveMount(mountId: MountId | null): void {
@@ -3494,6 +3715,7 @@ export class CharacterModel3D {
   dispose(): void {
     this.disposed = true;
     this.setActiveMount(null);
+    this.clearAwakenedVisuals();
     this.clearAdvancedClassAccessories();
     if (this.mixer) {
       this.mixer.stopAllAction();

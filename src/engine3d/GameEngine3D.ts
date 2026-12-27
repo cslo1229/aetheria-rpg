@@ -3,6 +3,8 @@ import {
   ADVANCED_CLASS_CONFIGS,
   ADVANCED_PROMOTE_LEVEL,
   ADVANCED_RESET_COST,
+  AWAKEN_COST,
+  AWAKEN_LEVEL,
   CLASS_CONFIGS,
   getDisplayClassName,
   isAdvancedClassForBase,
@@ -940,6 +942,15 @@ export class GameEngine3D {
     if (isCrit) {
       this.hitStopMs = 32;
       this.cameraController.shake(90, 0.16);
+      // 星辰裁決者覺醒被動：暴擊額外回復 8% 最大 MP
+      if (this.player && this.player.getAdvancedClass() === 'sharpshooter' && this.player.isAwakened()) {
+        const mpGain = Math.max(2, Math.round(this.player.derived.maxMp * 0.08));
+        const before = this.player.state.mp;
+        this.player.state.mp = Math.min(this.player.derived.maxMp, before + mpGain);
+        if (this.player.state.mp > before) {
+          this.vfx.spawnFloatingText(this.player.x, this.player.y, `+${mpGain} MP`, '#60a5fa', 13, 2.85);
+        }
+      }
     }
   }
 
@@ -1276,10 +1287,68 @@ export class GameEngine3D {
       this.player.setAdvancedClass(advancedClassId);
       this.audio.playSfx('levelUp');
       const cfg = ADVANCED_CLASS_CONFIGS[advancedClassId];
+      const awakenedNow = this.player.isAwakened();
+      const displayJob = awakenedNow ? cfg.awakenedName : cfg.name;
+      const displayUlt = awakenedNow ? cfg.awakenedUltimateName : cfg.ultimateName;
       this.emitToast(
         isSwitching
-          ? `✨ 已消耗 ${ADVANCED_RESET_COST.toLocaleString()}G 轉職為【${cfg.name}】！解鎖奧義「${cfg.ultimateName}」(R)`
-          : `🎉 恭喜晉升為【${cfg.name}】！解鎖第 6 格二轉奧義「${cfg.ultimateName}」(R)`,
+          ? `✨ 已消耗 ${ADVANCED_RESET_COST.toLocaleString()}G 轉職為【${displayJob}】！${awakenedNow ? '（保留神話覺醒狀態）' : ''}奧義「${displayUlt}」(R)`
+          : `🎉 恭喜晉升為【${displayJob}】！解鎖第 6 格二轉奧義「${displayUlt}」(R)`,
+        '#fde047',
+      );
+      if (this.multiplayer.isOnline()) {
+        const localNet = this.buildLocalNetworkState();
+        if (localNet) this.multiplayer.syncLocalPlayer(localNet, Date.now(), true);
+      }
+      this.saveProgressSilent(true);
+      this.syncCombatPowerLeaderboard();
+      this.emitHudSnapshot();
+    });
+
+    EventBus.on(GAME_EVENTS.ACTION_AWAKEN_CLASS, () => {
+      if (!this.player) return;
+      const advId = this.player.getAdvancedClass();
+      if (!advId) {
+        this.emitToast('請先完成 Lv.30 二轉職業晉升！', '#fca5a5');
+        return;
+      }
+      if (this.player.isAwakened()) {
+        this.emitToast('你已經完成 Lv.50 神話覺醒！', '#fde68a');
+        return;
+      }
+      if (this.player.state.level < AWAKEN_LEVEL) {
+        this.emitToast(`需要達 Lv.${AWAKEN_LEVEL} 才能進行三轉神話覺醒！`, '#fca5a5');
+        return;
+      }
+      if (this.player.state.gold < AWAKEN_COST) {
+        this.emitToast(`神話覺醒儀式需要 ${AWAKEN_COST.toLocaleString()}G！`, '#fca5a5');
+        return;
+      }
+      this.player.state.gold -= AWAKEN_COST;
+      this.player.setAwakened(true);
+      const cfg = ADVANCED_CLASS_CONFIGS[advId];
+      this.audio.playSfx('levelUp');
+      this.vfx.playAwakeningEffect(this.player.x, this.player.y, cfg.awakenedName, true);
+      this.multiplayer.pushLocalSystemMessage(
+        `🔥 傳說降臨！【${this.player.state.characterName}】完成神話覺醒，晉升為【${cfg.awakenedName}】！`,
+        this.currentMapId,
+        MAP_CONFIGS[this.currentMapId].shortName,
+      );
+      if (this.multiplayer.isOnline()) {
+        this.multiplayer.broadcastVfxEvent({
+          skillId: 'mythic_awakening',
+          x: Math.round(this.player.x),
+          y: Math.round(this.player.y),
+          angle: 0,
+          color: cfg.awakenedColor,
+          playerName: this.player.state.characterName,
+          awakenedTitle: cfg.awakenedName,
+        });
+        const localNet = this.buildLocalNetworkState();
+        if (localNet) this.multiplayer.syncLocalPlayer(localNet, Date.now(), true);
+      }
+      this.emitToast(
+        `🔥 神話覺醒完成！晉升為【${cfg.awakenedName}】（全屬性 +12%・奧義進化為「${cfg.awakenedUltimateName}」）！`,
         '#fde047',
       );
       this.saveProgressSilent(true);
@@ -2412,6 +2481,7 @@ export class GameEngine3D {
       name: this.player.state.characterName,
       classId: this.player.state.classId,
       advancedClassId: this.player.state.advancedClassId ?? null,
+      isAwakened: this.player.isAwakened(),
       gender: this.player.state.gender,
       level: this.player.state.level,
       x: Math.round(this.player.x),
@@ -2776,18 +2846,31 @@ export class GameEngine3D {
       const mpGain = Math.round(this.player.derived.maxMp * 0.4);
       this.player.healHp(hpHeal, false);
       this.player.state.mp = Math.min(this.player.derived.maxMp, this.player.state.mp + mpGain);
+      if (evt.isAwakened) {
+        const durMs = evt.durationMs ?? 5000;
+        const mShield = Math.round(this.player.derived.maxHp * 0.42);
+        this.player.grantShield(mShield, 'overhealShield', '聖域護盾', '#fef08a', durMs);
+        this.player.applyBuff('miracleHaste', '聖域神速 +20%攻速', '#fde047', durMs, 1);
+      }
       this.audio.playSfx('heal');
       this.vfx.spawnHolyPillar(this.player.x, this.player.y, 60, 0xfef08a, 660);
       this.vfx.spawnRingWave(this.player.x, this.player.y, 120, 0xffffff, 420);
       this.vfx.spawnFloatingText(
         this.player.x,
         this.player.y,
-        `✨ 聖光奇蹟 +${hpHeal}HP +${mpGain}MP`,
+        evt.isAwakened
+          ? `✨ 聖域奇蹟・護盾＋攻速+20%`
+          : `✨ 聖光奇蹟 +${hpHeal}HP +${mpGain}MP`,
         '#fef08a',
         18,
         3.1,
       );
-      this.emitToast(`✨ 小隊大主教「${evt.casterName}」施放聖光奇蹟，回復 70% HP 與 40% MP！`, '#fef08a');
+      this.emitToast(
+        evt.isAwakened
+          ? `✨ 小隊聖域大祭司「${evt.casterName}」施放覺醒聖光奇蹟，回復 70% HP／40% MP 並附帶 5 秒護盾與攻速 +20%！`
+          : `✨ 小隊大主教「${evt.casterName}」施放聖光奇蹟，回復 70% HP 與 40% MP！`,
+        '#fef08a',
+      );
       this.emitHudSnapshot();
     }
   }
@@ -2831,7 +2914,7 @@ export class GameEngine3D {
     this.syncCombatPowerLeaderboard();
   }
 
-  /** 收到同圖其他玩家的技能／普攻／二轉奧義／升級事件時，呼叫 VfxManager3D 播放對應高階 3D 特效 */
+  /** 收到同圖其他玩家的技能／普攻／二轉奧義／升級／覺醒事件時，呼叫 VfxManager3D 播放對應高階 3D 特效 */
   private playRemoteSkillVfx(evt: NetworkVfxEvent): void {
     if (!this.isPlaying) return;
     const remote = this.remotePlayersMap.get(evt.uid);
@@ -2848,6 +2931,25 @@ export class GameEngine3D {
       this.audio.playSfx('levelUpRemote');
       this.multiplayer.pushLocalSystemMessage(
         `✨ 恭喜【${who}】突破升至 Lv.${lv}！`,
+        this.currentMapId,
+        MAP_CONFIGS[this.currentMapId].shortName,
+      );
+      return;
+    }
+
+    if (evt.skillId === 'mythic_awakening') {
+      const px = remote ? remote.x : evt.x;
+      const py = remote ? remote.y : evt.y;
+      const who = evt.playerName?.trim() || remote?.name || '冒險者';
+      const title = evt.awakenedTitle?.trim() || '神話覺醒者';
+      if (remote) {
+        remote.isAwakened = true;
+        remote.model.applyAwakenedVisuals(remote.advancedClassId, true);
+      }
+      this.vfx.playAwakeningEffect(px, py, title, false);
+      this.audio.playSfx('levelUpRemote');
+      this.multiplayer.pushLocalSystemMessage(
+        `🔥 傳說降臨！【${who}】完成神話覺醒，晉升為【${title}】！`,
         this.currentMapId,
         MAP_CONFIGS[this.currentMapId].shortName,
       );
@@ -3178,7 +3280,7 @@ export class GameEngine3D {
             statusEffect: venomStatus,
           });
           if (res.damage > 0 && adv === 'berserker') {
-            this.player.applyLifesteal(res.damage, 0.06);
+            this.player.applyLifesteal(res.damage, this.player.isAwakened() ? 0.12 : 0.06);
           }
           this.registerComboHit(res.isCrit);
           if (res.killed) this.handleMonsterKilled(m);
@@ -3282,38 +3384,52 @@ export class GameEngine3D {
    * - 收集過去 15 秒內所有參戰玩家 uid＋同圖 1000 單位內小隊隊友，廣播 kill_events（獨立掉落不搶裝）
    * - 若房主本人也在參戰或同隊清單中（或單機模式），立即領取自己的獨立獎勵
    */
-  private handleMonsterKilled(monster: Monster3D): void {
+  private handleMonsterKilled(monster: Monster3D, poisonChainDepth = 0): void {
     if (!this.player) return;
     const myUid = this.multiplayer.getMyUid();
+    const awakened = this.player.isAwakened();
 
-    // 劇毒大師被動：中毒怪物死亡時觸發範圍毒爆
+    // 幻影夜刃（暗影刺客覺醒）被動：擊殺目標立即重置「暗影步」冷卻
+    if (awakened && this.player.getAdvancedClass() === 'shadow_assassin') {
+      this.skillSystem.resetSkillCooldown('thief_t3');
+    }
+
+    // 劇毒大師／瘟疫君主被動：中毒怪物死亡時觸發範圍毒爆（覺醒後可連鎖傳染）
     if (
       this.player.getAdvancedClass() === 'venom_master' &&
-      (monster.diedWhilePoisoned || monster.hasStatus('poison'))
+      (monster.diedWhilePoisoned || monster.hasStatus('poison')) &&
+      poisonChainDepth <= (awakened ? 3 : 0)
     ) {
-      const blastR = 145;
+      const blastR = awakened ? 195 : 145;
       const pAtk = this.player.getEffectivePhysicalAttack();
-      this.vfx.spawnRingWave(monster.x, monster.y, blastR, 0x22c55e, 340);
-      this.vfx.spawnBurstParticles(monster.x, monster.y, 0x4ade80, 14, 120, 1.15);
-      this.vfx.spawnFloatingText(monster.x, monster.y, '☠️ 劇毒爆裂！', '#4ade80', 16, 2.9);
+      this.vfx.spawnRingWave(monster.x, monster.y, blastR, 0x22c55e, 360);
+      this.vfx.spawnBurstParticles(monster.x, monster.y, 0x4ade80, awakened ? 20 : 14, 140, 1.2);
+      this.vfx.spawnFloatingText(
+        monster.x,
+        monster.y,
+        poisonChainDepth > 0 ? '☠️ 瘟疫連鎖毒爆！' : '☠️ 劇毒爆裂！',
+        '#4ade80',
+        16,
+        2.9,
+      );
       for (const other of this.monsters) {
         if (other === monster || !other.isAlive()) continue;
         if (Math.hypot(other.x - monster.x, other.y - monster.y) <= blastR + other.config.bodyRadius) {
           const blastRes = this.applyLocalDamageToMonster(other, {
             rawAttack: pAtk,
             critChance: this.player.getEffectiveCritChance(),
-            multiplier: 1.15,
+            multiplier: awakened ? 1.45 : 1.15,
             sourceX: monster.x,
             sourceY: monster.y,
             options: { knockbackForce: 95 },
             statusEffect: {
               type: 'poison',
-              durationMs: 4000,
-              tickDamage: Math.max(12, Math.round(pAtk * 0.25)),
+              durationMs: awakened ? 5000 : 4000,
+              tickDamage: Math.max(12, Math.round(pAtk * (awakened ? 0.34 : 0.25))),
             },
           });
           if (blastRes.killed) {
-            this.handleMonsterKilled(other);
+            this.handleMonsterKilled(other, poisonChainDepth + 1);
           }
         }
       }
@@ -4847,6 +4963,20 @@ export class GameEngine3D {
                 attacker.x,
                 attacker.y,
               );
+              if (hit.reflectedDamage && hit.reflectedDamage > 0 && attacker.isAlive()) {
+                const refRes = this.applyLocalDamageToMonster(attacker, {
+                  rawAttack: hit.reflectedDamage,
+                  critChance: 0,
+                  multiplier: 1,
+                  sourceX: this.player.x,
+                  sourceY: this.player.y,
+                  options: { ignoreDefenseRatio: 1, knockbackForce: 60 },
+                });
+                this.vfx.spawnFloatingText(attacker.x, attacker.y, `🛡️反傷 ${hit.reflectedDamage}`, '#fde047', 15, 2.75);
+                if (refRes.killed) {
+                  this.handleMonsterKilled(attacker);
+                }
+              }
               if (hit.tookDamage) {
                 this.audio.playSfx('hit');
                 // 怪物近戰附加狀態（寒霜巨人緩速／熔岩怪灼燒）
@@ -5121,6 +5251,7 @@ export class GameEngine3D {
       guildColor: gMeta.guildColor,
       classId: this.player.state.classId,
       advancedClassId: this.player.state.advancedClassId ?? null,
+      isAwakened: this.player.isAwakened(),
       level: this.player.state.level,
       mapId: this.currentMapId,
       mapName: activeTrialStage ? activeTrialStage.name : mapCfg.shortName,
@@ -5203,8 +5334,13 @@ export class GameEngine3D {
       mapName: activeTrialStage ? activeTrialStage.name : mapCfg.shortName,
       classId: this.player.state.classId,
       advancedClassId: this.player.state.advancedClassId ?? null,
+      isAwakened: this.player.isAwakened(),
       gender: this.player.state.gender,
-      className: getDisplayClassName(this.player.state.classId, this.player.state.advancedClassId),
+      className: getDisplayClassName(
+        this.player.state.classId,
+        this.player.state.advancedClassId,
+        this.player.isAwakened(),
+      ),
       level: this.player.state.level,
       exp: Math.floor(this.player.state.exp),
       expToNext: getExpToNextLevel(this.player.state.level),

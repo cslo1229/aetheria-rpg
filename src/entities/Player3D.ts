@@ -93,6 +93,7 @@ export class Player3D {
       classId: this.state.classId,
       gender: this.state.gender,
       advancedClassId: this.state.advancedClassId ?? null,
+      isAwakened: Boolean(this.state.advancedClassId && this.state.isAwakened),
     });
 
     // 武器強化腳底靈光環
@@ -175,14 +176,35 @@ export class Player3D {
     return this.state.advancedClassId ?? null;
   }
 
+  isAwakened(): boolean {
+    return Boolean(this.state.advancedClassId && this.state.isAwakened);
+  }
+
   setAdvancedClass(advId: AdvancedClassId | null): void {
     this.state.advancedClassId = advId;
+    if (!advId) {
+      this.state.isAwakened = false;
+    }
     this.model.applyAdvancedClassVisuals(advId);
+    this.model.applyAwakenedVisuals(advId, this.isAwakened());
     this.recalculateDerivedStats();
     if (advId) {
       this.vfx.spawnHolyPillar(this.x, this.y, 58, 0xfacc15, 850);
       this.vfx.spawnRingWave(this.x, this.y, 130, 0xfde047, 520);
       this.vfx.spawnBurstParticles(this.x, this.y, 0xfacc15, 24, 140, 1.3);
+    }
+  }
+
+  setAwakened(awakened: boolean): void {
+    const valid = Boolean(this.state.advancedClassId && awakened);
+    this.state.isAwakened = valid;
+    this.model.applyAwakenedVisuals(this.state.advancedClassId ?? null, valid);
+    const prevMaxHp = this.derived.maxHp;
+    const prevMaxMp = this.derived.maxMp;
+    this.recalculateDerivedStats();
+    if (valid) {
+      this.state.hp = Math.min(this.derived.maxHp, this.state.hp + Math.max(0, this.derived.maxHp - prevMaxHp));
+      this.state.mp = Math.min(this.derived.maxMp, this.state.mp + Math.max(0, this.derived.maxMp - prevMaxMp));
     }
   }
 
@@ -193,7 +215,7 @@ export class Player3D {
     color: string,
     durationMs: number,
   ): void {
-    const cap = Math.round(this.derived.maxHp * 0.65);
+    const cap = Math.round(this.derived.maxHp * 0.92);
     this.shieldPool = Math.min(cap, Math.max(this.shieldPool, Math.round(amount)));
     this.applyBuff(type, label, color, durationMs, 1);
   }
@@ -247,6 +269,7 @@ export class Player3D {
       this.state.equippedGear,
       this.state.gearRolls,
       this.guildHpBonusPct,
+      this.isAwakened(),
     );
     const petBonus = getPetBonuses(this.state.equippedPetId);
     if (petBonus.maxHpFlat) {
@@ -393,11 +416,14 @@ export class Player3D {
     if (this.hasBuff('critHaste')) {
       speedFactor *= 0.8;
     }
+    if (this.hasBuff('miracleHaste')) {
+      speedFactor *= 0.8;
+    }
     const rage = this.getBerserkerRageRatio();
     if (rage > 0) {
       speedFactor *= Math.max(0.65, 1 - rage);
     }
-    return Math.max(130, Math.round(this.derived.attackIntervalMs * speedFactor));
+    return Math.max(120, Math.round(this.derived.attackIntervalMs * speedFactor));
   }
 
   getEffectiveMoveSpeed(): number {
@@ -649,7 +675,7 @@ export class Player3D {
     rawAttack: number,
     sourceX: number,
     sourceY: number,
-  ): { tookDamage: boolean; died: boolean; damage: number } {
+  ): { tookDamage: boolean; died: boolean; damage: number; reflectedDamage?: number } {
     if (this.invulnTimerMs > 0 || isInsideSafeZone(this.x, this.y, this.state.mapId)) {
       return { tookDamage: false, died: false, damage: 0 };
     }
@@ -664,6 +690,9 @@ export class Player3D {
     }
 
     let damage = CombatSystem.rollMonsterDamage(rawAttack, this.getEffectiveDefense());
+    const reflectedDamage = this.hasBuff('paladinReflect')
+      ? Math.max(1, Math.round(damage * 0.25))
+      : 0;
 
     // 聖殿騎士被動：受到傷害 -20%
     if (this.state.advancedClassId === 'paladin') {
@@ -679,7 +708,12 @@ export class Player3D {
       damage = Math.max(1, Math.round(damage * 0.65));
     }
 
-    if (this.hasBuff('sanctuaryShield')) {
+    // 血獄戰神覺醒：血怒狂斬期間霸體減傷 35%
+    if (this.hasBuff('berserkerSuperArmor')) {
+      damage = Math.max(1, Math.round(damage * 0.65));
+    }
+
+    if (this.hasBuff('sanctuaryShield') || this.hasBuff('miracleHaste')) {
       damage = Math.max(1, Math.round(damage * 0.75));
     }
 
@@ -714,19 +748,21 @@ export class Player3D {
 
     if (damage > 0) {
       this.model.triggerHitFlash(130);
-      const angle = Math.atan2(this.y - sourceY, this.x - sourceX);
-      this.knockVx = Math.cos(angle) * 195;
-      this.knockVy = Math.sin(angle) * 195;
-      this.knockbackTimerMs = 140;
+      if (!this.hasBuff('berserkerSuperArmor')) {
+        const angle = Math.atan2(this.y - sourceY, this.x - sourceX);
+        this.knockVx = Math.cos(angle) * 195;
+        this.knockVy = Math.sin(angle) * 195;
+        this.knockbackTimerMs = 140;
+      }
 
       this.vfx.spawnFloatingText(this.x, this.y, `-${damage}`, '#f87171', 20, 2.7);
       this.vfx.shakeCamera(110, 0.22);
     }
 
     if (this.state.hp <= 0) {
-      return { tookDamage: true, died: true, damage };
+      return { tookDamage: true, died: true, damage, reflectedDamage };
     }
-    return { tookDamage: damage > 0, died: false, damage };
+    return { tookDamage: damage > 0 || reflectedDamage > 0, died: false, damage, reflectedDamage };
   }
 
   healHp(amount: number, showText = true, allowOverhealShield = false): number {

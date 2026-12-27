@@ -213,7 +213,8 @@ export class WorldOverlay {
         } else {
           gLine.style.display = 'none';
         }
-        nLine.textContent = `Lv.${player.state.level} ${player.state.characterName}`;
+        const awakenStar = player.isAwakened() ? '✦ ' : '';
+        nLine.textContent = `${awakenStar}Lv.${player.state.level} ${player.state.characterName}`;
       } else {
         this.localPlayerGuildEl.style.display = 'none';
       }
@@ -271,9 +272,10 @@ export class WorldOverlay {
       entry.label.classList.toggle('party-member', rp.isPartyMember);
       entry.label.classList.toggle('other-player', !rp.isPartyMember);
       entry.root.classList.toggle('party-member', rp.isPartyMember);
+      const rpStar = rp.isAwakened ? '✦ ' : '';
       entry.label.textContent = rp.isPartyMember
-        ? `🛡 Lv.${rp.level} ${rp.name}`
-        : `Lv.${rp.level} ${rp.name}`;
+        ? `🛡 ${rpStar}Lv.${rp.level} ${rp.name}`
+        : `${rpStar}Lv.${rp.level} ${rp.name}`;
       const ratio = Math.max(0, Math.min(1, rp.hp / Math.max(1, rp.maxHp)));
       entry.fill.style.width = `${ratio * 100}%`;
     }

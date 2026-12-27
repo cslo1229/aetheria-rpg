@@ -28,16 +28,18 @@ export class PortraitRenderer3D {
     classId: ClassId,
     gender: Gender,
     advancedClassId?: AdvancedClassId | null,
+    isAwakened = false,
   ): string {
-    return `${classId}_${gender}_${advancedClassId || 'base'}`;
+    return `${classId}_${gender}_${advancedClassId || 'base'}${advancedClassId && isAwakened ? '_aw' : ''}`;
   }
 
   public static getCachedPortrait(
     classId: ClassId,
     gender: Gender,
     advancedClassId?: AdvancedClassId | null,
+    isAwakened = false,
   ): string | null {
-    return this.cache.get(this.buildKey(classId, gender, advancedClassId)) ?? null;
+    return this.cache.get(this.buildKey(classId, gender, advancedClassId, isAwakened)) ?? null;
   }
 
   private static ensureContext(): boolean {
@@ -93,8 +95,9 @@ export class PortraitRenderer3D {
     classId: ClassId,
     gender: Gender,
     advancedClassId?: AdvancedClassId | null,
+    isAwakened = false,
   ): Promise<string | null> {
-    const key = this.buildKey(classId, gender, advancedClassId);
+    const key = this.buildKey(classId, gender, advancedClassId, isAwakened);
     const cached = this.cache.get(key);
     if (cached) return Promise.resolve(cached);
 
@@ -109,7 +112,12 @@ export class PortraitRenderer3D {
             resolve(hit);
             return;
           }
-          const url = await this.captureSingle(classId, gender, advancedClassId ?? null);
+          const url = await this.captureSingle(
+            classId,
+            gender,
+            advancedClassId ?? null,
+            Boolean(advancedClassId && isAwakened),
+          );
           if (url) {
             this.cache.set(key, url);
           }
@@ -131,6 +139,7 @@ export class PortraitRenderer3D {
     classId: ClassId,
     gender: Gender,
     advancedClassId: AdvancedClassId | null,
+    isAwakened = false,
   ): Promise<string | null> {
     if (!this.ensureContext() || !this.renderer || !this.scene || !this.camera) {
       return null;
@@ -143,6 +152,7 @@ export class PortraitRenderer3D {
         classId,
         gender,
         advancedClassId,
+        isAwakened,
       });
       await model.whenReady();
 

@@ -185,6 +185,7 @@ export class SaveSystem {
       highestTowerFloor: 0,
       trialBestStars: {},
       advancedClassId: null,
+      isAwakened: false,
       unlockedPets: [],
       equippedPetId: null,
       unlockedMounts: [],
@@ -428,9 +429,15 @@ export class SaveSystem {
       },
       highestTowerFloor,
       trialBestStars,
-      advancedClassId: isAdvancedClassForBase(normalizedClassId, parsed.advancedClassId)
-        ? parsed.advancedClassId
-        : null,
+      ...(() => {
+        const validAdv = isAdvancedClassForBase(normalizedClassId, parsed.advancedClassId)
+          ? parsed.advancedClassId
+          : null;
+        return {
+          advancedClassId: validAdv,
+          isAwakened: Boolean(validAdv && parsed.isAwakened === true),
+        };
+      })(),
       ...(() => {
         const unlockedPets: PetId[] = Array.isArray(parsed.unlockedPets)
           ? Array.from(new Set(parsed.unlockedPets.filter((id): id is PetId => isValidPetId(id))))

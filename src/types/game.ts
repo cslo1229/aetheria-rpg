@@ -36,7 +36,7 @@ export type MonsterRace = 'beast' | 'humanoid' | 'undead' | 'dragon' | 'elementa
 
 export type SkillTier = 1 | 2 | 3 | 4 | 5;
 
-export type MonsterStatusType = 'poison' | 'burn' | 'slow' | 'stun' | 'weaken';
+export type MonsterStatusType = 'poison' | 'burn' | 'slow' | 'stun' | 'weaken' | 'defDown';
 
 export type PlayerBuffType =
   | 'warCry'
@@ -47,6 +47,9 @@ export type PlayerBuffType =
   | 'critHaste'
   | 'sanctuaryShield'
   | 'paladinShield'
+  | 'paladinReflect'
+  | 'berserkerSuperArmor'
+  | 'miracleHaste'
   | 'overhealShield'
   | 'chilled'
   | 'burning';
@@ -466,6 +469,7 @@ export interface SaveData {
   bestBossClearMs?: number;
   trialBestStars?: Record<string, number>;
   advancedClassId?: AdvancedClassId | null;
+  isAwakened?: boolean;
   unlockedPets?: PetId[];
   equippedPetId?: PetId | null;
   unlockedMounts?: MountId[];
@@ -499,6 +503,7 @@ export interface SkillSlotSnapshot {
 export interface UltimateSlotSnapshot {
   unlocked: boolean;
   advancedClassId: AdvancedClassId | null;
+  isAwakened?: boolean;
   name: string;
   shortName: string;
   description: string;
@@ -525,6 +530,16 @@ export interface AdvancedClassConfig {
   ultimateMpCost: number;
   ultimateCooldownMs: number;
   visualSummary: string;
+  awakenedName: string;
+  awakenedEnglishName: string;
+  awakenedRoleLabel: string;
+  awakenedPassiveDesc: string;
+  awakenedUltimateName: string;
+  awakenedUltimateShortName: string;
+  awakenedUltimateDesc: string;
+  awakenedVisualStyle: 'wings' | 'halo';
+  awakenedColor: number;
+  awakenedHex: string;
 }
 
 export interface ActiveBuffSnapshot {
@@ -563,6 +578,7 @@ export interface OnlinePresencePlayer {
   guildColor?: string | null;
   classId: ClassId;
   advancedClassId?: AdvancedClassId | null;
+  isAwakened?: boolean;
   level: number;
   mapId: MapId;
   mapName: string;
@@ -631,6 +647,7 @@ export interface HudSnapshot {
   mapName: string;
   classId: ClassId;
   advancedClassId: AdvancedClassId | null;
+  isAwakened: boolean;
   gender: Gender;
   className: string;
   level: number;
@@ -726,6 +743,7 @@ export interface NetworkPlayerState {
   name: string;
   classId: ClassId;
   advancedClassId?: AdvancedClassId | null;
+  isAwakened?: boolean;
   gender: Gender;
   level: number;
   x: number;
@@ -808,6 +826,7 @@ export interface NetworkVfxEvent {
   targetY?: number;
   playerName?: string;
   newLevel?: number;
+  awakenedTitle?: string;
   timestamp: number;
 }
 
@@ -820,6 +839,7 @@ export interface NetworkSupportEvent {
   radius: number;
   amount: number; // heal amount, shield amount, or buff level
   durationMs?: number;
+  isAwakened?: boolean;
   timestamp: number;
 }
 

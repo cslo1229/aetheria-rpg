@@ -1148,16 +1148,16 @@ export class HudOverlay {
   }
 
   private updateSnapshot(s: HudSnapshot): void {
-    const portraitKey = PortraitRenderer3D.buildKey(s.classId, s.gender, s.advancedClassId);
+    const portraitKey = PortraitRenderer3D.buildKey(s.classId, s.gender, s.advancedClassId, s.isAwakened);
     if (this.portraitImg.dataset.tex !== portraitKey) {
       this.portraitImg.dataset.tex = portraitKey;
-      const cached3d = PortraitRenderer3D.getCachedPortrait(s.classId, s.gender, s.advancedClassId);
+      const cached3d = PortraitRenderer3D.getCachedPortrait(s.classId, s.gender, s.advancedClassId, s.isAwakened);
       if (cached3d) {
         this.portraitImg.src = cached3d;
       } else {
         const texKey = getClassTextureKey(s.classId, s.gender);
         this.portraitImg.src = SpriteTextureFactory.getPortraitDataUrl(texKey);
-        void PortraitRenderer3D.getPortraitDataUrl(s.classId, s.gender, s.advancedClassId).then((url) => {
+        void PortraitRenderer3D.getPortraitDataUrl(s.classId, s.gender, s.advancedClassId, s.isAwakened).then((url) => {
           if (url && this.portraitImg.dataset.tex === portraitKey) {
             this.portraitImg.src = url;
           }
@@ -1169,7 +1169,8 @@ export class HudOverlay {
     const myGuildPrefix = s.guild
       ? `<span style="color:${s.guild.color};font-weight:900">[${this.escapeText(s.guild.tag)}]</span> `
       : '';
-    this.classTitle.innerHTML = `${myGuildPrefix}${this.escapeText(s.characterName)} · ${this.escapeText(s.className)}(${getGenderLabel(s.gender)})`;
+    const awakenBadge = s.isAwakened ? `<span style="color:#fde047;font-weight:900">✦</span> ` : '';
+    this.classTitle.innerHTML = `${myGuildPrefix}${awakenBadge}${this.escapeText(s.characterName)} · ${this.escapeText(s.className)}(${getGenderLabel(s.gender)})`;
     this.zoneBadge.textContent = s.zoneName;
     this.zoneBadge.classList.toggle('wild', s.zone === 'wilderness');
 
@@ -1510,20 +1511,23 @@ export class HudOverlay {
       const ultIconId = ult.advancedClassId ? ADVANCED_CLASS_CONFIGS[ult.advancedClassId]?.ultimateId ?? 'lock' : 'lock';
       const ultSvg = getSkillIconSvg(ultIconId);
 
+      const isAwk = Boolean(ult.isAwakened);
       this.desktopUltSlot.root.style.display = 'flex';
       this.desktopUltSlot.root.classList.toggle('low-mp', lowMp);
+      this.desktopUltSlot.root.classList.toggle('awakened', isAwk);
       if (this.desktopUltSlot.orb.dataset.iconKey !== ultIconId) {
         this.desktopUltSlot.orb.dataset.iconKey = ultIconId;
         this.desktopUltSlot.orb.innerHTML = ultSvg;
       }
       this.desktopUltSlot.sub.textContent = `${ult.mpCost} MP`;
-      this.desktopUltSlot.sub.style.color = lowMp ? '#7dd3fc' : '#fde047';
+      this.desktopUltSlot.sub.style.color = lowMp ? '#7dd3fc' : isAwk ? '#fda4af' : '#fde047';
       this.desktopUltSlot.cd.style.setProperty('--cd-deg', `${deg}deg`);
       this.desktopUltSlot.cd.textContent = cdStr;
-      this.desktopUltSlot.root.dataset.tooltip = `★ 二轉奧義【${ult.name}】（耗魔 ${ult.mpCost} MP）｜${ult.description}｜左鍵點擊或按 R 施放`;
+      this.desktopUltSlot.root.dataset.tooltip = `${isAwk ? '🔥 覺醒神話奧義' : '★ 二轉奧義'}【${ult.name}】（耗魔 ${ult.mpCost} MP）｜${ult.description}｜左鍵點擊或按 R 施放`;
 
       this.touchUltBtn.root.style.display = 'flex';
       this.touchUltBtn.root.classList.toggle('low-mp', lowMp);
+      this.touchUltBtn.root.classList.toggle('awakened', isAwk);
       if (this.touchUltBtn.iconEl.dataset.iconKey !== ultIconId) {
         this.touchUltBtn.iconEl.dataset.iconKey = ultIconId;
         this.touchUltBtn.iconEl.innerHTML = ultSvg;

@@ -3,6 +3,8 @@ import { AdvancedClassConfig, AdvancedClassId, ClassConfig, ClassId, Gender } fr
 
 export const ADVANCED_PROMOTE_LEVEL = 30;
 export const ADVANCED_RESET_COST = 2000;
+export const AWAKEN_LEVEL = 50;
+export const AWAKEN_COST = 3000;
 
 export const CLASS_CONFIGS: Record<ClassId, ClassConfig> = {
   warrior: {
@@ -136,6 +138,16 @@ export const ADVANCED_CLASS_CONFIGS: Record<AdvancedClassId, AdvancedClassConfig
     ultimateMpCost: 34,
     ultimateCooldownMs: 14000,
     visualSummary: '白金寬大十字肩甲＋白色金邊長披風＋發光十字巨盾＋聖光長劍＋金色六芒星光環',
+    awakenedName: '神聖十字軍',
+    awakenedEnglishName: 'Holy Crusader',
+    awakenedRoleLabel: '不滅神盾・神聖反傷',
+    awakenedPassiveDesc: '全基礎屬性 +12%；覺醒「聖盾領域」冷卻 -2 秒、護盾厚度 +40%，並附加 5 秒 25% 反傷。',
+    awakenedUltimateName: '覺醒・聖盾領域',
+    awakenedUltimateShortName: '神盾',
+    awakenedUltimateDesc: '展開神聖反傷巨盾光幕，護盾厚度 +40%、冷卻 -2 秒，為全隊附加厚盾與減傷，自身附加 25% 反傷。',
+    awakenedVisualStyle: 'wings',
+    awakenedColor: 0xfde047,
+    awakenedHex: '#f59e0b',
   },
   berserker: {
     id: 'berserker',
@@ -154,6 +166,16 @@ export const ADVANCED_CLASS_CONFIGS: Record<AdvancedClassId, AdvancedClassConfig
     ultimateMpCost: 32,
     ultimateCooldownMs: 13000,
     visualSummary: '暗黑雙角戰盔＋猩紅破邊戰披＋烈焰鋸齒巨劍＋赤紅沸騰地面光環',
+    awakenedName: '血獄戰神',
+    awakenedEnglishName: 'Blood Warlord',
+    awakenedRoleLabel: '霸體狂屠・嗜血不滅',
+    awakenedPassiveDesc: '全基礎屬性 +12%；「血怒狂斬」增至 8 段、期間霸體減傷 35% 且普攻／奧義吸血翻倍。',
+    awakenedUltimateName: '覺醒・血怒狂斬',
+    awakenedUltimateShortName: '血獄',
+    awakenedUltimateDesc: '化身血獄戰神連續狂斬 8 段，期間獲得 35% 霸體減傷且吸血效果翻倍。',
+    awakenedVisualStyle: 'wings',
+    awakenedColor: 0xf43f5e,
+    awakenedHex: '#e11d48',
   },
   venom_master: {
     id: 'venom_master',
@@ -172,6 +194,16 @@ export const ADVANCED_CLASS_CONFIGS: Record<AdvancedClassId, AdvancedClassConfig
     ultimateMpCost: 30,
     ultimateCooldownMs: 14000,
     visualSummary: '深綠瘟疫面罩飾件＋背後雙發光翠綠毒液罐＋滴毒翠綠曲刃＋翠綠毒泡光環',
+    awakenedName: '瘟疫君主',
+    awakenedEnglishName: 'Plague Sovereign',
+    awakenedRoleLabel: '連鎖疫爆・絕命腐蝕',
+    awakenedPassiveDesc: '全基礎屬性 +12%；「萬毒領域」範圍 +35%、傷害 +40%，且中毒死亡毒爆會連鎖傳染擴散。',
+    awakenedUltimateName: '覺醒・萬毒領域',
+    awakenedUltimateShortName: '疫域',
+    awakenedUltimateDesc: '召喚超大範圍瘟疫毒沼（範圍 +35%、傷害 +40%），腐蝕緩速並引爆連鎖劇毒傳染。',
+    awakenedVisualStyle: 'halo',
+    awakenedColor: 0x4ade80,
+    awakenedHex: '#16a34a',
   },
   shadow_assassin: {
     id: 'shadow_assassin',
@@ -190,6 +222,16 @@ export const ADVANCED_CLASS_CONFIGS: Record<AdvancedClassId, AdvancedClassConfig
     ultimateMpCost: 32,
     ultimateCooldownMs: 13000,
     visualSummary: '飄逸紫黑長圍巾＋暗影肩飾＋雙手幽紫弧形彎刃＋深紫殘影地面光環',
+    awakenedName: '幻影夜刃',
+    awakenedEnglishName: 'Phantom Nightblade',
+    awakenedRoleLabel: '無限影殺・瞬步重置',
+    awakenedPassiveDesc: '全基礎屬性 +12%；「影分身絕殺」殘影連斬加倍（8 段），擊殺目標立即重置「暗影步」冷卻。',
+    awakenedUltimateName: '覺醒・影分身絕殺',
+    awakenedUltimateShortName: '幻殺',
+    awakenedUltimateDesc: '釋放雙倍暗影分身發動 8 段必爆瞬斬，擊殺敵人立即刷新「暗影步」冷卻。',
+    awakenedVisualStyle: 'wings',
+    awakenedColor: 0xc084fc,
+    awakenedHex: '#9333ea',
   },
   storm_ranger: {
     id: 'storm_ranger',
@@ -208,6 +250,16 @@ export const ADVANCED_CLASS_CONFIGS: Record<AdvancedClassId, AdvancedClassConfig
     ultimateMpCost: 32,
     ultimateCooldownMs: 13000,
     visualSummary: '插羽青色遊俠帽＋半透明青色疾風小羽翼＋青光風旋精靈長弓＋氣流地面光環',
+    awakenedName: '蒼穹風行者',
+    awakenedEnglishName: 'Skywind Strider',
+    awakenedRoleLabel: '颶風彈幕・風壓控場',
+    awakenedPassiveDesc: '全基礎屬性 +12%；「疾風追蹤箭陣」射出箭數翻倍（14 枚），命中附帶強效風壓擊退。',
+    awakenedUltimateName: '覺醒・疾風追蹤箭陣',
+    awakenedUltimateShortName: '蒼穹',
+    awakenedUltimateDesc: '呼喚蒼穹風暴射出 14 枚追蹤風箭，命中爆發風壓將敵人震退。',
+    awakenedVisualStyle: 'wings',
+    awakenedColor: 0x22d3ee,
+    awakenedHex: '#06b6d4',
   },
   sharpshooter: {
     id: 'sharpshooter',
@@ -226,6 +278,16 @@ export const ADVANCED_CLASS_CONFIGS: Record<AdvancedClassId, AdvancedClassConfig
     ultimateMpCost: 34,
     ultimateCooldownMs: 13500,
     visualSummary: '星藍鷹羽頭冠與單邊瞄準目鏡＋星藍能量箭袋＋機械星鋼複合長弓＋星藍準星光環',
+    awakenedName: '星辰裁決者',
+    awakenedEnglishName: 'Astral Arbiter',
+    awakenedRoleLabel: '雙星貫穿・暴擊回魔',
+    awakenedPassiveDesc: '全基礎屬性 +12%；暴擊時額外回復 8% 最大 MP，「貫星一擊」進化為雙重貫穿星光束。',
+    awakenedUltimateName: '雙重貫穿星光束',
+    awakenedUltimateShortName: '雙星',
+    awakenedUltimateDesc: '連續轟出兩道超長距離貫穿星光束，無視防禦、對 Boss +40% 傷害並觸發暴擊回魔。',
+    awakenedVisualStyle: 'halo',
+    awakenedColor: 0x60a5fa,
+    awakenedHex: '#2563eb',
   },
   summoner: {
     id: 'summoner',
@@ -244,6 +306,16 @@ export const ADVANCED_CLASS_CONFIGS: Record<AdvancedClassId, AdvancedClassConfig
     ultimateMpCost: 42,
     ultimateCooldownMs: 18000,
     visualSummary: '彎角紫金符文王冠＋背後旋轉 2 顆紫金召喚法球＋魔核秘術圖騰法杖＋紫金召喚陣',
+    awakenedName: '萬靈大召師',
+    awakenedEnglishName: 'Arch Summoner',
+    awakenedRoleLabel: '三靈共鳴・炎魔皇降臨',
+    awakenedPassiveDesc: '全基礎屬性 +12%；常駐奧術精靈上限增至 3 隻，炎魔領主進化為體型 1.3 倍的「滅世炎魔皇」。',
+    awakenedUltimateName: '召喚滅世炎魔皇',
+    awakenedUltimateShortName: '炎皇',
+    awakenedUltimateDesc: '召喚體型放大 1.3 倍的「滅世炎魔皇」持續 20 秒，以更大範圍烈焰浪潮橫掃戰場。',
+    awakenedVisualStyle: 'halo',
+    awakenedColor: 0xe879f9,
+    awakenedHex: '#a855f7',
   },
   archmage: {
     id: 'archmage',
@@ -262,6 +334,16 @@ export const ADVANCED_CLASS_CONFIGS: Record<AdvancedClassId, AdvancedClassConfig
     ultimateMpCost: 44,
     ultimateCooldownMs: 16000,
     visualSummary: '星辰尖頂大法師帽＋背後冰火雷三色元素寶石環＋發光星辰權杖＋三色元素光環',
+    awakenedName: '奧術賢王',
+    awakenedEnglishName: 'Arcane Sovereign',
+    awakenedRoleLabel: '三連星隕・極速詠唱',
+    awakenedPassiveDesc: '全基礎屬性 +12%；全技能與奧義冷卻時間 -12%，奧義進化為「三連星隕天災」。',
+    awakenedUltimateName: '三連星隕天災',
+    awakenedUltimateShortName: '三隕',
+    awakenedUltimateDesc: '連續砸落 3 波超大範圍滅世元素隕石與強震轟炸，毀天滅地。',
+    awakenedVisualStyle: 'halo',
+    awakenedColor: 0x818cf8,
+    awakenedHex: '#4f46e5',
   },
   high_priest: {
     id: 'high_priest',
@@ -280,6 +362,16 @@ export const ADVANCED_CLASS_CONFIGS: Record<AdvancedClassId, AdvancedClassConfig
     ultimateMpCost: 36,
     ultimateCooldownMs: 16000,
     visualSummary: '白金高冠主教帽＋純白柔光天使雙翼＋發光太陽十字權杖＋暖白聖潔地面光環',
+    awakenedName: '聖域大祭司',
+    awakenedEnglishName: 'Sanctuary Hierophant',
+    awakenedRoleLabel: '神恩聖域・全隊狂速',
+    awakenedPassiveDesc: '全基礎屬性 +12%；「聖光奇蹟」額外賦予全隊 5 秒高額減傷護盾與攻速 +20%。',
+    awakenedUltimateName: '覺醒・聖光奇蹟',
+    awakenedUltimateShortName: '聖域',
+    awakenedUltimateDesc: '瞬間回復全隊 70% HP 與 40% MP、淨化異常，並賦予 5 秒高額減傷護盾與攻速 +20%。',
+    awakenedVisualStyle: 'wings',
+    awakenedColor: 0xfef08a,
+    awakenedHex: '#eab308',
   },
   inquisitor: {
     id: 'inquisitor',
@@ -298,6 +390,16 @@ export const ADVANCED_CLASS_CONFIGS: Record<AdvancedClassId, AdvancedClassConfig
     ultimateMpCost: 38,
     ultimateCooldownMs: 14500,
     visualSummary: '金邊十字頭環＋緋紅金邊審判披風＋背後懸浮 3 枚金色光槍＋長柄聖光槍＋金紅光環',
+    awakenedName: '天罰執行官',
+    awakenedEnglishName: 'Divine Executioner',
+    awakenedRoleLabel: '八槍天譴・破甲裁決',
+    awakenedPassiveDesc: '全基礎屬性 +12%；「天罰光槍陣」增至 8 道巨型聖光長槍，命中降低敵人 30% 防禦。',
+    awakenedUltimateName: '覺醒・天罰光槍陣',
+    awakenedUltimateShortName: '八槍',
+    awakenedUltimateDesc: '降下 8 道巨型天罰聖光長槍轟炸前方，命中附加 6 秒防禦 -30% 破甲與衰弱。',
+    awakenedVisualStyle: 'wings',
+    awakenedColor: 0xfb923c,
+    awakenedHex: '#ea580c',
   },
 };
 
@@ -321,9 +423,11 @@ export function isAdvancedClassForBase(
 export function getDisplayClassName(
   classId: ClassId,
   advancedClassId?: AdvancedClassId | null,
+  isAwakened = false,
 ): string {
   if (advancedClassId && ADVANCED_CLASS_CONFIGS[advancedClassId]) {
-    return ADVANCED_CLASS_CONFIGS[advancedClassId].name;
+    const cfg = ADVANCED_CLASS_CONFIGS[advancedClassId];
+    return isAwakened ? cfg.awakenedName : cfg.name;
   }
   return CLASS_CONFIGS[classId]?.name ?? classId;
 }

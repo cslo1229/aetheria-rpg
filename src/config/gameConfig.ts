@@ -47,6 +47,7 @@ export function computeDerivedStats(
   equippedGear?: Record<GearSlot, GearId | null>,
   gearRolls?: Partial<Record<GearId, OwnedGearRoll>>,
   guildHpBonusPct = 0,
+  isAwakened = false,
 ): DerivedStats {
   const classCfg = CLASS_CONFIGS[classId];
   const weaponCfg = WEAPON_CONFIGS[equippedWeapon.weaponId];
@@ -84,10 +85,11 @@ export function computeDerivedStats(
     }
   }
 
-  const totalStr = baseStats.str + (weaponCfg.bonusStat?.str ?? 0);
-  const totalDex = baseStats.dex + (weaponCfg.bonusStat?.dex ?? 0);
-  const totalInt = baseStats.int + (weaponCfg.bonusStat?.int ?? 0);
-  const totalCon = baseStats.con + (weaponCfg.bonusStat?.con ?? 0);
+  const awakenStatMult = isAwakened ? 1.12 : 1;
+  const totalStr = Math.floor((baseStats.str + (weaponCfg.bonusStat?.str ?? 0)) * awakenStatMult);
+  const totalDex = Math.floor((baseStats.dex + (weaponCfg.bonusStat?.dex ?? 0)) * awakenStatMult);
+  const totalInt = Math.floor((baseStats.int + (weaponCfg.bonusStat?.int ?? 0)) * awakenStatMult);
+  const totalCon = Math.floor((baseStats.con + (weaponCfg.bonusStat?.con ?? 0)) * awakenStatMult);
 
   const classHpBonus =
     classId === 'warrior' ? 45 : classId === 'priest' ? 20 : classId === 'thief' ? 10 : 0;

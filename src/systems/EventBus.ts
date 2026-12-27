@@ -54,6 +54,7 @@ export const GAME_EVENTS = {
   ACTION_CAST_ULTIMATE: 'action:cast_ultimate',
   ACTION_PROMOTE_CLASS: 'action:promote_class',
   ACTION_RESET_ADVANCED_CLASS: 'action:reset_advanced_class',
+  ACTION_AWAKEN_CLASS: 'action:awaken_class',
   ACTION_DEBUG_LEVEL_UP: 'action:debug_level_up',
   ACTION_MANUAL_SAVE: 'action:manual_save',
   ACTION_TELEPORT_MAP: 'action:teleport_map',

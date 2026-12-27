@@ -2112,6 +2112,183 @@ export class VfxManager3D {
     });
   }
 
+  /**
+   * Lv.50 三轉神話覺醒儀式演出（約 2.8 秒）：
+   * - 金紅雙層沖天神話光柱＋三道擴散星爆光環＋雙重反向旋轉符文陣
+   * - 45 顆熾金／緋紅螺旋星芒粒子＋暖金紅動態點光源＋強震屏＋頭頂史詩稱號字樣
+   */
+  playAwakeningEffect(
+    logicX: number,
+    logicY: number,
+    awakenedTitle: string,
+    isLocal = true,
+  ): void {
+    const durationMs = 2800;
+    const basePos = logicToWorld3D(logicX, logicY, 0.08);
+
+    this.spawnImpactLight(logicX, logicY, 0xf97316, 6.2, 24, 1250);
+    if (isLocal) {
+      this.shakeCamera(520, 0.52);
+    }
+
+    this.spawnMagicRuneCircle(logicX, logicY, 175, 0xfde047, durationMs, 2.8);
+    this.spawnMagicRuneCircle(logicX, logicY, 245, 0xef4444, durationMs, -2.1);
+    this.spawnRingWave(logicX, logicY, 220, 0xfef08a, 780);
+    this.spawnRingWave(logicX, logicY, 320, 0xf43f5e, 1180);
+    this.spawnRingWave(logicX, logicY, 150, 0xffffff, 520);
+
+    const pillarGroup = new THREE.Group();
+    pillarGroup.position.copy(basePos);
+
+    const coreGeo = new THREE.CylinderGeometry(0.62, 0.85, 24, 18, 1, true);
+    const coreMat = new THREE.MeshBasicMaterial({
+      color: 0xffffff,
+      transparent: true,
+      opacity: 0.96,
+      side: THREE.DoubleSide,
+      blending: THREE.AdditiveBlending,
+      depthWrite: false,
+    });
+    const coreMesh = new THREE.Mesh(coreGeo, coreMat);
+    coreMesh.position.y = 12;
+    pillarGroup.add(coreMesh);
+
+    const midGeo = new THREE.CylinderGeometry(1.25, 1.65, 22, 20, 1, true);
+    const midMat = new THREE.MeshBasicMaterial({
+      color: 0xfacc15,
+      transparent: true,
+      opacity: 0.62,
+      side: THREE.DoubleSide,
+      blending: THREE.AdditiveBlending,
+      depthWrite: false,
+    });
+    const midMesh = new THREE.Mesh(midGeo, midMat);
+    midMesh.position.y = 11;
+    pillarGroup.add(midMesh);
+
+    const outerGeo = new THREE.CylinderGeometry(1.85, 2.3, 20, 22, 1, true);
+    const outerMat = new THREE.MeshBasicMaterial({
+      color: 0xef4444,
+      transparent: true,
+      opacity: 0.42,
+      side: THREE.DoubleSide,
+      blending: THREE.AdditiveBlending,
+      depthWrite: false,
+    });
+    const outerMesh = new THREE.Mesh(outerGeo, outerMat);
+    outerMesh.position.y = 10;
+    pillarGroup.add(outerMesh);
+
+    this.scene.add(pillarGroup);
+    this.pushEffect({
+      elapsedMs: 0,
+      durationMs,
+      critical: true,
+      update: (dt, t) => {
+        const rise = Math.min(1, t / 0.1);
+        const fade = t < 0.3 ? 1 : Math.max(0, 1 - (t - 0.3) / 0.7);
+        const rad = t < 0.2 ? 0.65 + (t / 0.2) * 0.6 : Math.max(0.08, 1.25 - (t - 0.2) * 1.15);
+        coreMesh.scale.set(rad * 0.85, Math.max(0.05, rise), rad * 0.85);
+        midMesh.scale.set(rad, Math.max(0.05, rise), rad);
+        outerMesh.scale.set(rad * 1.05, Math.max(0.05, rise), rad * 1.05);
+        midMesh.rotation.y += dt * 4.2;
+        outerMesh.rotation.y -= dt * 3.1;
+        coreMat.opacity = 0.96 * fade;
+        midMat.opacity = 0.62 * fade;
+        outerMat.opacity = 0.42 * fade;
+      },
+      cleanup: () => {
+        this.scene.remove(pillarGroup);
+        coreGeo.dispose();
+        coreMat.dispose();
+        midGeo.dispose();
+        midMat.dispose();
+        outerGeo.dispose();
+        outerMat.dispose();
+      },
+    });
+
+    const remainingBudget = Math.max(16, MAX_ACTIVE_PARTICLES - this.activeParticleCount);
+    const count = Math.min(45, remainingBudget);
+    if (count > 0) {
+      const pGroup = new THREE.Group();
+      pGroup.position.copy(basePos);
+      const sprites: Array<{
+        sprite: THREE.Sprite;
+        mat: THREE.SpriteMaterial;
+        baseAngle: number;
+        spin: number;
+        r0: number;
+        rExp: number;
+        riseSpd: number;
+        sc: number;
+        delay: number;
+      }> = [];
+      for (let i = 0; i < count; i++) {
+        const isStar = i % 2 === 0;
+        const mat = new THREE.SpriteMaterial({
+          map: isStar ? this.textures.starburst : this.textures.softGlow,
+          color: i % 3 === 0 ? 0xfde047 : i % 3 === 1 ? 0xf43f5e : 0xffffff,
+          transparent: true,
+          opacity: 0.96,
+          blending: THREE.AdditiveBlending,
+          depthWrite: false,
+        });
+        const sprite = new THREE.Sprite(mat);
+        const sc = isStar ? 0.62 + Math.random() * 0.48 : 0.45 + Math.random() * 0.36;
+        sprite.scale.setScalar(sc);
+        pGroup.add(sprite);
+        sprites.push({
+          sprite,
+          mat,
+          baseAngle: (i / count) * Math.PI * 2 + Math.random() * 0.35,
+          spin: (i % 2 === 0 ? 1 : -1) * (2.8 + Math.random() * 2.1),
+          r0: 0.7 + Math.random() * 1.1,
+          rExp: 1.4 + Math.random() * 1.8,
+          riseSpd: 4.2 + Math.random() * 4.5,
+          sc,
+          delay: Math.random() * 0.2,
+        });
+      }
+      this.scene.add(pGroup);
+      this.pushEffect({
+        elapsedMs: 0,
+        durationMs,
+        particleCount: count,
+        update: (_dt, t) => {
+          for (const p of sprites) {
+            const lt = Math.max(0, (t - p.delay) / Math.max(0.1, 1 - p.delay));
+            if (lt <= 0) {
+              p.sprite.visible = false;
+              continue;
+            }
+            p.sprite.visible = true;
+            const ang = p.baseAngle + lt * p.spin * 2.4;
+            const rad = p.r0 + lt * p.rExp;
+            p.sprite.position.set(Math.cos(ang) * rad, 0.25 + lt * p.riseSpd * 1.8, Math.sin(ang) * rad);
+            const alpha = lt < 0.14 ? lt / 0.14 : Math.max(0, 1 - (lt - 0.14) / 0.86);
+            p.mat.opacity = alpha * 0.96;
+            p.sprite.scale.setScalar(p.sc * (0.75 + Math.sin(lt * Math.PI) * 0.6));
+          }
+        },
+        cleanup: () => {
+          this.scene.remove(pGroup);
+          for (const p of sprites) p.mat.dispose();
+        },
+      });
+    }
+
+    this.onFloatingText({
+      logicX,
+      logicY,
+      heightOffset: 3.7,
+      text: `✦ 神話覺醒・${awakenedTitle} ✦`,
+      color: '#fde047',
+      fontSize: 26,
+      style: 'levelUp',
+    });
+  }
+
   clear(): void {
     this.clearingAll = true;
     for (const eff of this.activeEffects) {

@@ -3,6 +3,8 @@ import {
   ADVANCED_CLASSES_BY_BASE,
   ADVANCED_PROMOTE_LEVEL,
   ADVANCED_RESET_COST,
+  AWAKEN_COST,
+  AWAKEN_LEVEL,
   CLASS_CONFIGS,
   getDisplayClassName,
   getGenderLabel,
@@ -494,6 +496,7 @@ export class ModalOverlay {
             partySize: s.party?.members.length ?? 0,
             guildSummary: s.guild ? `${s.guild.id}:${s.guild.level}:${s.guild.tag}` : '',
             advClass: s.advancedClassId ?? '',
+            isAwakened: s.isAwakened,
           });
     if (!force && hash === this.lastHash) return;
     this.lastHash = hash;
@@ -1402,7 +1405,13 @@ export class ModalOverlay {
   private renderSkillTree(s: HudSnapshot): void {
     const cls = CLASS_CONFIGS[s.classId];
     const adv = s.advancedClassId ? ADVANCED_CLASS_CONFIGS[s.advancedClassId] : null;
-    const treeTitle = adv ? `${adv.name} · 技能樹` : `${cls.name} · 5 階技能樹`;
+    const isAwakened = Boolean(adv && s.isAwakened);
+    const treeTitle =
+      adv && isAwakened
+        ? `✦ ${adv.awakenedName} · 技能樹`
+        : adv
+          ? `${adv.name} · 技能樹`
+          : `${cls.name} · 5 階技能樹`;
     const skills = getSkillsForClass(s.classId);
     const activeSkill = skills[this.selectedSkillTier - 1] ?? skills[0];
     const activeLv = s.skillLevels[activeSkill.id] ?? 0;
@@ -1437,35 +1446,64 @@ export class ModalOverlay {
     const ultLv = adv ? Math.max(1, Math.min(MAX_SKILL_LEVEL, s.skillLevels[adv.ultimateId] ?? 1)) : 1;
     const ultIsMax = ultLv >= MAX_SKILL_LEVEL;
     const ultCanUpgrade = Boolean(adv && !ultIsMax && s.skillPoints > 0);
-    const ultCdSec = adv ? ((adv.ultimateCooldownMs * Math.max(0.75, 1 - (ultLv - 1) * 0.05)) / 1000).toFixed(1) : '0';
+    let rawUltCdMs = adv ? adv.ultimateCooldownMs * Math.max(0.75, 1 - (ultLv - 1) * 0.05) : 0;
+    if (adv && isAwakened) {
+      if (adv.id === 'paladin') rawUltCdMs = Math.max(4000, rawUltCdMs - 2000);
+      if (adv.id === 'archmage') rawUltCdMs = Math.round(rawUltCdMs * 0.88);
+    }
+    const ultCdSec = adv ? (rawUltCdMs / 1000).toFixed(1) : '0';
     const ultPowerBonusPct = (ultLv - 1) * 15;
 
     const advSectionHtml = adv
       ? `
-        <div class="adv-skilltree-section">
+        <div class="adv-skilltree-section" style="${isAwakened ? 'border-color:#dc2626;box-shadow:0 0 12px rgba(245,158,11,0.35)' : ''}">
           <div class="adv-skilltree-header">
-            <span style="font-weight:900;color:#92400e;font-size:14.5px">👑 二轉專屬區塊 — ${adv.name}（${adv.roleLabel}）</span>
-            <span class="adv-unlocked-pill">✅ 已解鎖</span>
+            <span style="font-weight:900;color:${isAwakened ? '#b91c1c' : '#92400e'};font-size:14.5px">
+              ${
+                isAwakened
+                  ? `🔥 三轉神話覺醒 — ✦ ${adv.awakenedName}（${adv.awakenedRoleLabel}）`
+                  : `👑 二轉專屬區塊 — ${adv.name}（${adv.roleLabel}）`
+              }
+            </span>
+            <span class="adv-unlocked-pill" style="${isAwakened ? 'background:linear-gradient(135deg,#b91c1c,#d97706);color:#fff' : ''}">
+              ${isAwakened ? '✦ 神話覺醒' : '✅ 已解鎖'}
+            </span>
           </div>
           <div class="adv-skilltree-grid">
             <div class="adv-skilltree-card">
               <div style="font-size:12.5px;font-weight:900;color:#b45309">🌟 二轉被動天賦：${adv.passiveTitle}</div>
               <div style="font-size:12.5px;color:#381e10;line-height:1.5;margin-top:3px">${adv.passiveDesc}</div>
-              <div style="font-size:11px;font-weight:800;color:#1e7d5d;margin-top:4px">狀態：常駐生效（無需裝備）</div>
+              ${
+                isAwakened
+                  ? `
+                    <div style="margin-top:6px;padding-top:6px;border-top:1px dashed rgba(185,28,28,0.35)">
+                      <div style="font-size:12px;font-weight:900;color:#b91c1c">🔥 三轉神話覺醒被動（全基礎屬性 +12%）</div>
+                      <div style="font-size:12px;color:#7f1d1d;line-height:1.5;margin-top:2px">${adv.awakenedPassiveDesc}</div>
+                    </div>
+                  `
+                  : `<div style="font-size:11px;font-weight:800;color:#1e7d5d;margin-top:4px">狀態：常駐生效（無需裝備）</div>`
+              }
             </div>
             <div class="adv-skilltree-card adv-ult-card">
               <div class="promo-ult-icon">${getSkillIconSvg(adv.ultimateId)}</div>
               <div style="flex:1;min-width:0">
                 <div style="display:flex;justify-content:space-between;align-items:center;flex-wrap:wrap;gap:4px">
-                  <strong style="font-size:13.5px;color:#9e2219">⚡ 二轉專屬奧義 [R]：${adv.ultimateName} <span style="color:#1f4b87">Lv.${ultLv} / ${MAX_SKILL_LEVEL}</span></strong>
+                  <strong style="font-size:13.5px;color:${isAwakened ? '#b91c1c' : '#9e2219'}">
+                    ${isAwakened ? '🔥 覺醒奧義 [R]：' + adv.awakenedUltimateName : '⚡ 二轉專屬奧義 [R]：' + adv.ultimateName}
+                    <span style="color:#1f4b87">Lv.${ultLv} / ${MAX_SKILL_LEVEL}</span>
+                  </strong>
                   <span style="font-size:11px;font-weight:800;color:#78350f">耗魔 ${adv.ultimateMpCost} MP ｜ 冷卻 ${ultCdSec} 秒</span>
                 </div>
-                <div style="font-size:12.5px;color:#381e10;line-height:1.5;margin-top:3px">${adv.ultimateDesc}</div>
+                <div style="font-size:12.5px;color:#381e10;line-height:1.5;margin-top:3px">
+                  ${isAwakened ? adv.awakenedUltimateDesc : adv.ultimateDesc}
+                </div>
                 <div style="font-size:11.5px;font-weight:800;color:#1e7d5d;margin-top:3px">
                   目前奧義強化：威力／護盾／治療 +${ultPowerBonusPct}%（每升 1 級 +15% 且冷卻縮短 5%）
                 </div>
                 <div style="display:flex;align-items:center;justify-content:space-between;flex-wrap:wrap;gap:6px;margin-top:5px">
-                  <span style="font-size:11px;font-weight:800;color:#b45309">固定裝備於 [R] / 手機金邊奧義鍵</span>
+                  <span style="font-size:11px;font-weight:800;color:${isAwakened ? '#b91c1c' : '#b45309'}">
+                    ${isAwakened ? '熾金紅覺醒奧義槽 [R] 已進化' : '固定裝備於 [R] / 手機金邊奧義鍵'}
+                  </span>
                   <button class="btn-classic btn-gold" id="btn-upgrade-ultimate" data-ult-id="${adv.ultimateId}" ${ultCanUpgrade ? '' : 'disabled'} style="padding:4px 10px;font-size:11.5px">
                     ${ultIsMax ? '奧義已滿級' : '升級奧義（消耗 1 SP）'}
                   </button>
@@ -1473,11 +1511,20 @@ export class ModalOverlay {
               </div>
             </div>
           </div>
+          ${
+            !isAwakened
+              ? `
+                <div style="margin-top:8px;padding:6px 10px;border-radius:8px;background:rgba(185,28,28,0.08);border:1px dashed rgba(185,28,28,0.35);font-size:12px;font-weight:800;color:#991b1b">
+                  🔥 達 Lv.${AWAKEN_LEVEL} 可找晨光鎮「轉職導師 瑟蘭」進行三轉神話覺醒，晉升為【${adv.awakenedName}】（全屬性 +12%・奧義進化・3D 覺醒光翼）！
+                </div>
+              `
+              : ''
+          }
         </div>
       `
       : `
         <div class="adv-skilltree-hint">
-          ✨ 達 Lv.${ADVANCED_PROMOTE_LEVEL} 可找晨光鎮「轉職導師 瑟蘭」解鎖二轉專屬被動與奧義（快捷鍵 R）
+          ✨ 達 Lv.${ADVANCED_PROMOTE_LEVEL} 可找晨光鎮「轉職導師 瑟蘭」解鎖二轉專屬被動與奧義（快捷鍵 R）；Lv.${AWAKEN_LEVEL} 更可神話覺醒！
         </div>
       `;
 
@@ -4021,9 +4068,12 @@ export class ModalOverlay {
           const isMe = p.uid === s.myUid;
           const isMate = !isMe && partyUids.has(p.uid);
           const sameMap = p.mapId === s.mapId && (p.mapId !== 'endless_tower' || isMate);
-          const clsName = getDisplayClassName(p.classId, p.advancedClassId);
+          const clsName = getDisplayClassName(p.classId, p.advancedClassId, Boolean(p.isAwakened));
           const gTagHtml = p.guildTag
             ? `<span class="inline-guild-tag" style="color:${p.guildColor || '#d97706'};border-color:${p.guildColor || '#d97706'}">[${this.escapeHtml(p.guildTag)}]</span>`
+            : '';
+          const awakenBadge = p.isAwakened
+            ? `<span style="color:#d97706;font-weight:900" title="Lv.50 神話覺醒">✦</span>`
             : '';
           const locText =
             p.mapId === 'endless_tower' && p.towerFloor
@@ -4048,8 +4098,8 @@ export class ModalOverlay {
               <div style="flex:1;min-width:190px">
                 <div style="display:flex;align-items:center;gap:6px;flex-wrap:wrap">
                   ${gTagHtml}
-                  <strong style="font-size:14.5px;color:#381e10">${this.escapeHtml(p.name)}</strong>
-                  <span style="font-size:12px;font-weight:800;color:#1f4b87">Lv.${p.level} ${clsName}</span>
+                  ${awakenBadge}<strong style="font-size:14.5px;color:#381e10">${this.escapeHtml(p.name)}</strong>
+                  <span style="font-size:12px;font-weight:800;color:${p.isAwakened ? '#b91c1c' : '#1f4b87'}">Lv.${p.level} ${clsName}</span>
                   ${sameMap && !isMe ? `<span class="guild-mode-pill approval">同圖</span>` : ''}
                 </div>
                 <div style="font-size:12px;color:#5c422c;margin-top:3px">${locText}</div>
@@ -4101,13 +4151,76 @@ export class ModalOverlay {
     });
   }
 
-  // ==================== 第 12 階段：Lv.20 二轉職業晉升殿堂 ====================
+  // ==================== 第 12 / 14 階段：Lv.30 二轉＆Lv.50 三轉神話覺醒殿堂 ====================
 
   private renderClassPromotion(s: HudSnapshot): void {
     const baseCls = CLASS_CONFIGS[s.classId];
     const branches = ADVANCED_CLASSES_BY_BASE[s.classId];
     const currentAdv = s.advancedClassId ? ADVANCED_CLASS_CONFIGS[s.advancedClassId] : null;
+    const isAwakened = Boolean(currentAdv && s.isAwakened);
     const reachedLv = s.level >= ADVANCED_PROMOTE_LEVEL;
+    const reachedAwakenLv = s.level >= AWAKEN_LEVEL;
+    const canAffordAwaken = s.gold >= AWAKEN_COST;
+
+    const awakenSectionHtml = currentAdv
+      ? isAwakened
+        ? `
+          <div class="parchment-box" style="margin-bottom:12px;border:2px solid #dc2626;background:linear-gradient(135deg,rgba(254,243,199,0.96),rgba(254,226,226,0.92));box-shadow:0 0 14px rgba(245,158,11,0.35)">
+            <div style="display:flex;justify-content:space-between;align-items:center;flex-wrap:wrap;gap:6px">
+              <strong style="font-size:16px;color:#b91c1c">🔥 三轉神話覺醒已完成 — ✦ ${currentAdv.awakenedName}（${currentAdv.awakenedRoleLabel}）</strong>
+              <span class="guild-mode-pill open" style="background:linear-gradient(135deg,#b91c1c,#d97706);color:#fff;border:none">✦ 神話覺醒</span>
+            </div>
+            <div style="font-size:12.5px;color:#4b3320;line-height:1.6;margin-top:6px">
+              <div><strong style="color:#92400e">✨ 全基礎屬性加成：</strong>STR / DEX / INT / CON 永久 <strong>+12%</strong></div>
+              <div><strong style="color:#92400e">🔥 覺醒專屬進化：</strong>${currentAdv.awakenedPassiveDesc}</div>
+              <div><strong style="color:#b91c1c">⚡ 覺醒奧義 [R]「${currentAdv.awakenedUltimateName}」：</strong>${currentAdv.awakenedUltimateDesc}</div>
+              <div style="font-size:11.5px;color:#6b4b32;margin-top:4px">
+                💡 提示：若於下方花費 ${ADVANCED_RESET_COST.toLocaleString()}G 切換另一二轉分支，<strong>將保留神話覺醒狀態</strong>並自動切換為對應的三轉覺醒職業與 3D 光翼／星陣外觀。
+              </div>
+            </div>
+          </div>
+        `
+        : `
+          <div class="parchment-box" style="margin-bottom:12px;border:2px solid #d97706;background:linear-gradient(135deg,rgba(255,251,235,0.98),rgba(254,215,170,0.68));box-shadow:0 0 14px rgba(217,119,6,0.28)">
+            <div style="display:flex;justify-content:space-between;align-items:center;flex-wrap:wrap;gap:6px">
+              <strong style="font-size:16px;color:#b91c1c">🔥 神話覺醒（Lv.${AWAKEN_LEVEL} 三轉單線晉升）</strong>
+              <span style="font-size:12px;font-weight:900;color:${reachedAwakenLv ? '#1e7d5d' : '#9e2219'}">
+                ${reachedAwakenLv ? '✅ 已達覺醒等級' : `🔒 需達 Lv.${AWAKEN_LEVEL}（目前 Lv.${s.level}）`}
+              </span>
+            </div>
+            <div style="margin-top:6px;font-size:13px;color:#381e10;line-height:1.6">
+              <div>
+                晉升路線：<strong>${currentAdv.name}</strong> →
+                <strong style="font-size:15px;color:#b91c1c">✦ ${currentAdv.awakenedName}</strong>（${currentAdv.awakenedRoleLabel}）
+              </div>
+              <div style="background:rgba(185,28,28,0.08);border:1px solid rgba(185,28,28,0.25);border-radius:8px;padding:7px 9px;margin-top:6px;font-size:12.5px">
+                <div><strong style="color:#92400e">✨ 全屬性昇華：</strong>全基礎屬性（STR / DEX / INT / CON）永久 <strong>+12%</strong></div>
+                <div style="margin-top:2px"><strong style="color:#b91c1c">🔥 覺醒被動＆奧義進化 [R]「${currentAdv.awakenedUltimateName}」：</strong>${currentAdv.awakenedUltimateDesc}</div>
+                <div style="margin-top:2px"><strong style="color:#92400e">👑 3D 覺醒外觀：</strong>保留現有二轉換裝，額外展開 <strong>${currentAdv.awakenedVisualStyle === 'wings' ? '半透明 3D 覺醒光翼' : '旋轉神聖覺醒光輪'}</strong> ＋ 雙層反向流金星陣 ＋ 武器上升星芒粒子（全圖玩家可見）。</div>
+              </div>
+            </div>
+            <div style="margin-top:8px;display:flex;justify-content:space-between;align-items:center;flex-wrap:wrap;gap:8px">
+              <span style="font-size:12px;font-weight:800;color:#78350f">
+                儀式費用：${AWAKEN_COST.toLocaleString()}G（完成後直接進化現有 [R] 奧義槽，不增加額外按鈕）
+              </span>
+              <button
+                class="btn-classic btn-crimson"
+                id="btn-awaken-class"
+                ${reachedAwakenLv && canAffordAwaken ? '' : 'disabled'}
+                style="padding:7px 16px;font-size:13.5px;font-weight:900;${reachedAwakenLv && canAffordAwaken ? 'box-shadow:0 0 12px rgba(239,68,68,0.55)' : 'opacity:0.55;cursor:not-allowed'}"
+              >
+                ${
+                  !reachedAwakenLv
+                    ? `🔒 需達 Lv.${AWAKEN_LEVEL} 覺醒`
+                    : !canAffordAwaken
+                      ? `💰 銀兩不足（需 ${AWAKEN_COST.toLocaleString()}G）`
+                      : `🔥 進行神話覺醒【${currentAdv.awakenedName}】（${AWAKEN_COST.toLocaleString()}G）`
+                }
+              </button>
+            </div>
+          </div>
+        `
+      : '';
 
     const cardsHtml = branches
       .map((b, idx) => {
@@ -4116,24 +4229,29 @@ export class ModalOverlay {
         const cdSec = Math.round(b.ultimateCooldownMs / 1000);
 
         let btnHtml = '';
-        if (!reachedLv) {
+        if (!reachedLv && !currentAdv) {
           btnHtml = `<button class="btn-classic" disabled style="width:100%;opacity:0.55;cursor:not-allowed">🔒 需達 Lv.${ADVANCED_PROMOTE_LEVEL} 解鎖（目前 Lv.${s.level}）</button>`;
         } else if (isCurrent) {
-          btnHtml = `<button class="btn-classic btn-jade" disabled style="width:100%">✅ 目前進階職業</button>`;
+          btnHtml = `<button class="btn-classic btn-jade" disabled style="width:100%">✅ ${isAwakened ? `目前覺醒職業【${b.awakenedName}】` : '目前進階職業'}</button>`;
         } else if (currentAdv) {
-          btnHtml = `<button class="btn-classic btn-gold" data-promote-id="${b.id}" ${canAffordSwitch ? '' : 'disabled'} style="width:100%;${canAffordSwitch ? '' : 'opacity:0.55'}">🔄 切換為【${b.name}】（${ADVANCED_RESET_COST.toLocaleString()}G）</button>`;
+          btnHtml = `<button class="btn-classic btn-gold" data-promote-id="${b.id}" ${canAffordSwitch ? '' : 'disabled'} style="width:100%;${canAffordSwitch ? '' : 'opacity:0.55'}">${
+            isAwakened
+              ? `🔄 切換為【${b.awakenedName}】（保留覺醒・${ADVANCED_RESET_COST.toLocaleString()}G）`
+              : `🔄 切換為【${b.name}】（${ADVANCED_RESET_COST.toLocaleString()}G）`
+          }</button>`;
         } else {
           btnHtml = `<button class="btn-classic btn-gold" data-promote-id="${b.id}" style="width:100%">✨ 立即晉升【${b.name}】</button>`;
         }
 
         return `
-          <div class="parchment-box" style="flex:1;min-width:255px;border:2px solid ${isCurrent ? '#f59e0b' : b.accentHex};display:flex;flex-direction:column;gap:8px;position:relative">
+          <div class="parchment-box" style="flex:1;min-width:255px;border:2px solid ${isCurrent ? (isAwakened ? '#dc2626' : '#f59e0b') : b.accentHex};display:flex;flex-direction:column;gap:8px;position:relative">
             <div style="display:flex;align-items:center;justify-content:space-between;gap:6px">
               <div>
                 <div style="font-size:11px;font-weight:800;color:${b.accentHex}">分支 ${idx === 0 ? 'A' : 'B'} · ${b.roleLabel}</div>
                 <div style="font-size:18px;font-weight:900;color:#381e10">${b.name}</div>
+                <div style="font-size:11.5px;font-weight:800;color:#b91c1c">🔥 Lv.${AWAKEN_LEVEL} 三轉覺醒 → ✦ ${b.awakenedName}</div>
               </div>
-              ${isCurrent ? `<span class="guild-mode-pill open">使用中</span>` : ''}
+              ${isCurrent ? `<span class="guild-mode-pill open">${isAwakened ? '✦ 覺醒中' : '使用中'}</span>` : ''}
             </div>
 
             <div style="background:rgba(56,30,16,0.06);border-radius:8px;padding:7px 9px;font-size:12.5px;line-height:1.55">
@@ -4162,33 +4280,37 @@ export class ModalOverlay {
 
     this.container.innerHTML = `
       <div class="modal-backdrop" id="modal-bg">
-        <div class="modal-window" style="width:min(760px,95vw)">
+        <div class="modal-window" style="width:min(780px,95vw)">
           <div class="modal-header">
-            <h3>✨ 職業晉升殿堂 — 轉職導師 瑟蘭</h3>
+            <h3>✨ 職業晉升與神話覺醒殿堂 — 轉職導師 瑟蘭</h3>
             <button class="modal-close" id="btn-modal-close">✕</button>
           </div>
-          <div class="modal-body scroll-modal-body" style="max-height:76vh;overflow-y:auto">
+          <div class="modal-body scroll-modal-body" style="max-height:78vh;overflow-y:auto">
             <div class="parchment-box" style="margin-bottom:10px;display:flex;justify-content:space-between;align-items:center;flex-wrap:wrap;gap:8px">
               <div style="font-size:13px;line-height:1.6">
                 目前角色：<strong>${this.escapeHtml(s.characterName)}</strong> ·
-                <strong style="color:#9e2219">${s.className}</strong>（基礎職業：${baseCls.name}）｜
+                <strong style="color:#9e2219">${isAwakened ? '✦ ' : ''}${s.className}</strong>（基礎職業：${baseCls.name}）｜
                 等級：<strong>Lv.${s.level}</strong> ｜ 銀兩：<strong>${s.gold.toLocaleString()}G</strong>
                 <div style="font-size:12px;color:#5c422c;margin-top:2px">
                   ${
-                    currentAdv
-                      ? `你已晉升為【${currentAdv.name}】，隨時可消耗 ${ADVANCED_RESET_COST.toLocaleString()}G 切換另一分支或重置（立即更換全套 3D 換裝外觀、被動與奧義）。`
-                      : reachedLv
-                        ? `你已達 Lv.${ADVANCED_PROMOTE_LEVEL} 轉職門檻！請選擇下方其中一條進階分支，首次轉職完全免費。`
-                        : `達到 Lv.${ADVANCED_PROMOTE_LEVEL} 後即可免費選擇二轉分支，解鎖第 6 格專屬奧義（快捷鍵 R）與全套 3D 專屬外觀！`
+                    isAwakened && currentAdv
+                      ? `你已完成三轉神話覺醒【${currentAdv.awakenedName}】！隨時可消耗 ${ADVANCED_RESET_COST.toLocaleString()}G 切換另一分支（保留覺醒狀態）。`
+                      : currentAdv
+                        ? `你已晉升為【${currentAdv.name}】，達 Lv.${AWAKEN_LEVEL} 可在下方進行三轉神話覺醒；隨時也可消耗 ${ADVANCED_RESET_COST.toLocaleString()}G 切換另一分支。`
+                        : reachedLv
+                          ? `你已達 Lv.${ADVANCED_PROMOTE_LEVEL} 二轉門檻！請選擇下方其中一條進階分支，首次轉職完全免費；達 Lv.${AWAKEN_LEVEL} 更可單線晉升三轉神話覺醒。`
+                          : `達到 Lv.${ADVANCED_PROMOTE_LEVEL} 後即可免費選擇二轉分支，解鎖第 6 格專屬奧義（快捷鍵 R）；Lv.${AWAKEN_LEVEL} 可進一步完成三轉神話覺醒！`
                   }
                 </div>
               </div>
               ${
-                ENABLE_DEBUG_TOOLS && !reachedLv
+                ENABLE_DEBUG_TOOLS && s.level < AWAKEN_LEVEL
                   ? `<button class="btn-classic btn-cobalt" id="btn-promo-debug-lv" style="font-size:12px;padding:5px 10px">⚡ 測試快速 +5 等</button>`
                   : ''
               }
             </div>
+
+            ${awakenSectionHtml}
 
             <div style="display:flex;gap:12px;flex-wrap:wrap">${cardsHtml}</div>
 
@@ -4196,7 +4318,7 @@ export class ModalOverlay {
               currentAdv
                 ? `
                 <div style="margin-top:12px;display:flex;justify-content:space-between;align-items:center;flex-wrap:wrap;gap:8px;padding:8px 10px;border-top:1px solid rgba(92,66,44,0.2)">
-                  <span style="font-size:12px;color:#6b4b32">想退回基礎職業造型再重新考慮？</span>
+                  <span style="font-size:12px;color:#6b4b32">想退回基礎職業造型再重新考慮？（註：重置二轉將同時重置覺醒狀態）</span>
                   <button class="btn-classic btn-crimson" id="btn-reset-adv-class" ${s.gold >= ADVANCED_RESET_COST ? '' : 'disabled'} style="font-size:12px;padding:5px 12px;${s.gold >= ADVANCED_RESET_COST ? '' : 'opacity:0.55'}">♻️ 重置二轉分支（${ADVANCED_RESET_COST.toLocaleString()}G）</button>
                 </div>`
                 : ''
@@ -4207,6 +4329,9 @@ export class ModalOverlay {
     `;
 
     this.bindCommonClose();
+    this.container.querySelector('#btn-awaken-class')?.addEventListener('click', () => {
+      EventBus.emit(GAME_EVENTS.ACTION_AWAKEN_CLASS);
+    });
     this.container.querySelectorAll<HTMLButtonElement>('[data-promote-id]').forEach((btn) => {
       btn.addEventListener('click', () => {
         const advId = btn.dataset.promoteId;
