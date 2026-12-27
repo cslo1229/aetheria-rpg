@@ -134,5 +134,11 @@ service cloud.firestore {
       allow delete: if request.auth != null
         && resource.data.uid == request.auth.uid;
     }
+
+    // 雲端全服活動倍率設定（所有玩家唯讀，僅管理員於 Firebase Console 手動調整）
+    match /config/{docId} {
+      allow read: if true;
+      allow write: if false;
+    }
   }
 }

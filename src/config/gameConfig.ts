@@ -31,6 +31,52 @@ export const SKILL_POINTS_PER_LEVEL = 1;
 /** 測試除錯開關：設為 false 即可隱藏角色面板中的「+5 級 / +5 SP」除錯按鈕 */
 export const ENABLE_DEBUG_TOOLS = true;
 
+export interface ServerEventSettings {
+  expMultiplier: number;
+  goldMultiplier: number;
+  dropMultiplier: number;
+  bannerText: string;
+}
+
+export const DEFAULT_SERVER_EVENT_SETTINGS: ServerEventSettings = {
+  expMultiplier: 1,
+  goldMultiplier: 1,
+  dropMultiplier: 1,
+  bannerText: '',
+};
+
+let currentServerEventSettings: ServerEventSettings = { ...DEFAULT_SERVER_EVENT_SETTINGS };
+
+function sanitizeMultiplier(raw: unknown): number {
+  const num = typeof raw === 'number' ? raw : typeof raw === 'string' ? Number(raw) : NaN;
+  if (!Number.isFinite(num) || num <= 0) return 1;
+  return Math.max(0.1, Math.min(20, Math.round(num * 100) / 100));
+}
+
+export function sanitizeServerEventSettings(raw?: unknown): ServerEventSettings {
+  if (!raw || typeof raw !== 'object') {
+    return { ...DEFAULT_SERVER_EVENT_SETTINGS };
+  }
+  const obj = raw as Record<string, unknown>;
+  const bannerText =
+    typeof obj.bannerText === 'string' ? obj.bannerText.trim().slice(0, 80) : '';
+  return {
+    expMultiplier: sanitizeMultiplier(obj.expMultiplier),
+    goldMultiplier: sanitizeMultiplier(obj.goldMultiplier),
+    dropMultiplier: sanitizeMultiplier(obj.dropMultiplier),
+    bannerText,
+  };
+}
+
+export function getServerEventSettings(): ServerEventSettings {
+  return currentServerEventSettings;
+}
+
+export function setServerEventSettings(next: ServerEventSettings): ServerEventSettings {
+  currentServerEventSettings = sanitizeServerEventSettings(next);
+  return currentServerEventSettings;
+}
+
 export function getExpToNextLevel(level: number): number {
   return Math.floor(100 * Math.pow(level, 1.75) + level * 40);
 }

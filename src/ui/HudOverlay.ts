@@ -1,5 +1,5 @@
 import { ADVANCED_CLASS_CONFIGS, CLASS_CONFIGS, getClassTextureKey, getGenderLabel } from '../config/classes';
-import { WORLD_HEIGHT, WORLD_WIDTH } from '../config/gameConfig';
+import { getServerEventSettings, WORLD_HEIGHT, WORLD_WIDTH } from '../config/gameConfig';
 import { MAP_CONFIGS } from '../config/mapConfig';
 import { QUEST_LIST } from '../config/quests';
 import { PortraitRenderer3D } from '../engine3d/PortraitRenderer3D';
@@ -78,6 +78,7 @@ export class HudOverlay {
   private towerWrap!: HTMLDivElement;
   private towerTitle!: HTMLDivElement;
   private towerMeta!: HTMLDivElement;
+  private serverEventBannerEl!: HTMLDivElement;
 
   private questBadge!: HTMLSpanElement;
   private spBadge!: HTMLSpanElement;
@@ -316,6 +317,11 @@ export class HudOverlay {
           <button class="btn-classic btn-crimson" id="btn-invite-decline" style="padding:3px 10px;font-size:12px">拒絕</button>
         </div>
       </div>
+
+      <div
+        id="server-event-banner"
+        style="display:none;position:absolute;top:max(8px,env(safe-area-inset-top));left:50%;transform:translateX(-50%);z-index:26;pointer-events:none;max-width:min(44vw,380px);padding:3px 13px;border-radius:999px;background:linear-gradient(90deg,rgba(153,27,27,0.92),rgba(180,83,9,0.94),rgba(153,27,27,0.92));border:1.5px solid #fde047;box-shadow:0 0 12px rgba(245,158,11,0.55),0 2px 6px rgba(0,0,0,0.45);color:#fef9c3;font-size:12px;font-weight:900;letter-spacing:0.3px;text-align:center;white-space:nowrap;overflow:hidden;text-overflow:ellipsis;text-shadow:0 1px 3px rgba(0,0,0,0.85)"
+      ></div>
 
       <div class="tower-hud-banner" id="tower-hud" style="display:none">
         <div class="tower-hud-info">
@@ -583,6 +589,7 @@ export class HudOverlay {
     this.towerWrap = this.container.querySelector('#tower-hud') as HTMLDivElement;
     this.towerTitle = this.container.querySelector('#tower-hud-title') as HTMLDivElement;
     this.towerMeta = this.container.querySelector('#tower-hud-meta') as HTMLDivElement;
+    this.serverEventBannerEl = this.container.querySelector('#server-event-banner') as HTMLDivElement;
 
     this.questBadge = this.container.querySelector('#badge-quest') as HTMLSpanElement;
     this.spBadge = this.container.querySelector('#badge-sp') as HTMLSpanElement;
@@ -1415,6 +1422,34 @@ export class HudOverlay {
       }
     } else {
       this.bossWrap.style.display = 'none';
+    }
+
+    // 雲端全服倍率活動橫幅（僅在倍率 > 1 或自訂 bannerText 有字時顯示，避開頂部 Boss／魔塔列）
+    const srvEvt = getServerEventSettings();
+    const hasEventBanner =
+      srvEvt.expMultiplier > 1 ||
+      srvEvt.goldMultiplier > 1 ||
+      srvEvt.dropMultiplier > 1 ||
+      srvEvt.bannerText.length > 0;
+    if (hasEventBanner) {
+      let bannerLabel = srvEvt.bannerText;
+      if (!bannerLabel) {
+        const parts: string[] = [];
+        if (srvEvt.expMultiplier > 1) parts.push(`經驗 ×${srvEvt.expMultiplier}`);
+        if (srvEvt.goldMultiplier > 1) parts.push(`金幣 ×${srvEvt.goldMultiplier}`);
+        if (srvEvt.dropMultiplier > 1) parts.push(`掉寶 ×${srvEvt.dropMultiplier}`);
+        bannerLabel = `🔥 限時活動：${parts.join('｜')}`;
+      }
+      if (this.serverEventBannerEl.textContent !== bannerLabel) {
+        this.serverEventBannerEl.textContent = bannerLabel;
+      }
+      const topOccupied = Boolean(s.activeBoss || inArenaInstance || inv);
+      this.serverEventBannerEl.style.top = topOccupied
+        ? 'calc(max(10px, env(safe-area-inset-top)) + 64px)'
+        : 'max(8px, env(safe-area-inset-top))';
+      this.serverEventBannerEl.style.display = 'block';
+    } else {
+      this.serverEventBannerEl.style.display = 'none';
     }
 
     const mpFull = this.mpBadge.querySelector('#hud-mp-full') as HTMLSpanElement | null;

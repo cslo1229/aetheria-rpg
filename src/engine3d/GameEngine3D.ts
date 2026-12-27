@@ -13,6 +13,7 @@ import {
   computeCombatPower,
   ENABLE_DEBUG_TOOLS,
   getExpToNextLevel,
+  getServerEventSettings,
   RECALL_COOLDOWN_MS,
   WORLD_HEIGHT,
   WORLD_WIDTH,
@@ -278,6 +279,10 @@ export class GameEngine3D {
     this.vfx = new VfxManager3D(this.scene, {
       onFloatingText: callbacks.onFloatingText,
       onCameraShake: (dur, intensity) => this.cameraController.shake(dur, intensity),
+    });
+
+    void SaveSystem.fetchServerEventSettingsOnce().then(() => {
+      if (this.isPlaying) this.emitHudSnapshot();
     });
 
     this.multiplayer = new MultiplayerSystem({
@@ -3344,20 +3349,25 @@ export class GameEngine3D {
     }
   }
 
-  /** 給予魔塔單隻怪物擊殺的經驗與銀兩（含組隊與公會光環加成） */
+  /** 給予魔塔單隻怪物擊殺的經驗與銀兩（含組隊、公會光環與雲端全服倍率加成） */
   private grantTowerMonsterKillExpGold(floor: number, isBoss: boolean, x: number, y: number): void {
     if (!this.player) return;
     const safeFloor = Number.isFinite(floor) ? Math.max(1, Math.floor(floor)) : 1;
     const baseExp = Math.max(1, Math.round((32 + safeFloor * 18) * (isBoss ? 3.2 : 1)));
     const nearby = this.partySystem.getNearbyPartyInfo(this.currentMapId, this.player.x, this.player.y, 1000);
     const guildAura = GuildSystem.getCurrentAura();
+    const srv = getServerEventSettings();
+    const srvExpMult = Number.isFinite(srv.expMultiplier) && srv.expMultiplier > 0 ? srv.expMultiplier : 1;
+    const srvGoldMult = Number.isFinite(srv.goldMultiplier) && srv.goldMultiplier > 0 ? srv.goldMultiplier : 1;
     const partyPct = Number.isFinite(nearby?.expBonusPct) ? Math.max(0, nearby.expBonusPct) : 0;
     const guildExpPct = Number.isFinite(guildAura?.expBonusPct) ? Math.max(0, guildAura.expBonusPct) : 0;
     const guildGoldPct = Number.isFinite(guildAura?.goldBonusPct) ? Math.max(0, guildAura.goldBonusPct) : 0;
     const totalExpPct = partyPct + guildExpPct;
-    const expGain = Math.max(1, Math.round(baseExp * (1 + totalExpPct / 100)));
+    const rawExpGain = baseExp * (1 + totalExpPct / 100) * srvExpMult;
+    const expGain = Number.isFinite(rawExpGain) ? Math.max(1, Math.round(rawExpGain)) : baseExp;
     const baseGold = Math.max(1, Math.round((14 + safeFloor * 9) * (isBoss ? 3.0 : 1)));
-    const goldGain = Math.max(1, Math.round(baseGold * (1 + guildGoldPct / 100)));
+    const rawGoldGain = baseGold * (1 + guildGoldPct / 100) * srvGoldMult;
+    const goldGain = Number.isFinite(rawGoldGain) ? Math.max(1, Math.round(rawGoldGain)) : baseGold;
     this.player.addGold(goldGain);
     const prevLevel = this.player.state.level;
     const leveledUp = this.player.addExp(expGain);
@@ -3365,6 +3375,7 @@ export class GameEngine3D {
     const bonusParts: string[] = [];
     if (partyPct > 0) bonusParts.push(`組隊+${partyPct}%`);
     if (guildExpPct > 0) bonusParts.push(`公會+${guildExpPct}%`);
+    if (srvExpMult > 1) bonusParts.push(`活動×${srvExpMult}`);
     const bonusTxt = bonusParts.length > 0 ? ` (${bonusParts.join('/')})` : '';
     this.vfx.spawnFloatingText(
       x,
@@ -3437,13 +3448,14 @@ export class GameEngine3D {
 
     if (this.trialRun.active) {
       const stage = this.trialRun.trialId ? TRIAL_STAGE_MAP[this.trialRun.trialId] : null;
-      const expGain = Math.max(
-        1,
-        Math.round((stage ? stage.recommendedLevel * 12 : 120) * (monster.config.isBoss ? 2.8 : 1)),
-      );
+      const srv = getServerEventSettings();
+      const srvExpMult = Number.isFinite(srv.expMultiplier) && srv.expMultiplier > 0 ? srv.expMultiplier : 1;
+      const rawTrialExp = (stage ? stage.recommendedLevel * 12 : 120) * (monster.config.isBoss ? 2.8 : 1) * srvExpMult;
+      const expGain = Number.isFinite(rawTrialExp) ? Math.max(1, Math.round(rawTrialExp)) : 120;
       const prevLevel = this.player.state.level;
       const leveledUp = this.player.addExp(expGain);
-      this.vfx.spawnFloatingText(monster.x, monster.y, `+${expGain} EXP`, '#fde68a', monster.config.isBoss ? 18 : 14, 2.5);
+      const evtSuffix = srvExpMult > 1 ? ` (活動×${srvExpMult})` : '';
+      this.vfx.spawnFloatingText(monster.x, monster.y, `+${expGain} EXP${evtSuffix}`, '#fde68a', monster.config.isBoss ? 18 : 14, 2.5);
       if (leveledUp) {
         this.onLocalPlayerLeveledUp(prevLevel);
       }
@@ -3548,17 +3560,25 @@ export class GameEngine3D {
     const nearby = this.partySystem.getNearbyPartyInfo(this.currentMapId, this.player.x, this.player.y, 1000);
     const guildAura = GuildSystem.getCurrentAura();
     const petBonus = getPetBonuses(this.player.state.equippedPetId);
+    const srv = getServerEventSettings();
+    const srvExpMult = Number.isFinite(srv.expMultiplier) && srv.expMultiplier > 0 ? srv.expMultiplier : 1;
+    const srvGoldMult = Number.isFinite(srv.goldMultiplier) && srv.goldMultiplier > 0 ? srv.goldMultiplier : 1;
+    const srvDropMult = Number.isFinite(srv.dropMultiplier) && srv.dropMultiplier > 0 ? srv.dropMultiplier : 1;
+
     const partyPct = Number.isFinite(nearby?.expBonusPct) ? Math.max(0, nearby.expBonusPct) : 0;
     const guildExpPct = Number.isFinite(guildAura?.expBonusPct) ? Math.max(0, guildAura.expBonusPct) : 0;
     const guildGoldPct = Number.isFinite(guildAura?.goldBonusPct) ? Math.max(0, guildAura.goldBonusPct) : 0;
-    const petExpPct = petBonus.expPct ?? 0;
-    const petGoldPct = petBonus.goldPct ?? 0;
-    const dropRateMult = 1 + (petBonus.dropRatePct ?? 0) / 100;
+    const petExpPct = typeof petBonus.expPct === 'number' && Number.isFinite(petBonus.expPct) ? petBonus.expPct : 0;
+    const petGoldPct = typeof petBonus.goldPct === 'number' && Number.isFinite(petBonus.goldPct) ? petBonus.goldPct : 0;
+    const petDropPct = typeof petBonus.dropRatePct === 'number' && Number.isFinite(petBonus.dropRatePct) ? petBonus.dropRatePct : 0;
+    const dropRateMult = Math.max(0.1, (1 + petDropPct / 100) * srvDropMult);
     const baseExp = Number.isFinite(cfg.expReward) ? Math.max(1, cfg.expReward) : 10;
     const totalExpPct = partyPct + guildExpPct + petExpPct;
-    const expGain = Math.max(1, Math.round(baseExp * (1 + totalExpPct / 100)));
+    const rawExpGain = baseExp * (1 + totalExpPct / 100) * srvExpMult;
+    const expGain = Number.isFinite(rawExpGain) ? Math.max(1, Math.round(rawExpGain)) : baseExp;
     const baseGold = Math.max(1, randomBetween(cfg.goldMin ?? 1, cfg.goldMax ?? 5));
-    const goldGain = Math.max(1, Math.round(baseGold * (1 + (guildGoldPct + petGoldPct) / 100)));
+    const rawGoldGain = baseGold * (1 + (guildGoldPct + petGoldPct) / 100) * srvGoldMult;
+    const goldGain = Number.isFinite(rawGoldGain) ? Math.max(1, Math.round(rawGoldGain)) : baseGold;
     this.player.addGold(goldGain);
     const prevLevel = this.player.state.level;
     const leveledUp = this.player.addExp(expGain);
@@ -3568,6 +3588,7 @@ export class GameEngine3D {
     if (partyPct > 0) bonusParts.push(`組隊+${partyPct}%`);
     if (guildExpPct > 0) bonusParts.push(`公會+${guildExpPct}%`);
     if (petExpPct > 0) bonusParts.push(`寵物+${petExpPct}%`);
+    if (srvExpMult > 1) bonusParts.push(`活動×${srvExpMult}`);
     const bonusTxt = bonusParts.length > 0 ? ` (${bonusParts.join('/')})` : '';
     this.vfx.spawnFloatingText(
       dropX,
@@ -3618,8 +3639,8 @@ export class GameEngine3D {
       }
     }
 
-    // 魔王與野外小怪隨機武器 3D 光柱掉落（Boss 高機率紫～金，小怪白～藍）
-    if (cfg.isBoss && Math.random() <= 0.45) {
+    // 魔王與野外小怪隨機武器 3D 光柱掉落（Boss 高機率紫～金，小怪白～藍；套用全服掉寶倍率）
+    if (cfg.isBoss && Math.random() <= Math.min(1, 0.45 * dropRateMult)) {
       const bossTier: 1 | 2 | 3 | 4 | 5 = cfg.level <= 12 ? 3 : cfg.level <= 24 ? 4 : 5;
       const wCfg = getClassWeaponForTier(this.player.state.classId, bossTier);
       const quality = rollEquipQuality('boss');
@@ -3638,7 +3659,7 @@ export class GameEngine3D {
         }),
       );
       this.playDropSfxForQuality(quality);
-    } else if (!cfg.isBoss && Math.random() <= 0.12) {
+    } else if (!cfg.isBoss && Math.random() <= Math.min(1, 0.12 * dropRateMult)) {
       const mobTier: 1 | 2 | 3 | 4 | 5 =
         cfg.level < 6 ? 1 : cfg.level < 12 ? 2 : cfg.level < 20 ? 3 : 4;
       const wCfg = getClassWeaponForTier(this.player.state.classId, mobTier);
@@ -4140,14 +4161,17 @@ export class GameEngine3D {
       );
     }
 
-    // 魔塔掉寶階梯（普通層 35%–60% 隨機職業裝備；每 5 層頭目 100% 必掉全職業專屬神裝！）
-    const dropChance = isBoss ? 1.0 : 0.35 + ((floor - 1) / 49) * 0.25;
+    // 魔塔掉寶階梯（普通層 35%–60% 隨機職業裝備；每 5 層頭目 100% 必掉全職業專屬神裝！套用全服掉寶倍率）
+    const srv = getServerEventSettings();
+    const srvDropMult = Number.isFinite(srv.dropMultiplier) && srv.dropMultiplier > 0 ? srv.dropMultiplier : 1;
+    const baseDropChance = isBoss ? 1.0 : 0.35 + ((floor - 1) / 49) * 0.25;
+    const dropChance = Math.min(1, baseDropChance * srvDropMult);
     if (Math.random() <= dropChance) {
       this.spawnTowerRewardLoot(floor, isBoss, dropX, dropY);
     }
 
     // 魔塔 15 / 25 / 35 層以上額外機率掉落高階寵物蛋
-    const petDropBoost = 1 + (getPetBonuses(this.player.state.equippedPetId).dropRatePct ?? 0) / 100;
+    const petDropBoost = (1 + (getPetBonuses(this.player.state.equippedPetId).dropRatePct ?? 0) / 100) * srvDropMult;
     if (floor >= 35 && Math.random() < (isBoss ? 0.24 : 0.06) * petDropBoost) {
       this.grantPetUnlockOrDuplicate('abyss_mini_dragon');
     } else if (floor >= 25 && Math.random() < (isBoss ? 0.22 : 0.06) * petDropBoost) {

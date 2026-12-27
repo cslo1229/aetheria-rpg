@@ -3,9 +3,13 @@ import { CLASS_CONFIGS, isAdvancedClassForBase } from '../config/classes';
 import { auth, firestoreDb as db, isFirebaseConfigured } from '../config/firebase';
 import {
   computeDerivedStats,
+  DEFAULT_SERVER_EVENT_SETTINGS,
   LEGACY_SAVE_STORAGE_KEY,
+  sanitizeServerEventSettings,
   SAVE_SLOTS_STORAGE_KEY,
   SAVE_VERSION,
+  ServerEventSettings,
+  setServerEventSettings,
 } from '../config/gameConfig';
 import { GEAR_CONFIGS, isValidAffixType, isValidEquipQuality } from '../config/gear';
 import { isValidMapId, MAP_CONFIGS, PLAYER_SPAWN } from '../config/mapConfig';
@@ -866,5 +870,32 @@ export class SaveSystem {
         // 舊角色絕不因補登錄失敗而被鎖死
       }
     }
+  }
+
+  private static serverSettingsPromise: Promise<ServerEventSettings> | null = null;
+
+  /**
+   * 啟動時讀取一次 Firestore `config/server_settings`（全服倍率活動設定）。
+   * 離線、未設定 Firebase 或文件不存在時安全預設為 1 倍且不報錯，全程最多只讀 1 次節省免費額度。
+   */
+  static fetchServerEventSettingsOnce(): Promise<ServerEventSettings> {
+    if (this.serverSettingsPromise) return this.serverSettingsPromise;
+
+    this.serverSettingsPromise = (async () => {
+      if (!isFirebaseConfigured || !db) {
+        return setServerEventSettings(DEFAULT_SERVER_EVENT_SETTINGS);
+      }
+      try {
+        const snap = await getDoc(doc(db, 'config', 'server_settings'));
+        if (!snap.exists()) {
+          return setServerEventSettings(DEFAULT_SERVER_EVENT_SETTINGS);
+        }
+        return setServerEventSettings(sanitizeServerEventSettings(snap.data()));
+      } catch {
+        return setServerEventSettings(DEFAULT_SERVER_EVENT_SETTINGS);
+      }
+    })();
+
+    return this.serverSettingsPromise;
   }
 }
